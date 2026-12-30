@@ -63,13 +63,17 @@
 
   let { stores, iconSrc, onStart, onDismiss, onComplete }: Props = $props();
   const runtime = getAppRuntime();
-  let phase = $state<Phase>(
-    untrack(() => stores.settings.hasConfiguredRepos()) ? "sync" : "repos",
-  );
+  let phase = $state<Phase>(untrack(() => stores.settings.hasConfiguredRepos()) ? "sync" : "repos");
   let hadConfiguredRepos = untrack(() => stores.settings.hasConfiguredRepos());
   let headingEl = $state<HTMLHeadingElement>();
   const local = new LocalRepositories();
-  const localCount = $derived(local.rows.filter((row) => row.checked).length + (normalizeRepositoryPath(local.draft) && !local.rows.some((row) => row.path === normalizeRepositoryPath(local.draft) && row.checked) ? 1 : 0));
+  const localCount = $derived(
+    local.rows.filter((row) => row.checked).length +
+      (normalizeRepositoryPath(local.draft) &&
+      !local.rows.some((row) => row.path === normalizeRepositoryPath(local.draft) && row.checked)
+        ? 1
+        : 0),
+  );
   let localExecution: AppExecution<void, never> | undefined;
 
   let repositories = $state.raw<DiscoveredUserRepository[]>([]);
@@ -113,9 +117,10 @@
   const workspaceTarget = createDefaultWorkspaceTarget(
     runtime,
     (subscriber) => stores.events.subscribeWorkspaceEvents(subscriber),
-    () => selectedPull && !selectedPull.workspace?.id
-      ? stores.settings.getWorkspaceSettings().default_execution_target ?? ""
-      : "",
+    () =>
+      selectedPull && !selectedPull.workspace?.id
+        ? (stores.settings.getWorkspaceSettings().default_execution_target ?? "")
+        : "",
     () => ({ provider: selectedPull?.repo.provider ?? "", platformHost: selectedPull?.repo.platform_host }),
   );
 
@@ -129,29 +134,30 @@
     if (tooling?.github_token?.source) return `${host} · token`;
     return github.user ? `${host} · @${github.user}` : host;
   });
-  const activeStep = $derived<StepId>(
-    !localRecovery && (hasConfiguredRepos || providerConfirmed) ? phase : "auth",
-  );
+  const activeStep = $derived<StepId>(!localRecovery && (hasConfiguredRepos || providerConfirmed) ? phase : "auth");
   const syncState = $derived(stores.sync.getSyncState());
   const visibleRepositories = $derived.by(() => {
     const query = foldText(repositoryFilter.trim());
     if (!query) return repositories;
-    return repositories.filter((repository) =>
-      foldText(repository.name_with_owner).includes(query),
-    );
+    return repositories.filter((repository) => foldText(repository.name_with_owner).includes(query));
   });
   const selectedRepositoryRows = $derived(
-    repositories.filter((repository) =>
-      selectedRepositories.includes(repository.name_with_owner),
-    ),
+    repositories.filter((repository) => selectedRepositories.includes(repository.name_with_owner)),
   );
 
   function commitLocal(next: () => void): void {
     if (local.busy) return;
-    runtime.runCommand(local.commit().pipe(
-      Effect.tap((ok) => Effect.sync(() => { if (ok && !componentDestroyed) next(); })),
-      Effect.asVoid,
-    ), { operation: "register onboarding repositories", safeContext: {}, onFailure: () => {} });
+    runtime.runCommand(
+      local.commit().pipe(
+        Effect.tap((ok) =>
+          Effect.sync(() => {
+            if (ok && !componentDestroyed) next();
+          }),
+        ),
+        Effect.asVoid,
+      ),
+      { operation: "register onboarding repositories", safeContext: {}, onFailure: () => {} },
+    );
   }
 
   function errorMessage(error: unknown): string {
@@ -159,29 +165,20 @@
   }
 
   function selectedCountLabel(): string {
-    return `${selectedRepositories.length} ${
-      selectedRepositories.length === 1 ? "repository" : "repositories"
-    }`;
+    return `${selectedRepositories.length} ${selectedRepositories.length === 1 ? "repository" : "repositories"}`;
   }
 
   function stepState(id: StepId): "done" | "active" | "next" {
     const order = steps.map((step) => step.id);
     const stepIndex = order.indexOf(id);
     const activeIndex = order.indexOf(activeStep);
-    return stepIndex < activeIndex
-      ? "done"
-      : stepIndex === activeIndex
-        ? "active"
-        : "next";
+    return stepIndex < activeIndex ? "done" : stepIndex === activeIndex ? "active" : "next";
   }
 
   function moveToProgram(next: Phase): Effect.Effect<void> {
     return Effect.sync(() => {
       phase = next;
-    }).pipe(
-      Effect.andThen(Effect.promise(() => tick())),
-      Effect.andThen(Effect.sync(() => headingEl?.focus())),
-    );
+    }).pipe(Effect.andThen(Effect.promise(() => tick())), Effect.andThen(Effect.sync(() => headingEl?.focus())));
   }
 
   function moveTo(next: Phase): void {
@@ -277,15 +274,15 @@
     configureBusy = true;
     configureError = null;
     const requestedRepos = selectedRepositoryRows.map((repository) => {
-          const identity = splitRepositoryPath(repository.name_with_owner);
-          return {
-            provider: repository.provider,
-            host: repository.platform_host,
-            owner: identity.owner,
-            name: identity.name,
-            repo_path: repository.name_with_owner,
-          };
-        });
+      const identity = splitRepositoryPath(repository.name_with_owner);
+      return {
+        provider: repository.provider,
+        host: repository.platform_host,
+        owner: identity.owner,
+        name: identity.name,
+        repo_path: repository.name_with_owner,
+      };
+    });
     configureExecution?.interrupt();
     configureExecution = runtime.runCommand(
       Effect.gen(function* () {
@@ -327,9 +324,12 @@
         Effect.catch((failure) =>
           Effect.sync(() => {
             triggerFailed = true;
-            syncError = failure.operation === "wait for sync"
-              ? readErrorMessage(failure, "failed to sync")
-              : stores.sync.getSyncState()?.last_error || errorMessage(failure) || readErrorMessage(failure, "failed to trigger sync");
+            syncError =
+              failure.operation === "wait for sync"
+                ? readErrorMessage(failure, "failed to sync")
+                : stores.sync.getSyncState()?.last_error ||
+                  errorMessage(failure) ||
+                  readErrorMessage(failure, "failed to trigger sync");
           }),
         ),
       );
@@ -475,10 +475,7 @@
     phaseExecution = runtime.runCommand(
       Effect.sync(() => {
         providerConfirmed = true;
-      }).pipe(
-        Effect.andThen(Effect.promise(() => tick())),
-        Effect.andThen(Effect.sync(() => headingEl?.focus())),
-      ),
+      }).pipe(Effect.andThen(Effect.promise(() => tick())), Effect.andThen(Effect.sync(() => headingEl?.focus()))),
       {
         operation: "continue onboarding with GitHub",
         safeContext: {},
@@ -517,9 +514,11 @@
             if (!hostKey) recordWorkspaceCreated(identity, workspace);
             if (componentDestroyed) return;
             onComplete();
-            navigate(hostKey
-              ? `/terminal/fleet/${encodeURIComponent(hostKey)}/${encodeURIComponent(workspace.id)}`
-              : `/terminal/${encodeURIComponent(workspace.id)}`);
+            navigate(
+              hostKey
+                ? `/terminal/fleet/${encodeURIComponent(hostKey)}/${encodeURIComponent(workspace.id)}`
+                : `/terminal/${encodeURIComponent(workspace.id)}`,
+            );
           }),
         ),
         Effect.catch((failure) =>
@@ -552,15 +551,21 @@
     if (toolingRetrying) return;
     toolingRetrying = true;
     toolingRetryError = null;
-    runtime.runCommand(refreshToolingStatus.pipe(Effect.andThen(Effect.promise(() => tick())), Effect.andThen(Effect.sync(() => loadRepositories(true)))), {
-      operation: "refresh onboarding tooling",
-      safeContext: {},
-      onFailure: () => {
-        if (componentDestroyed) return;
-        toolingRetrying = false;
-        toolingRetryError = "Couldn't check GitHub status. Try again.";
+    runtime.runCommand(
+      refreshToolingStatus.pipe(
+        Effect.andThen(Effect.promise(() => tick())),
+        Effect.andThen(Effect.sync(() => loadRepositories(true))),
+      ),
+      {
+        operation: "refresh onboarding tooling",
+        safeContext: {},
+        onFailure: () => {
+          if (componentDestroyed) return;
+          toolingRetrying = false;
+          toolingRetryError = "Couldn't check GitHub status. Try again.";
+        },
       },
-    });
+    );
   }
 
   function ciLabel(pull: PullRequest): string {
@@ -585,24 +590,34 @@
     hadConfiguredRepos = configured;
     if (!becameConfigured || phase !== "repos") return;
     phaseExecution?.interrupt();
-    phaseExecution = runtime.runCommand(
-      moveToProgram("sync").pipe(Effect.andThen(startSyncProgram())),
-      {
-        operation: "continue onboarding after repository configuration",
-        safeContext: {},
-        onFailure: () => {},
-      },
-    );
+    phaseExecution = runtime.runCommand(moveToProgram("sync").pipe(Effect.andThen(startSyncProgram())), {
+      operation: "continue onboarding after repository configuration",
+      safeContext: {},
+      onFailure: () => {},
+    });
   });
 
   onMount(() => {
     onStart();
-    localExecution = runtime.runCommand(local.scan(), { operation: "scan local repositories", safeContext: {}, onFailure: () => {} });
+    localExecution = runtime.runCommand(local.scan(), {
+      operation: "scan local repositories",
+      safeContext: {},
+      onFailure: () => {},
+    });
     hubExecution = runtime.runCommand(
       Effect.gen(function* () {
         const local = yield* (yield* SettingsWorkflow).readLocal;
-        yield* Effect.sync(() => { hub = local.fleet.role === "spoke" ? local.fleet.hub : undefined; });
-      }).pipe(Effect.catch(() => Effect.void), Effect.ensuring(Effect.sync(() => { hubResolved = true; }))),
+        yield* Effect.sync(() => {
+          hub = local.fleet.role === "spoke" ? local.fleet.hub : undefined;
+        });
+      }).pipe(
+        Effect.catch(() => Effect.void),
+        Effect.ensuring(
+          Effect.sync(() => {
+            hubResolved = true;
+          }),
+        ),
+      ),
       { operation: "read onboarding fleet hub", safeContext: {}, onFailure: () => {} },
     );
     unsubscribeSync = stores.sync.subscribeSyncComplete(() => {
@@ -640,9 +655,7 @@
       <img src={iconSrc} alt="" aria-hidden="true" />
       <span>kenn-forge</span>
     </div>
-    <button type="button" class="quiet-action" disabled={local.busy} onclick={doThisLater}>
-      I’ll do this later
-    </button>
+    <button type="button" class="quiet-action" disabled={local.busy} onclick={doThisLater}>I’ll do this later</button>
   </header>
 
   <div class="onboarding-layout">
@@ -694,7 +707,12 @@
     <main class="onboarding-main" {@attach overlayScrollbars({ axis: "both" })}>
       {#if activeStep === "auth"}
         <div class="step-heading">
-          <PageHeader title="Which repositories do you work on?" description="Start with the ones on this computer. Connect a code host later to see pull requests." focusable bind:titleElement={headingEl}>
+          <PageHeader
+            title="Which repositories do you work on?"
+            description="Start with the ones on this computer. Connect a code host later to see pull requests."
+            focusable
+            bind:titleElement={headingEl}
+          >
             {#snippet before()}<p class="step-number">STEP 1 OF 5</p>{/snippet}
           </PageHeader>
         </div>
@@ -705,24 +723,44 @@
           retrying={toolingRetrying}
           retryError={toolingRetryError}
           onCheckAgain={() => void retryTooling()}
-          onChooseRepositories={(provider, host) => { importProvider = provider; importHost = host; importOpen = true; }}
+          onChooseRepositories={(provider, host) => {
+            importProvider = provider;
+            importHost = host;
+            importOpen = true;
+          }}
           onContinueGitHub={() => commitLocal(continueWithGitHub)}
           {hub}
           {hubResolved}
         >
           <div class="step-actions step-actions--in-step">
-            <Button tone="info" surface="solid" disabled={local.busy || local.loading || (!localRecovery && localCount === 0)} onclick={() => commitLocal(() => { if (localRecovery) localRecovery = false; else { onComplete(); navigate("/workspaces"); } })} label={localRecovery ? "Continue" : localCount === 0 ? "Choose a repository" : `Continue with ${localCount} ${localCount === 1 ? "repository" : "repositories"}`}>
+            <Button
+              tone="info"
+              surface="solid"
+              disabled={local.busy || local.loading || (!localRecovery && localCount === 0)}
+              onclick={() =>
+                commitLocal(() => {
+                  if (localRecovery) localRecovery = false;
+                  else {
+                    onComplete();
+                    navigate("/workspaces");
+                  }
+                })
+              }
+              label={
+                localRecovery
+                  ? "Continue"
+                  : localCount === 0
+                    ? "Choose a repository"
+                    : `Continue with ${localCount} ${localCount === 1 ? "repository" : "repositories"}`
+              }
+            >
               {#if local.busy}<Spinner size={13} />{/if}
             </Button>
           </div>
         </ProviderReadinessStep>
       {:else if phase === "repos"}
         <div class="step-heading">
-          <PageHeader
-            title="Choose the repositories you maintain"
-            focusable
-            bind:titleElement={headingEl}
-          >
+          <PageHeader title="Choose the repositories you maintain" focusable bind:titleElement={headingEl}>
             {#snippet before()}<p class="step-number">STEP 2 OF 5</p>{/snippet}
             {#snippet description()}
               Kenn Forge found these through GitHub. Start small; you can add more later.
@@ -741,7 +779,12 @@
           />
         </label>
 
-        <div class="repo-list" aria-label="GitHub repositories" aria-busy={repositoriesLoading} {@attach overlayScrollbars({ axis: "y" })}>
+        <div
+          class="repo-list"
+          aria-label="GitHub repositories"
+          aria-busy={repositoriesLoading}
+          {@attach overlayScrollbars({ axis: "y" })}
+        >
           {#if repositoriesLoading}
             <div class="center-state" role="status"><Spinner size={16} /> Loading repositories</div>
           {:else if repositoryError}
@@ -759,7 +802,9 @@
               >
                 <span class="repo-copy">
                   <strong>{repository.name_with_owner}<RepoPrivateIcon isPrivate={repository.private} /></strong>
-                  <span>{repository.default_branch ? `Default branch: ${repository.default_branch}` : "GitHub repository"}</span>
+                  <span>
+                    {repository.default_branch ? `Default branch: ${repository.default_branch}` : "GitHub repository"}
+                  </span>
                 </span>
               </Checkbox>
             {/each}
@@ -942,7 +987,30 @@
   </div>
 </section>
 
-<RepoImportModal open={importOpen} initialProvider={importProvider} initialHost={importHost} {hub} onClose={() => { importOpen = false; }} onImported={(settings) => { runtime.runCommand(local.commit().pipe(Effect.tap((ok) => Effect.sync(() => { if (!ok) localRecovery = true; stores.settings.setConfiguredRepos(settings.repos); stores.sync.refreshSyncStatus(); })), Effect.asVoid), { operation: "register onboarding repositories", safeContext: {}, onFailure: () => {} }); }} />
+<RepoImportModal
+  open={importOpen}
+  initialProvider={importProvider}
+  initialHost={importHost}
+  {hub}
+  onClose={() => {
+    importOpen = false;
+  }}
+  onImported={(settings) => {
+    runtime.runCommand(
+      local.commit().pipe(
+        Effect.tap((ok) =>
+          Effect.sync(() => {
+            if (!ok) localRecovery = true;
+            stores.settings.setConfiguredRepos(settings.repos);
+            stores.sync.refreshSyncStatus();
+          }),
+        ),
+        Effect.asVoid,
+      ),
+      { operation: "register onboarding repositories", safeContext: {}, onFailure: () => {} },
+    );
+  }}
+/>
 
 <style>
   .onboarding {

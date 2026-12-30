@@ -10,7 +10,11 @@
   import { reportOutcome, type Outcome } from "../../app/telemetry.js";
   import { documentVisible } from "../../browser/document-visible.svelte.js";
 
-  const { kind, scope, shown = true }: { kind: Extract<Outcome, { event: "error_shown" }>["kind"]; scope: string; shown?: boolean } = $props();
+  const {
+    kind,
+    scope,
+    shown = true,
+  }: { kind: Extract<Outcome, { event: "error_shown" }>["kind"]; scope: string; shown?: boolean } = $props();
   const runtime = getAppRuntime();
   const self = {};
   let counted: string | undefined;

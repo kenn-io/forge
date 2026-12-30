@@ -42,24 +42,22 @@
     sessionID: string,
     requestedAPI: DocsAPI,
   ) {
-      const workflow = yield* DocsWorkflow;
-      const preview = yield* workflow.read(
-        sessionID,
-        { lane: "preview", resource: JSON.stringify(["git-changes", requestedFolderID]) },
-        executeDocsRequest("load Docs publish preview", (signal) =>
-          requestedAPI.gitChanges(requestedFolderID, signal),
-        ),
-      );
-      yield* Effect.sync(() => {
-        if (activePublisherSessionID !== sessionID) return;
-        if (!preview.is_repo) {
-          status = { kind: "not_a_repo" };
-          return;
-        }
-        if (retainedPublishMessage === undefined) message = preview.suggested_message ?? "";
-        status = preview.changes.length === 0 ? { kind: "no_changes", preview } : { kind: "ready", preview };
-      });
+    const workflow = yield* DocsWorkflow;
+    const preview = yield* workflow.read(
+      sessionID,
+      { lane: "preview", resource: JSON.stringify(["git-changes", requestedFolderID]) },
+      executeDocsRequest("load Docs publish preview", (signal) => requestedAPI.gitChanges(requestedFolderID, signal)),
+    );
+    yield* Effect.sync(() => {
+      if (activePublisherSessionID !== sessionID) return;
+      if (!preview.is_repo) {
+        status = { kind: "not_a_repo" };
+        return;
+      }
+      if (retainedPublishMessage === undefined) message = preview.suggested_message ?? "";
+      status = preview.changes.length === 0 ? { kind: "no_changes", preview } : { kind: "ready", preview };
     });
+  });
 
   const observePublishState =
     (sessionID: string) =>
@@ -134,9 +132,9 @@
         yield* loadPreviewEffect(requestedFolderID, sessionID, requestedAPI);
       }),
       {
-      operation: "load Docs publish preview",
-      safeContext: { owner: sessionID },
-      onFailure: (error) => showPreviewError(sessionID, error),
+        operation: "load Docs publish preview",
+        safeContext: { owner: sessionID },
+        onFailure: (error) => showPreviewError(sessionID, error),
       },
     );
     return () => {
@@ -221,19 +219,16 @@
     if (err instanceof DocsRequestError) {
       const e = err;
       switch (e.code) {
-        case "push_failed_after_commit":
-          {
-            const translated = {
-              message:
-                `Committed ${e.commit?.slice(0, 7) ?? "locally"} locally, but push failed:\n${e.message}`,
-            };
-            if (e.commit) return { ...translated, commit: e.commit };
-            return translated;
-          }
+        case "push_failed_after_commit": {
+          const translated = {
+            message: `Committed ${e.commit?.slice(0, 7) ?? "locally"} locally, but push failed:\n${e.message}`,
+          };
+          if (e.commit) return { ...translated, commit: e.commit };
+          return translated;
+        }
         case "index_not_clean":
           return {
-            message:
-              `${e.message}\n\nFinish or reset the partial/unrelated staged changes in your terminal first.`,
+            message: `${e.message}\n\nFinish or reset the partial/unrelated staged changes in your terminal first.`,
           };
         case "unreviewed_commits":
           return { message: "The branch has new commits. Review them, then publish again." };
@@ -248,8 +243,7 @@
           };
         case "conflict":
           return {
-            message:
-              "Markdown files have unresolved merge conflicts. Resolve them in your terminal first.",
+            message: "Markdown files have unresolved merge conflicts. Resolve them in your terminal first.",
           };
         default:
           return { message: e.message };
@@ -284,9 +278,7 @@
             </li>
           {/each}
         </ul>
-        <p class="note">
-          Only Markdown files will be committed. Referenced images and other assets are not included.
-        </p>
+        <p class="note">Only Markdown files will be committed. Referenced images and other assets are not included.</p>
       </section>
     {/if}
     {#if status.preview.unpushed_commits.length > 0}
@@ -335,8 +327,13 @@
 </Modal>
 
 <style>
-  .muted { color: var(--text-muted); }
-  .error { color: var(--accent-red, #c14a3c); white-space: pre-wrap; }
+  .muted {
+    color: var(--text-muted);
+  }
+  .error {
+    color: var(--accent-red, #c14a3c);
+    white-space: pre-wrap;
+  }
   .section-title {
     margin: 0 0 6px;
     font-size: var(--font-size-sm);
@@ -370,20 +367,35 @@
     color: var(--text-muted);
     text-transform: var(--label-transform, uppercase);
   }
-  .commits { margin-top: 12px; }
+  .commits {
+    margin-top: 12px;
+  }
   .commit-sha {
     font-family: var(--font-mono);
     color: var(--text-muted);
   }
-  .file-path { color: var(--text-primary); }
-  .file-old { color: var(--text-muted); font-style: italic; }
+  .file-path {
+    color: var(--text-primary);
+  }
+  .file-old {
+    color: var(--text-muted);
+    font-style: italic;
+  }
   .note {
     margin: 8px 0 0;
     font-size: var(--font-size-xs);
     color: var(--text-muted);
   }
-  .field { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; }
-  .field-label { font-size: var(--font-size-sm); color: var(--text-secondary); }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-top: 12px;
+  }
+  .field-label {
+    font-size: var(--font-size-sm);
+    color: var(--text-secondary);
+  }
   .message {
     width: 100%;
     font-family: var(--font-mono);

@@ -1,11 +1,5 @@
 <script lang="ts">
-  import {
-    BottomDock,
-    Button,
-    FitStages,
-    IconButton,
-    LoadError,
-  } from "@kenn-io/kit-ui";
+  import { BottomDock, Button, FitStages, IconButton, LoadError } from "@kenn-io/kit-ui";
   import { truncate } from "@kenn-io/kit-ui/utils/time";
   import BanIcon from "@lucide/svelte/icons/ban";
   import CircleCheckIcon from "@lucide/svelte/icons/circle-check";
@@ -26,25 +20,18 @@
     panelReviewHeader,
     selectedReviewJob,
   } from "../../utils/roborev-panel.js";
-  import {
-    parseTokenUsage,
-    tokenUsageDetail,
-    tokenUsageStats,
-  } from "../../utils/roborev-usage.js";
+  import { parseTokenUsage, tokenUsageDetail, tokenUsageStats } from "../../utils/roborev-usage.js";
 
   interface Props {
     activeTab?: "review" | "log" | "prompt";
   }
-  let { activeTab = $bindable("review") }: Props =
-    $props();
+  let { activeTab = $bindable("review") }: Props = $props();
 
   const stores = getStores();
 
   const selectedJob = $derived(selectedReviewJob(stores));
 
-  const isOpen = $derived(
-    stores.roborevJobs?.getSelectedJobId() !== undefined,
-  );
+  const isOpen = $derived(stores.roborevJobs?.getSelectedJobId() !== undefined);
 
   function close(): void {
     stores.roborevJobs?.deselectJob();
@@ -60,24 +47,21 @@
   }
 
   function handleCloseReview(): void {
-    const jobId =
-      stores.roborevJobs?.getSelectedJobId();
+    const jobId = stores.roborevJobs?.getSelectedJobId();
     if (jobId !== undefined) {
       stores.roborevReview?.closeReview(jobId);
     }
   }
 
   function handleRerun(): void {
-    const jobId =
-      stores.roborevJobs?.getSelectedJobId();
+    const jobId = stores.roborevJobs?.getSelectedJobId();
     if (jobId !== undefined) {
       stores.roborevJobs?.rerunJob(jobId);
     }
   }
 
   function handleCancel(): void {
-    const jobId =
-      stores.roborevJobs?.getSelectedJobId();
+    const jobId = stores.roborevJobs?.getSelectedJobId();
     if (jobId !== undefined) {
       stores.roborevJobs?.cancelJob(jobId);
     }
@@ -87,45 +71,25 @@
 
   const loadFailure = $derived(stores.roborevReview?.getError());
 
-  const hasReview = $derived(
-    stores.roborevReview?.getReview() != null,
-  );
+  const hasReview = $derived(stores.roborevReview?.getReview() != null);
 
-  const reviewIsClosed = $derived(
-    stores.roborevReview?.isClosed() ?? false,
-  );
+  const reviewIsClosed = $derived(stores.roborevReview?.isClosed() ?? false);
 
   // Shared by both footer stages so the accessible name of an action never
   // depends on how much room the drawer happens to have.
-  const closeLabel = $derived(
-    reviewIsClosed ? "Reopen" : "Close Review",
-  );
-  const closeTitle = $derived(
-    reviewIsClosed ? "Reopen review" : "Close review",
-  );
+  const closeLabel = $derived(reviewIsClosed ? "Reopen" : "Close Review");
+  const closeTitle = $derived(reviewIsClosed ? "Reopen review" : "Close review");
 
-  const tokenUsage = $derived(
-    parseTokenUsage(selectedJob?.token_usage),
-  );
+  const tokenUsage = $derived(parseTokenUsage(selectedJob?.token_usage));
 
   let interestedPanelRun: string | undefined;
 
-  const selectedPanelRun = $derived(
-    selectedJob && isPanelParent(selectedJob)
-      ? selectedJob.panel_run_uuid
-      : undefined,
-  );
+  const selectedPanelRun = $derived(selectedJob && isPanelParent(selectedJob) ? selectedJob.panel_run_uuid : undefined);
 
-  const panelError = $derived(
-    selectedPanelRun
-      ? stores.roborevJobs?.getPanelMemberError(selectedPanelRun)
-      : undefined,
-  );
+  const panelError = $derived(selectedPanelRun ? stores.roborevJobs?.getPanelMemberError(selectedPanelRun) : undefined);
 
   const panelLoading = $derived(
-    selectedPanelRun
-      ? (stores.roborevJobs?.isLoadingMembers(selectedPanelRun) ?? false)
-      : false,
+    selectedPanelRun ? (stores.roborevJobs?.isLoadingMembers(selectedPanelRun) ?? false) : false,
   );
 
   const panelMembers = $derived.by(() => {
@@ -134,11 +98,7 @@
     return stores.roborevJobs?.getPanelMembers(runUuid);
   });
 
-  const panelHeader = $derived(
-    selectedJob
-      ? panelReviewHeader(selectedJob, panelMembers)
-      : null,
-  );
+  const panelHeader = $derived(selectedJob ? panelReviewHeader(selectedJob, panelMembers) : null);
 
   $effect(() => {
     if (interestedPanelRun === selectedPanelRun) return;
@@ -146,8 +106,10 @@
     stores.roborevJobs?.setPanelMemberInterest(selectedPanelRun);
   });
 </script>
-<!-- kit-ui-check-ignore: this is the shared BottomDock primitive; the review-drawer class only preserves the feature's styling hook -->
-<BottomDock class="review-drawer"
+
+<BottomDock
+  /* kit-ui-check-ignore: this is the shared BottomDock primitive; the review-drawer class only preserves the feature's styling hook */
+  class="review-drawer"
   open={isOpen}
   onclose={close}
   ariaLabel="Review details"
@@ -161,12 +123,8 @@
     <div class="review-dock-header review-header-content">
       <div class="header-start">
         {#if selectedJob}
-          <span class="job-id">
-            #{selectedJob.id}
-          </span>
-          <VerdictBadge
-            verdict={selectedJob.verdict}
-          />
+          <span class="job-id">#{selectedJob.id}</span>
+          <VerdictBadge verdict={selectedJob.verdict} />
           <span class="header-meta">
             {#if selectedJob.repo_name}
               <span class="repo-name">
@@ -178,10 +136,7 @@
                 {selectedJob.branch}
               </span>
             {/if}
-            <span
-              class="git-ref"
-              title={selectedJob.git_ref}
-            >
+            <span class="git-ref" title={selectedJob.git_ref}>
               {shortRef(selectedJob.git_ref)}
             </span>
           </span>
@@ -197,9 +152,7 @@
             </span>
           {/if}
           {#if selectedJob.source === "auto_design"}
-            <span class="review-type">
-              auto-design
-            </span>
+            <span class="review-type">auto-design</span>
           {/if}
           {#if selectedJob.panel_member_name}
             <span class="review-type">
@@ -214,55 +167,28 @@
         <div class="panel-line">
           {panelHeader}
           {#if panelError}
-            <span class="panel-error">
-              Could not refresh reviewers.
-            </span>
+            <span class="panel-error">Could not refresh reviewers.</span>
             {#if selectedPanelRun}
               <button
                 type="button"
                 class="panel-retry"
-                onclick={() =>
-                  stores.roborevJobs?.refreshPanelMembers(
-                    selectedPanelRun,
-                  )}
+                onclick={() => stores.roborevJobs?.refreshPanelMembers(selectedPanelRun)}
               >
                 Retry
               </button>
             {/if}
           {:else if panelLoading}
-            <span class="panel-progress">
-              Refreshing reviewers...
-            </span>
+            <span class="panel-progress">Refreshing reviewers...</span>
           {:else if selectedJob && !isTerminalStatus(selectedJob.status)}
-            <span class="panel-progress">
-              Panel still synthesizing...
-            </span>
+            <span class="panel-progress">Panel still synthesizing...</span>
           {/if}
         </div>
       {/if}
 
       <div class="tab-bar">
-        <button
-          class="tab"
-          class:active={activeTab === "review"}
-          onclick={() => (activeTab = "review")}
-        >
-          Review
-        </button>
-        <button
-          class="tab"
-          class:active={activeTab === "log"}
-          onclick={() => (activeTab = "log")}
-        >
-          Log
-        </button>
-        <button
-          class="tab"
-          class:active={activeTab === "prompt"}
-          onclick={() => (activeTab = "prompt")}
-        >
-          Prompt
-        </button>
+        <button class="tab" class:active={activeTab === "review"} onclick={() => (activeTab = "review")}>Review</button>
+        <button class="tab" class:active={activeTab === "log"} onclick={() => (activeTab = "log")}>Log</button>
+        <button class="tab" class:active={activeTab === "prompt"} onclick={() => (activeTab = "prompt")}>Prompt</button>
       </div>
     </div>
   {/snippet}
@@ -270,9 +196,7 @@
   {#snippet children()}
     {#if activeTab === "review"}
       {#if selectedJob?.status === "skipped" && selectedJob.skip_reason}
-        <div class="skip-reason">
-          Skipped: {selectedJob.skip_reason}
-        </div>
+        <div class="skip-reason">Skipped: {selectedJob.skip_reason}</div>
       {/if}
       <ReviewContent />
       <div class="responses-section">
@@ -280,15 +204,9 @@
       </div>
     {:else if activeTab === "log"}
       {#if selectedJob}
-        <LogViewer
-          jobId={selectedJob.id}
-          jobStatus={selectedJob.status}
-        />
+        <LogViewer jobId={selectedJob.id} jobStatus={selectedJob.status} />
       {:else if loadFailure}
-        <LoadError
-          {...loadFailure}
-          onretry={() => stores.roborevReview?.retryLoad()}
-        />
+        <LoadError {...loadFailure} onretry={() => stores.roborevReview?.retryLoad()} />
       {/if}
     {:else if activeTab === "prompt"}
       <PromptViewer />
@@ -299,45 +217,19 @@
     {#snippet labelledActions()}
       <div class="footer-actions" role="group" aria-label="Review actions">
         {#if hasReview}
-          <Button
-            size="sm"
-            onclick={handleCloseReview}
-            title={closeTitle}
-            label={closeLabel}
-          />
+          <Button size="sm" onclick={handleCloseReview} title={closeTitle} label={closeLabel} />
         {/if}
-        <Button
-          size="sm"
-          onclick={handleRerun}
-          title="Rerun this job"
-          label="Rerun"
-        />
+        <Button size="sm" onclick={handleRerun} title="Rerun this job" label="Rerun" />
         {#if canCancel}
-          <Button
-            size="sm"
-            tone="danger"
-            onclick={handleCancel}
-            title="Cancel this job"
-            label="Cancel"
-          />
+          <Button size="sm" tone="danger" onclick={handleCancel} title="Cancel this job" label="Cancel" />
         {/if}
-        <Button
-          size="sm"
-          onclick={copyOutput}
-          title="Copy review output"
-          label="Copy Output"
-        />
+        <Button size="sm" onclick={copyOutput} title="Copy review output" label="Copy Output" />
       </div>
     {/snippet}
     {#snippet iconActions()}
       <div class="footer-actions" role="group" aria-label="Review actions">
         {#if hasReview}
-          <IconButton
-            size="sm"
-            ariaLabel={closeLabel}
-            title={closeTitle}
-            onclick={handleCloseReview}
-          >
+          <IconButton size="sm" ariaLabel={closeLabel} title={closeTitle} onclick={handleCloseReview}>
             {#if reviewIsClosed}
               <Undo2Icon size={14} aria-hidden="true" />
             {:else}
@@ -345,45 +237,23 @@
             {/if}
           </IconButton>
         {/if}
-        <IconButton
-          size="sm"
-          ariaLabel="Rerun"
-          title="Rerun this job"
-          onclick={handleRerun}
-        >
+        <IconButton size="sm" ariaLabel="Rerun" title="Rerun this job" onclick={handleRerun}>
           <RefreshIcon size={14} aria-hidden="true" />
         </IconButton>
         {#if canCancel}
-          <IconButton
-            size="sm"
-            tone="danger"
-            ariaLabel="Cancel"
-            title="Cancel this job"
-            onclick={handleCancel}
-          >
+          <IconButton size="sm" tone="danger" ariaLabel="Cancel" title="Cancel this job" onclick={handleCancel}>
             <BanIcon size={14} aria-hidden="true" />
           </IconButton>
         {/if}
-        <IconButton
-          size="sm"
-          ariaLabel="Copy Output"
-          title="Copy review output"
-          onclick={copyOutput}
-        >
+        <IconButton size="sm" ariaLabel="Copy Output" title="Copy review output" onclick={copyOutput}>
           <CopyIcon size={14} aria-hidden="true" />
         </IconButton>
       </div>
     {/snippet}
     <div class="review-dock-footer">
-      <FitStages
-        class="footer-actions-fit"
-        stages={[labelledActions, iconActions]}
-      />
+      <FitStages class="footer-actions-fit" stages={[labelledActions, iconActions]} />
       {#if tokenUsage}
-        <span
-          class="token-usage"
-          title={tokenUsageDetail(tokenUsage)}
-        >
+        <span class="token-usage" title={tokenUsageDetail(tokenUsage)}>
           {#each tokenUsageStats(tokenUsage) as stat (stat.label)}
             <span class="usage-stat">
               <span class="usage-label">{stat.label}</span>

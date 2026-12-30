@@ -8,7 +8,7 @@
   import { showFlash } from "../../stores/flash.svelte.js";
   import { getHostThemeVersion, isColorEReader, isDark, isEReader } from "../../stores/theme.svelte.js";
   import { terminalAppearance } from "./terminal-appearance.js";
-  import { getHighContrast } from "@kenn-io/kit-ui";
+  import { getHighContrast, isComposingKey } from "@kenn-io/kit-ui";
   import { Terminal } from "@xterm/xterm";
   import type { ILinkHandler } from "@xterm/xterm";
   import { FitAddon } from "@xterm/addon-fit";
@@ -35,10 +35,7 @@
     clearSharedTerminalTextureAtlas,
     registerTerminalTextureAtlasParticipant,
   } from "./sharedTerminalTextureAtlas.js";
-  import {
-    makeTmuxMouseDragAutoscroll,
-    type TmuxMouseDragAutoscroll,
-  } from "./tmuxMouseDragAutoscroll.js";
+  import { makeTmuxMouseDragAutoscroll, type TmuxMouseDragAutoscroll } from "./tmuxMouseDragAutoscroll.js";
   import {
     makeTerminalSessionController,
     type TerminalMessageDecision,
@@ -172,7 +169,11 @@
   }
 
   /** The live xterm appearance; contrast is not observable through WebGL output. */
-  export function appearanceOptions(): { background: string | undefined; foreground: string | undefined; minimumContrastRatio: number } | null {
+  export function appearanceOptions(): {
+    background: string | undefined;
+    foreground: string | undefined;
+    minimumContrastRatio: number;
+  } | null {
     if (!terminal) return null;
     return {
       background: terminal.options.theme?.background,
@@ -444,7 +445,7 @@
   });
 
   function handleTerminalKeyDown(event: KeyboardEvent): void {
-    if (disposed || disabled || event.isComposing || !event.isTrusted) return;
+    if (disposed || disabled || isComposingKey(event) || !event.isTrusted) return;
     claimTerminalResize();
     clipboardWriter?.authorizeKeyboardGesture();
   }
@@ -479,30 +480,28 @@
   }
 
   function isMacControlVPasteProbe(event: KeyboardEvent): boolean {
-    return terminalLinkUsesMetaKey &&
+    return (
+      terminalLinkUsesMetaKey &&
       event.type === "keydown" &&
       event.ctrlKey &&
       !event.metaKey &&
       !event.altKey &&
       !event.shiftKey &&
-      event.key.toLowerCase() === "v";
+      event.key.toLowerCase() === "v"
+    );
   }
 
-  function terminalSessionIsCurrent(
-    session: TerminalSessionController,
-    generation: number,
-  ): boolean {
-    return !disposed &&
+  function terminalSessionIsCurrent(session: TerminalSessionController, generation: number): boolean {
+    return (
+      !disposed &&
       !disabled &&
       terminalSession === session &&
       connectionGeneration === generation &&
-      session.isConnected();
+      session.isConnected()
+    );
   }
 
-  function replayControlV(
-    session: TerminalSessionController,
-    generation: number,
-  ): void {
+  function replayControlV(session: TerminalSessionController, generation: number): void {
     if (!terminal || !terminalSessionIsCurrent(session, generation)) return;
     terminal.input("\x16", true);
   }
@@ -512,15 +511,10 @@
     if (items.length === 0) return null;
     const images: Blob[] = [];
     for (const item of items) {
-      if (
-        item.types.length === 0 ||
-        item.types.some((type) => !SUPPORTED_TERMINAL_PASTE_IMAGE_TYPES.has(type))
-      ) {
+      if (item.types.length === 0 || item.types.some((type) => !SUPPORTED_TERMINAL_PASTE_IMAGE_TYPES.has(type))) {
         return null;
       }
-      const imageType = item.types.find((type) =>
-        SUPPORTED_TERMINAL_PASTE_IMAGE_TYPES.has(type)
-      );
+      const imageType = item.types.find((type) => SUPPORTED_TERMINAL_PASTE_IMAGE_TYPES.has(type));
       if (imageType === undefined) return null;
       images.push(await item.getType(imageType));
     }
@@ -557,21 +551,19 @@
     }
   }
 
-  function enqueueImagePaste(
-    session: TerminalSessionController,
-    generation: number,
-    paste: () => Promise<void>,
-  ): void {
+  function enqueueImagePaste(session: TerminalSessionController, generation: number, paste: () => Promise<void>): void {
     if (imagePasteQueueGeneration !== generation) {
       imagePasteQueue = Promise.resolve();
       imagePasteQueueGeneration = generation;
     }
-    imagePasteQueue = imagePasteQueue.then(async () => {
-      if (terminalSessionIsCurrent(session, generation)) await paste();
-    }).catch((error: unknown) => {
-      const detail = error instanceof Error ? error.message : "Unknown paste error.";
-      showFlash(`Could not paste terminal image. ${detail}`, { tone: "danger" });
-    });
+    imagePasteQueue = imagePasteQueue
+      .then(async () => {
+        if (terminalSessionIsCurrent(session, generation)) await paste();
+      })
+      .catch((error: unknown) => {
+        const detail = error instanceof Error ? error.message : "Unknown paste error.";
+        showFlash(`Could not paste terminal image. ${detail}`, { tone: "danger" });
+      });
   }
 
   async function handleMacControlV(
@@ -614,7 +606,8 @@
       event.shiftKey ||
       !terminal ||
       !terminalSession?.isConnected()
-    ) return;
+    )
+      return;
 
     const activeBuffer = terminal.buffer.active;
     if (terminal.modes.mouseTrackingMode !== "none") {
@@ -622,10 +615,7 @@
       return;
     }
     if (!cursorWheelInput) return;
-    if (
-      activeBuffer.type !== "normal" ||
-      activeBuffer.baseY > 0
-    ) return;
+    if (activeBuffer.type !== "normal" || activeBuffer.baseY > 0) return;
 
     event.preventDefault();
     event.stopPropagation();
@@ -676,35 +666,21 @@
   }
 
   function defaultTerminalFontFamily(): string {
-    const rootFontFamily = getComputedStyle(
-      document.documentElement,
-    )
-      .getPropertyValue("--font-mono")
-      .trim();
+    const rootFontFamily = getComputedStyle(document.documentElement).getPropertyValue("--font-mono").trim();
     return rootFontFamily || "monospace";
   }
 
   const terminalFontFamily = $derived.by(() => {
-    const configured = settingsStore
-      .getTerminalFontFamily()
-      .trim();
+    const configured = settingsStore.getTerminalFontFamily().trim();
     return buildTerminalFontFamily(configured, defaultTerminalFontFamily());
   });
   const terminalFontSize = $derived(settingsStore.getTerminalFontSize());
   const terminalScrollback = $derived(settingsStore.getTerminalScrollback());
   const terminalLineHeight = $derived(settingsStore.getTerminalLineHeight());
-  const terminalLetterSpacing = $derived(
-    settingsStore.getTerminalLetterSpacing(),
-  );
-  const terminalCursorBlink = $derived(
-    settingsStore.getTerminalCursorBlink(),
-  );
-  const terminalFontLigatures = $derived(
-    settingsStore.getTerminalFontLigatures(),
-  );
-  const terminalGraphics = $derived(
-    settingsStore.getTerminalGraphics(),
-  );
+  const terminalLetterSpacing = $derived(settingsStore.getTerminalLetterSpacing());
+  const terminalCursorBlink = $derived(settingsStore.getTerminalCursorBlink());
+  const terminalFontLigatures = $derived(settingsStore.getTerminalFontLigatures());
+  const terminalGraphics = $derived(settingsStore.getTerminalGraphics());
 
   function defaultWebsocketPath(): string {
     if (!workspaceId) return "";
@@ -715,11 +691,7 @@
     return supportsReplayBoundary(websocketPath ?? defaultWebsocketPath());
   }
 
-  function appendConnectionParams(
-    url: string,
-    size: TerminalGeometry | null,
-    replayBoundary: boolean,
-  ): string {
+  function appendConnectionParams(url: string, size: TerminalGeometry | null, replayBoundary: boolean): string {
     const sep = url.includes("?") ? "&" : "?";
     const resizeActive = sentResizeActive ? "1" : "0";
     const { traceparent, baggage } = traceHeadersForRequest();
@@ -733,10 +705,7 @@
     return result;
   }
 
-  function buildWsUrl(
-    size: TerminalGeometry | null,
-    replayBoundary: boolean,
-  ): string | null {
+  function buildWsUrl(size: TerminalGeometry | null, replayBoundary: boolean): string | null {
     const path = websocketPath ?? defaultWebsocketPath();
     if (!path) return null;
 
@@ -753,10 +722,7 @@
   function withBasePath(path: string): string {
     const normalizedPath = path.startsWith("/") ? path : `/${path}`;
     if (!basePath) return normalizedPath;
-    if (
-      normalizedPath === basePath ||
-      normalizedPath.startsWith(`${basePath}/`)
-    ) {
+    if (normalizedPath === basePath || normalizedPath.startsWith(`${basePath}/`)) {
       return normalizedPath;
     }
     return `${basePath}${normalizedPath}`;
@@ -818,10 +784,7 @@
     return false;
   }
 
-  function sendControl(
-    type: "claim_resize" | "resize" | "refresh",
-    geometry: TerminalGeometry,
-  ): boolean {
+  function sendControl(type: "claim_resize" | "resize" | "refresh", geometry: TerminalGeometry): boolean {
     if (!resizeReady || !terminalSession?.isConnected()) return false;
     terminalSession.send(JSON.stringify(terminalControlMessage(type, geometry)));
     return true;
@@ -1016,7 +979,8 @@
 
     fitAddon?.fit();
     const fittedGeometry = terminalGeometry(terminal.cols, terminal.rows);
-    const dimensionsChanged = fittedGeometry.cols !== sentCols ||
+    const dimensionsChanged =
+      fittedGeometry.cols !== sentCols ||
       fittedGeometry.rows !== sentRows ||
       (fittedGeometry.pixelWidth ?? 0) !== sentPixelWidth ||
       (fittedGeometry.pixelHeight ?? 0) !== sentPixelHeight;
@@ -1029,13 +993,10 @@
     if (!authorityChanged && !dimensionsChanged) return;
     // Recorded only once the socket carried it — a resize computed before the
     // socket opened would otherwise be suppressed forever as already sent.
-    const geometryIntentGeneration = dimensionsChanged
-      ? currentTerminalGeometryIntent()
-      : null;
-    const claim = authorityChanged || (
-      geometryIntentGeneration !== null &&
-      geometryIntentGeneration !== claimedGeometryIntentGeneration
-    );
+    const geometryIntentGeneration = dimensionsChanged ? currentTerminalGeometryIntent() : null;
+    const claim =
+      authorityChanged ||
+      (geometryIntentGeneration !== null && geometryIntentGeneration !== claimedGeometryIntentGeneration);
     if (sendResize(fittedGeometry, claim)) {
       if (authorityChanged) {
         sentResizeActive = true;
@@ -1055,10 +1016,7 @@
     }
     if (!terminalSession?.isConnected()) return;
 
-    const pastedText =
-      event.clipboardData?.getData("text/plain") ||
-      event.clipboardData?.getData("text") ||
-      "";
+    const pastedText = event.clipboardData?.getData("text/plain") || event.clipboardData?.getData("text") || "";
     if (pastedText !== "") {
       if (!sendPastedInput(pastedText)) return;
       event.preventDefault();
@@ -1067,9 +1025,7 @@
     }
 
     const images = Array.from(event.clipboardData?.items ?? [])
-      .filter((item) =>
-        item.kind === "file" && SUPPORTED_TERMINAL_PASTE_IMAGE_TYPES.has(item.type)
-      )
+      .filter((item) => item.kind === "file" && SUPPORTED_TERMINAL_PASTE_IMAGE_TYPES.has(item.type))
       .map((item) => item.getAsFile())
       .filter((file): file is File => file !== null);
     if (images.length === 0) return;
@@ -1139,9 +1095,7 @@
         // claims as before once the socket attaches.
         const claimedSize = documentVisible() ? resizeAuthorityRegionSize() : null;
         sentResizeActive = claimedSize !== null;
-        const geometry = claimedSize
-          ? terminalGeometry(terminal.cols, terminal.rows)
-          : null;
+        const geometry = claimedSize ? terminalGeometry(terminal.cols, terminal.rows) : null;
         return buildWsUrl(replayBoundary ? null : geometry, replayBoundary) ?? undefined;
       },
       onOpen: () => {
@@ -1213,7 +1167,8 @@
       terminalLetterSpacing === appliedLetterSpacing &&
       terminalCursorBlink === appliedCursorBlink &&
       terminalFontLigatures === appliedFontLigatures
-    ) return;
+    )
+      return;
     const ligaturesChanged = terminalFontLigatures !== appliedFontLigatures;
     appliedTerminalFontFamily = terminalFontFamily;
     appliedFontSize = terminalFontSize;
@@ -1271,10 +1226,9 @@
     return Effect.gen(function* () {
       containerEl = node;
       yield* Effect.addFinalizer(() => Effect.sync(cleanup));
-      clipboardWriter = yield* makeTerminalClipboardWriter(
-        createBrowserTerminalClipboardPort(),
-        { onPointerGestureTimeout: cancelTerminalPointerGesture },
-      );
+      clipboardWriter = yield* makeTerminalClipboardWriter(createBrowserTerminalClipboardPort(), {
+        onPointerGestureTimeout: cancelTerminalPointerGesture,
+      });
       mouseDragAutoscroll = yield* makeTmuxMouseDragAutoscroll({
         send(data) {
           if (disabled || !terminalSession?.isConnected()) return;
@@ -1284,10 +1238,7 @@
       const refreshScheduler = yield* makeAnimationFrameScheduler(Effect.sync(refreshVisibleTerminal));
       const resizeScheduler = yield* makeAnimationFrameScheduler(Effect.sync(resizeVisibleTerminal));
       const firstPaintScheduler = yield* makeAnimationFrameScheduler(
-        nextAnimationFrame.pipe(
-          Effect.andThen(Effect.sync(() => switchTimer.record("first-paint"))),
-          Effect.asVoid,
-        ),
+        nextAnimationFrame.pipe(Effect.andThen(Effect.sync(() => switchTimer.record("first-paint"))), Effect.asVoid),
       );
       requestTerminalRefresh = refreshScheduler.schedule;
       requestTerminalResize = resizeScheduler.schedule;
@@ -1320,124 +1271,125 @@
       );
 
       function startTerminal(): void {
-      const term = new Terminal({
-        theme: appearance.theme,
-        // The ligatures addon registers a character joiner, which xterm
-        // exposes as proposed API. This is constructor-only and must be on
-        // before a user enables ligatures at runtime.
-        allowProposedApi: true,
-        allowTransparency: false,
-        cursorBlink: terminalCursorBlink,
-        drawBoldTextInBrightColors: true,
-        fontFamily: terminalFontFamily,
-        fontSize: terminalFontSize,
-        scrollback: terminalScrollback,
-        letterSpacing: terminalLetterSpacing,
-        lineHeight: terminalLineHeight,
-        linkHandler: terminalLinkHandler,
-        minimumContrastRatio: appearance.minimumContrastRatio,
-        rescaleOverlappingGlyphs: true,
-        scrollOnEraseInDisplay: true,
-        smoothScrollDuration: TERMINAL_SMOOTH_SCROLL_DURATION,
-        vtExtensions: {
-          kittyKeyboard: true,
-        },
-        windowOptions: {
-          getCellSizePixels: true,
-          getWinSizeChars: true,
-          getWinSizePixels: true,
-        },
-        disableStdin: disabled,
-      });
-      terminal = term;
-      unregisterTextureAtlasParticipant =
-        registerTerminalTextureAtlasParticipant(terminal);
+        const term = new Terminal({
+          theme: appearance.theme,
+          // The ligatures addon registers a character joiner, which xterm
+          // exposes as proposed API. This is constructor-only and must be on
+          // before a user enables ligatures at runtime.
+          allowProposedApi: true,
+          allowTransparency: false,
+          cursorBlink: terminalCursorBlink,
+          drawBoldTextInBrightColors: true,
+          fontFamily: terminalFontFamily,
+          fontSize: terminalFontSize,
+          scrollback: terminalScrollback,
+          letterSpacing: terminalLetterSpacing,
+          lineHeight: terminalLineHeight,
+          linkHandler: terminalLinkHandler,
+          minimumContrastRatio: appearance.minimumContrastRatio,
+          rescaleOverlappingGlyphs: true,
+          scrollOnEraseInDisplay: true,
+          smoothScrollDuration: TERMINAL_SMOOTH_SCROLL_DURATION,
+          vtExtensions: {
+            kittyKeyboard: true,
+          },
+          windowOptions: {
+            getCellSizePixels: true,
+            getWinSizeChars: true,
+            getWinSizePixels: true,
+          },
+          disableStdin: disabled,
+        });
+        terminal = term;
+        unregisterTextureAtlasParticipant = registerTerminalTextureAtlasParticipant(terminal);
 
-      term.open(containerEl);
-      const screen = containerEl.querySelector<HTMLElement>(".xterm-screen")!;
-      screen.addEventListener("mousedown", handleTerminalLinkMouse);
-      screen.addEventListener("mouseup", handleTerminalLinkMouse);
-      term.attachCustomKeyEventHandler(handleTerminalCustomKeyEvent);
-      term.parser.registerOscHandler(52, handleOsc52Clipboard);
-      switchTimer.record("terminal-constructed");
-      containerEl.addEventListener("paste", handleTerminalPaste, true);
-      containerEl.addEventListener(XTERM_GESTURE_CHANGE_EVENT, handleTerminalGestureChange, true);
+        term.open(containerEl);
+        const screen = containerEl.querySelector<HTMLElement>(".xterm-screen")!;
+        screen.addEventListener("mousedown", handleTerminalLinkMouse);
+        screen.addEventListener("mouseup", handleTerminalLinkMouse);
+        term.attachCustomKeyEventHandler(handleTerminalCustomKeyEvent);
+        term.parser.registerOscHandler(52, handleOsc52Clipboard);
+        switchTimer.record("terminal-constructed");
+        containerEl.addEventListener("paste", handleTerminalPaste, true);
+        containerEl.addEventListener(XTERM_GESTURE_CHANGE_EVENT, handleTerminalGestureChange, true);
 
-      const fit = new FitAddon();
-      fitAddon = fit;
-      term.loadAddon(fit);
-      syncImageAddon(terminalGraphics);
-      term.loadAddon(
-        new WebLinksAddon(openTerminalLink, {
-          hover: showTerminalLink,
-          leave: hideTerminalLink,
-        }),
-      );
+        const fit = new FitAddon();
+        fitAddon = fit;
+        term.loadAddon(fit);
+        syncImageAddon(terminalGraphics);
+        term.loadAddon(
+          new WebLinksAddon(openTerminalLink, {
+            hover: showTerminalLink,
+            leave: hideTerminalLink,
+          }),
+        );
 
-      if (terminalFontLigatures) {
-        ligaturesAddon = new LigaturesAddon();
-        term.loadAddon(ligaturesAddon);
-      }
-      rendererParked = !renderingEnabled;
-      recreateWebglAddon();
-
-      appliedTerminalFontFamily = terminalFontFamily;
-      appliedFontSize = terminalFontSize;
-      appliedScrollback = terminalScrollback;
-      appliedLineHeight = terminalLineHeight;
-      appliedLetterSpacing = terminalLetterSpacing;
-      appliedCursorBlink = terminalCursorBlink;
-      appliedFontLigatures = terminalFontLigatures;
-      fit.fit();
-
-      // Renderer autofocus runs only at terminal creation. Explicit pool/host
-      // requests use focus() above, but reveal- or enable-driven re-runs of the
-      // active effect must not steal focus from controls. The font-load wait is
-      // async, so creation autofocus only moves focus when the mount-time context
-      // is still current and isn't a dialog/menu/input.
-      const focusExplicitly = explicitFocusRequested;
-      const focusSoftly = softFocusRequested;
-      explicitFocusRequested = false;
-      softFocusRequested = false;
-      const activeEl = document.activeElement;
-      const softFocusStillAvailable =
-        focusSoftly &&
-        !focusIsSacred(activeEl) &&
-        (activeEl === null ||
-          activeEl === document.body ||
-          activeEl.contains(containerEl) ||
-          containerEl.contains(activeEl));
-      if (active && !disabled && (focusExplicitly || softFocusStillAvailable || (autoFocus && focusIntent.shouldFocus()))) {
-        term.focus();
-      }
-
-      term.onData((data: string) => {
-        if (disabled) return;
-        if (terminalSession?.isConnected()) {
-          terminalSession.send(encoder.encode(data));
-          mouseDragAutoscroll?.observeTerminalData(data);
+        if (terminalFontLigatures) {
+          ligaturesAddon = new LigaturesAddon();
+          term.loadAddon(ligaturesAddon);
         }
-      });
+        rendererParked = !renderingEnabled;
+        recreateWebglAddon();
 
-      term.onBinary((data: string) => {
-        if (disabled) return;
-        if (terminalSession?.isConnected()) {
-          const buf = new Uint8Array(data.length);
-          for (let i = 0; i < data.length; i++) {
-            buf[i] = data.charCodeAt(i) & 0xff;
+        appliedTerminalFontFamily = terminalFontFamily;
+        appliedFontSize = terminalFontSize;
+        appliedScrollback = terminalScrollback;
+        appliedLineHeight = terminalLineHeight;
+        appliedLetterSpacing = terminalLetterSpacing;
+        appliedCursorBlink = terminalCursorBlink;
+        appliedFontLigatures = terminalFontLigatures;
+        fit.fit();
+
+        // Renderer autofocus runs only at terminal creation. Explicit pool/host
+        // requests use focus() above, but reveal- or enable-driven re-runs of the
+        // active effect must not steal focus from controls. The font-load wait is
+        // async, so creation autofocus only moves focus when the mount-time context
+        // is still current and isn't a dialog/menu/input.
+        const focusExplicitly = explicitFocusRequested;
+        const focusSoftly = softFocusRequested;
+        explicitFocusRequested = false;
+        softFocusRequested = false;
+        const activeEl = document.activeElement;
+        const softFocusStillAvailable =
+          focusSoftly &&
+          !focusIsSacred(activeEl) &&
+          (activeEl === null ||
+            activeEl === document.body ||
+            activeEl.contains(containerEl) ||
+            containerEl.contains(activeEl));
+        if (
+          active &&
+          !disabled &&
+          (focusExplicitly || softFocusStillAvailable || (autoFocus && focusIntent.shouldFocus()))
+        ) {
+          term.focus();
+        }
+
+        term.onData((data: string) => {
+          if (disabled) return;
+          if (terminalSession?.isConnected()) {
+            terminalSession.send(encoder.encode(data));
+            mouseDragAutoscroll?.observeTerminalData(data);
           }
-          terminalSession.send(buf);
-        }
-      });
+        });
+
+        term.onBinary((data: string) => {
+          if (disabled) return;
+          if (terminalSession?.isConnected()) {
+            const buf = new Uint8Array(data.length);
+            for (let i = 0; i < data.length; i++) {
+              buf[i] = data.charCodeAt(i) & 0xff;
+            }
+            terminalSession.send(buf);
+          }
+        });
       }
 
       const startOwnedTerminal = Effect.gen(function* () {
         yield* Effect.sync(startTerminal);
         yield* observeResize(containerEl, () => scheduleTerminalResize());
         if (!isAttachableInitialStatus(initialStatus)) {
-          terminal?.write(
-            `\r\n\x1b[90m[${initialStatusMessage(initialStatus)}]\x1b[0m\r\n`,
-          );
+          terminal?.write(`\r\n\x1b[90m[${initialStatusMessage(initialStatus)}]\x1b[0m\r\n`);
           return;
         }
         const session = createTerminalSession();
@@ -1481,11 +1433,7 @@
       );
       switchTimer.record(
         "fonts-ready",
-        fontResult === FONT_FAILED
-          ? { error: true }
-          : fontResult === FONT_TIMED_OUT
-            ? { timedOut: true }
-            : undefined,
+        fontResult === FONT_FAILED ? { error: true } : fontResult === FONT_TIMED_OUT ? { timedOut: true } : undefined,
       );
       yield* startOwnedTerminal;
 
@@ -1517,10 +1465,7 @@
   onpointerup={handleTerminalPointerEnd}
   onpointercancel={handleTerminalPointerCancel}
 />
-<svelte:document
-  onpointerdowncapture={handleDocumentPointerDown}
-  onvisibilitychange={handleDocumentVisibilityChange}
-/>
+<svelte:document onpointerdowncapture={handleDocumentPointerDown} onvisibilitychange={handleDocumentVisibilityChange} />
 
 <div
   class="terminal-container"
@@ -1540,7 +1485,7 @@
       <span>{hoveredTerminalLink}</span>
       <small>{terminalLinkModifierLabel}+Click to open link</small>
     </div>
-    {/if}
+  {/if}
 </div>
 
 <style>

@@ -75,16 +75,24 @@
   ];
 
   const FILTER_GROUPS = [
-    { key: "item_types", label: "Default item types", options: [
-      { value: "pr", label: "Pull requests" },
-      { value: "issue", label: "Issues" },
-    ] },
-    { key: "event_types", label: "Default event types", options: [
-      { value: "comment", label: "Comments" },
-      { value: "review", label: "Reviews" },
-      { value: "commit", label: "Commits" },
-      { value: "force_push", label: "Force pushes" },
-    ] },
+    {
+      key: "item_types",
+      label: "Default item types",
+      options: [
+        { value: "pr", label: "Pull requests" },
+        { value: "issue", label: "Issues" },
+      ],
+    },
+    {
+      key: "event_types",
+      label: "Default event types",
+      options: [
+        { value: "comment", label: "Comments" },
+        { value: "review", label: "Reviews" },
+        { value: "commit", label: "Commits" },
+        { value: "force_push", label: "Force pushes" },
+      ],
+    },
   ] as const;
 
   const FILTER_TOGGLES = [
@@ -120,7 +128,11 @@
         Effect.matchEffect({
           onFailure: (failure) =>
             Effect.sync(() => {
-              if (version === saveVersion) onUpdate({ ...confirmedActivity ?? previous, default_branch_retention_days: activity.default_branch_retention_days });
+              if (version === saveVersion)
+                onUpdate({
+                  ...(confirmedActivity ?? previous),
+                  default_branch_retention_days: activity.default_branch_retention_days,
+                });
               showFlash(settingsErrorMessage(failure), { tone: "danger" });
             }),
           onSuccess: (settings) =>
@@ -218,7 +230,13 @@
 
 <div class="setting-row">
   <span class="setting-label">Collapse threads by default</span>
-  <button class="toggle-btn" class:toggle-on={activity.collapse_threads} onclick={toggleCollapseThreads} aria-label="Toggle collapse threads by default" aria-pressed={activity.collapse_threads}>
+  <button
+    class="toggle-btn"
+    class:toggle-on={activity.collapse_threads}
+    onclick={toggleCollapseThreads}
+    aria-label="Toggle collapse threads by default"
+    aria-pressed={activity.collapse_threads}
+  >
     <span class="toggle-track"><span class="toggle-thumb"></span></span>
   </button>
 </div>
@@ -238,7 +256,11 @@
     <legend class="setting-label">{group.label}</legend>
     <div class="filter-options">
       {#each group.options as option (option.value)}
-        <Checkbox label={option.label} checked={activity[group.key].includes(option.value)} onchange={() => toggleSelection(group.key, option.value)} />
+        <Checkbox
+          label={option.label}
+          checked={activity[group.key].includes(option.value)}
+          onchange={() => toggleSelection(group.key, option.value)}
+        />
       {/each}
     </div>
   </fieldset>
@@ -247,7 +269,13 @@
 {#each FILTER_TOGGLES as toggle (toggle.key)}
   <div class="setting-row">
     <span class="setting-label">{toggle.label}</span>
-    <button class="toggle-btn" class:toggle-on={activity[toggle.key]} onclick={() => update({ [toggle.key]: !activity[toggle.key] })} aria-label={toggle.label} aria-pressed={activity[toggle.key]}>
+    <button
+      class="toggle-btn"
+      class:toggle-on={activity[toggle.key]}
+      onclick={() => update({ [toggle.key]: !activity[toggle.key] })}
+      aria-label={toggle.label}
+      aria-pressed={activity[toggle.key]}
+    >
       <span class="toggle-track"><span class="toggle-thumb"></span></span>
     </button>
   </div>
@@ -255,14 +283,26 @@
 
 <div class="setting-row">
   <span class="setting-label">Hide closed/merged</span>
-  <button class="toggle-btn" class:toggle-on={activity.hide_closed} onclick={toggleHideClosed} aria-label="Toggle hide closed/merged" aria-pressed={activity.hide_closed}>
+  <button
+    class="toggle-btn"
+    class:toggle-on={activity.hide_closed}
+    onclick={toggleHideClosed}
+    aria-label="Toggle hide closed/merged"
+    aria-pressed={activity.hide_closed}
+  >
     <span class="toggle-track"><span class="toggle-thumb"></span></span>
   </button>
 </div>
 
 <div class="setting-row">
   <span class="setting-label">Hide bots</span>
-  <button class="toggle-btn" class:toggle-on={activity.hide_bots} onclick={toggleHideBots} aria-label="Toggle hide bots" aria-pressed={activity.hide_bots}>
+  <button
+    class="toggle-btn"
+    class:toggle-on={activity.hide_bots}
+    onclick={toggleHideBots}
+    aria-label="Toggle hide bots"
+    aria-pressed={activity.hide_bots}
+  >
     <span class="toggle-track"><span class="toggle-thumb"></span></span>
   </button>
 </div>
@@ -299,22 +339,67 @@
 </div>
 
 <style>
-  .filter-group { margin: 0; padding: 0; border: 0; min-width: 0; }
-  .filter-options { display: flex; flex-wrap: wrap; gap: var(--space-4); padding-block: var(--space-3); }
-  .setting-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-5); min-height: 32px; }
-  .setting-label { font-size: var(--font-size-md); color: var(--text-secondary); }
-  .notification-setting { display: flex; flex-direction: column; }
-  .toggle-btn { cursor: pointer; padding: 0; background: none; }
+  .filter-group {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    min-width: 0;
+  }
+  .filter-options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-4);
+    padding-block: var(--space-3);
+  }
+  .setting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-5);
+    min-height: 32px;
+  }
+  .setting-label {
+    font-size: var(--font-size-md);
+    color: var(--text-secondary);
+  }
+  .notification-setting {
+    display: flex;
+    flex-direction: column;
+  }
+  .toggle-btn {
+    cursor: pointer;
+    padding: 0;
+    background: none;
+  }
   .toggle-track {
-    display: block; width: 36px; height: 20px; border-radius: 10px;
-    background: var(--bg-inset); border: 1px solid var(--border-muted);
-    position: relative; transition: background 0.15s, border-color 0.15s;
+    display: block;
+    width: 36px;
+    height: 20px;
+    border-radius: 10px;
+    background: var(--bg-inset);
+    border: 1px solid var(--border-muted);
+    position: relative;
+    transition:
+      background 0.15s,
+      border-color 0.15s;
   }
-  .toggle-on .toggle-track { background: var(--accent-blue); border-color: var(--accent-blue); }
+  .toggle-on .toggle-track {
+    background: var(--accent-blue);
+    border-color: var(--accent-blue);
+  }
   .toggle-thumb {
-    display: block; width: 14px; height: 14px; border-radius: 50%;
-    background: white; position: absolute; top: 2px; left: 2px;
-    transition: transform 0.15s; box-shadow: var(--shadow-sm);
+    display: block;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: white;
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    transition: transform 0.15s;
+    box-shadow: var(--shadow-sm);
   }
-  .toggle-on .toggle-thumb { transform: translateX(16px); }
+  .toggle-on .toggle-thumb {
+    transform: translateX(16px);
+  }
 </style>

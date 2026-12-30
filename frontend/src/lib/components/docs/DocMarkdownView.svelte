@@ -4,11 +4,7 @@
   import { untrack } from "svelte";
   import Modal from "../shared/Modal.svelte";
   import { decodeURIComponentSafe } from "../../utils/decode-uri-component.js";
-  import {
-    renderDocsMarkdown,
-    renderHighlightedDocsMarkdown,
-    type DocsMarkdownOptions,
-  } from "../../api/docs/markdown";
+  import { renderDocsMarkdown, renderHighlightedDocsMarkdown, type DocsMarkdownOptions } from "../../api/docs/markdown";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { observeIntersections } from "../../browser/observers.js";
 
@@ -229,8 +225,8 @@
       event.preventDefault();
       // The renderer parks the UID in data-kata-uid so the scheme
       // doesn't have to pass DOMPurify's URI allowlist.
-      const uid = anchor.getAttribute("data-kata-uid")
-        ?? (anchor.getAttribute("href") ?? "").replace(/^kata:\/\/issue\//, "");
+      const uid =
+        anchor.getAttribute("data-kata-uid") ?? (anchor.getAttribute("href") ?? "").replace(/^kata:\/\/issue\//, "");
       if (uid) onSelectKataReference?.(uid, undefined, "uid");
       return;
     }
@@ -304,10 +300,26 @@
     scroll-margin-top: 16px;
   }
 
-  .doc-markdown :global(h1) { font-size: var(--font-size-4xl); margin: 0 0 12px; font-weight: 700; }
-  .doc-markdown :global(h2) { font-size: var(--font-size-3xl); margin: 22px 0 10px; font-weight: 600; }
-  .doc-markdown :global(h3) { font-size: var(--font-size-doc-h3); margin: 18px 0 8px; font-weight: 600; }
-  .doc-markdown :global(h4) { font-size: var(--font-size-doc-h4); margin: 14px 0 6px; font-weight: 600; }
+  .doc-markdown :global(h1) {
+    font-size: var(--font-size-4xl);
+    margin: 0 0 12px;
+    font-weight: 700;
+  }
+  .doc-markdown :global(h2) {
+    font-size: var(--font-size-3xl);
+    margin: 22px 0 10px;
+    font-weight: 600;
+  }
+  .doc-markdown :global(h3) {
+    font-size: var(--font-size-doc-h3);
+    margin: 18px 0 8px;
+    font-weight: 600;
+  }
+  .doc-markdown :global(h4) {
+    font-size: var(--font-size-doc-h4);
+    margin: 14px 0 6px;
+    font-weight: 600;
+  }
   .doc-markdown :global(h5),
   .doc-markdown :global(h6) {
     font-size: var(--font-size-doc-body);
@@ -349,7 +361,9 @@
     color: var(--accent-blue);
     text-decoration: none;
     border-bottom: 1px solid color-mix(in srgb, var(--accent-blue) 25%, transparent);
-    transition: border-color 0.15s, color 0.15s;
+    transition:
+      border-color 0.15s,
+      color 0.15s;
   }
 
   .doc-markdown :global(a:hover) {
@@ -509,7 +523,9 @@
     font-size: var(--font-size-sm);
     font-family: var(--font-mono);
     border: 1px solid var(--border-default);
-    transition: background 0.1s, border-color 0.1s;
+    transition:
+      background 0.1s,
+      border-color 0.1s;
   }
 
   .picker-row:hover {

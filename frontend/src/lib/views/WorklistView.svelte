@@ -55,7 +55,14 @@
 
   interface Props {
     worklistId: number | null;
-    onTitleChange?: (title: { id: number | null; selected: WorklistItemSelection | undefined; target: WorklistItemSelection | undefined; hideSelection: boolean } | null) => void;
+    onTitleChange?: (
+      title: {
+        id: number | null;
+        selected: WorklistItemSelection | undefined;
+        target: WorklistItemSelection | undefined;
+        hideSelection: boolean;
+      } | null,
+    ) => void;
     selected?: WorklistItemSelection | undefined;
     isSidebarCollapsed?: boolean;
     sidebarWidth?: number;
@@ -92,8 +99,8 @@
   const effectiveFilters = $derived({
     ...filters,
     search:
-      pinnedFilters?.activeQueryTokens("worklists", settings.getPinnedFilters?.() ?? [], filters.search)
-      ?? filters.search,
+      pinnedFilters?.activeQueryTokens("worklists", settings.getPinnedFilters?.() ?? [], filters.search) ??
+      filters.search,
   });
   // Keep team/org roster syncing in the view so collapsing the rail never
   // cancels an in-flight lookup needed for keyboard navigation.
@@ -129,8 +136,17 @@
         (detailError?.kind === "notFound" || (loadedWorklist !== null && worklist === null))),
   );
   const showDetailError = $derived(!worklist && detailError?.kind === "failed");
-  const showSummariesError = $derived(!worklist && !showDetailError && routedListMissing && worklists.getSummariesError() !== null);
-  const showNoWorklists = $derived(!worklist && !showDetailError && !showSummariesError && routedListMissing && worklists.summariesLoaded() && summaries.length === 0);
+  const showSummariesError = $derived(
+    !worklist && !showDetailError && routedListMissing && worklists.getSummariesError() !== null,
+  );
+  const showNoWorklists = $derived(
+    !worklist &&
+      !showDetailError &&
+      !showSummariesError &&
+      routedListMissing &&
+      worklists.summariesLoaded() &&
+      summaries.length === 0,
+  );
   const selectedItem = $derived(worklist?.items.find((item) => worklistItemMatchesSelection(item, selected)) ?? null);
   const selectedKey = $derived(selectedItem ? worklistItemKey(selectedItem) : null);
   const detailTab = $derived<WorklistDetailTab>(selected?.detailTab ?? "conversation");
@@ -195,7 +211,9 @@
     }
     if (hasPendingGitHubTeamLookup(searchTeams)) return;
     selectFirstItemOnArrival = null;
-    const rows = untrack(() => worklistStoredRows(worklist.items, effectiveFilters, getGlobalRepo(), getCachedGitHubTeamMembers));
+    const rows = untrack(() =>
+      worklistStoredRows(worklist.items, effectiveFilters, getGlobalRepo(), getCachedGitHubTeamMembers),
+    );
     const rememberedKey = untrack(() => lastWorklistItemKey(worklist.id));
     const first = rows.find((item) => worklistItemKey(item) === rememberedKey) ?? rows[0];
     if (first) untrack(() => replaceUrl(buildWorklistRoute(worklist.id, worklistItemSelection(first))));
@@ -206,11 +224,7 @@
     const key = selectedKey;
     if (!list || list.id !== worklistId) return;
     untrack(() =>
-      rememberWorklist(
-        list.id,
-        key,
-        worklists.summariesLoaded() ? summaries.map((summary) => summary.id) : null,
-      ),
+      rememberWorklist(list.id, key, worklists.summariesLoaded() ? summaries.map((summary) => summary.id) : null),
     );
   });
 
@@ -239,7 +253,9 @@
   function visibleKeys(list: Worklist): readonly string[] {
     const reported = isSidebarCollapsed ? undefined : visibleOrders.get(list);
     if (reported) return reported;
-    return worklistStoredRows(list.items, effectiveFilters, getGlobalRepo(), getCachedGitHubTeamMembers).map(worklistItemKey);
+    return worklistStoredRows(list.items, effectiveFilters, getGlobalRepo(), getCachedGitHubTeamMembers).map(
+      worklistItemKey,
+    );
   }
 
   // An agent rewrite can drop the open item. Of the rows shown afterward, move
@@ -301,7 +317,8 @@
         runtime,
         openReference,
         node,
-        () => settings.getConfiguredRepos().map((repo) => ({ provider: repo.provider, platformHost: repo.platform_host })),
+        () =>
+          settings.getConfiguredRepos().map((repo) => ({ provider: repo.provider, platformHost: repo.platform_host })),
         (ref) => offerAddRepository(ref, openReference),
       ),
     );
@@ -404,7 +421,9 @@
     setHandled([current], true, () => {
       const route = getRoute();
       const stillOpen =
-        route.page === "worklists" && route.worklistId === list.id && worklistItemMatchesSelection(current, route.selected);
+        route.page === "worklists" &&
+        route.worklistId === list.id &&
+        worklistItemMatchesSelection(current, route.selected);
       if (stillOpen) step(1, keys);
     });
   }
@@ -413,6 +432,15 @@
   // rail is collapsed, as the pull request list's do.
   $effect(() => {
     return registerScopedActions("worklist-view", [
+      {
+        id: "worklists.close-item",
+        label: "Close worklist item",
+        scope: "view-worklists",
+        binding: { key: "Escape" },
+        priority: 0,
+        when: (ctx) => ctx.page === "worklists" && selected !== undefined,
+        handler: closeItem,
+      },
       {
         id: "worklists.next",
         label: "Next worklist item",
@@ -493,7 +521,9 @@
       : null,
   );
   const isPRSelection = $derived(prSelection !== null);
-  const visitKey = $derived(prSelection ? providerItemKey({ ...prSelection, platformHost: prSelection.platformHost ?? "" }) : null);
+  const visitKey = $derived(
+    prSelection ? providerItemKey({ ...prSelection, platformHost: prSelection.platformHost ?? "" }) : null,
+  );
   $effect(() => {
     if (visitKey === null) return;
     untrack(() => {
@@ -605,7 +635,12 @@
     {@const restoring = dismissal.state.kind === "restoring"}
     <div class="worklist-undo-row" role="status">
       <span>Dismissed {dismissal.state.title}.</span>
-      <Button size="sm" label={restoring ? "Restoring" : "Undo"} disabled={restoring} onclick={() => dismissal.undo()} />
+      <Button
+        size="sm"
+        label={restoring ? "Restoring" : "Undo"}
+        disabled={restoring}
+        onclick={() => dismissal.undo()}
+      />
     </div>
   {/if}
 
@@ -719,7 +754,8 @@
             operation: "retry worklist",
             safeContext: {},
             onFailure: () => {},
-          })}
+          })
+        }
       />
     </div>
   {:else if showSummariesError}
@@ -733,7 +769,8 @@
             operation: "retry worklists",
             safeContext: {},
             onFailure: () => {},
-          })}
+          })
+        }
       />
     </div>
   {:else if showNoWorklists}

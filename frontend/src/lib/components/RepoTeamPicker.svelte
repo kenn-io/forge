@@ -1,10 +1,5 @@
 <script lang="ts">
-  import {
-    SelectDropdown,
-    Typeahead,
-    type SelectDropdownOption,
-    type TypeaheadOption,
-  } from "@kenn-io/kit-ui";
+  import { SelectDropdown, Typeahead, type SelectDropdownOption, type TypeaheadOption } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import { onDestroy, onMount } from "svelte";
   import { getAppRuntime } from "../app/runtime-context.js";
@@ -83,9 +78,7 @@
           return {
             name: team.slug,
             label,
-            ...(team.name && team.name.toLowerCase() !== team.slug.toLowerCase()
-              ? { meta: team.slug }
-              : {}),
+            ...(team.name && team.name.toLowerCase() !== team.slug.toLowerCase() ? { meta: team.slug } : {}),
           };
         })
       : [],
@@ -196,7 +189,11 @@
   });
 
   const credentialHost = $derived(
-    teams.status === "failed" ? teams.credentialHost : teamRepos.status === "failed" ? teamRepos.credentialHost : undefined,
+    teams.status === "failed"
+      ? teams.credentialHost
+      : teamRepos.status === "failed"
+        ? teamRepos.credentialHost
+        : undefined,
   );
 
   function apply(): void {
@@ -214,8 +211,8 @@
 >
   <div class="team-picker-content">
     <p class="team-picker-note">
-      Shows teams and repositories your GitHub user credential can see. Organizations are the owners of your
-      configured repositories.
+      Shows teams and repositories your GitHub user credential can see. Organizations are the owners of your configured
+      repositories.
     </p>
     <div class="team-picker-field">
       <span class="team-picker-label" aria-hidden="true">Organization</span>
@@ -243,7 +240,11 @@
     </div>
 
     {#if credentialHost !== undefined}
-      <CredentialNotice host={credentialHost} message="Team lookup needs your GitHub account." onReady={() => retry?.()} />
+      <CredentialNotice
+        host={credentialHost}
+        message="Team lookup needs your GitHub account."
+        onReady={() => retry?.()}
+      />
     {:else if teams.status === "failed"}
       <p class="team-picker-error" role="alert">{teams.message}</p>
     {:else if teams.status === "loaded" && teams.value.length === 0}
@@ -264,17 +265,30 @@
     {:else if teamRepos.status === "loaded"}
       <p class="team-picker-note" role="status">
         {#if matchCount === 0}
-          None of the repositories this credential can see in {teamName} are configured in Forge. Add them in
-          Settings, or choose another team.
+          None of the repositories this credential can see in {teamName} are configured in Forge. Add them in Settings,
+          or choose another team.
         {:else}
           {matchCount} configured {matchCount === 1 ? "repository" : "repositories"} from {teamName} will replace the
           current selection. You can edit it before saving.
         {/if}
       </p>
     {/if}
-    {#if selectedOrg && selectedOrg.platform_host.toLowerCase() === "github.com" && (teams.status === "failed" || (teams.status === "loaded" && teams.value.length === 0) || teamRepos.status === "failed")}
+    {#if
+      selectedOrg &&
+      selectedOrg.platform_host.toLowerCase() === "github.com" &&
+      (teams.status === "failed" ||
+        (teams.status === "loaded" && teams.value.length === 0) ||
+        teamRepos.status === "failed")
+    }
       {@const org = selectedOrg}
-      <button type="button" class="team-picker-link" onclick={() => { onClose(); navigate(accountsPath(org.owner)); }}>
+      <button
+        type="button"
+        class="team-picker-link"
+        onclick={() => {
+          onClose();
+          navigate(accountsPath(org.owner));
+        }}
+      >
         Add a token for {org.owner}
       </button>
     {/if}
@@ -285,9 +299,7 @@
     {#if retry}
       <DialogButton onclick={retry}>Retry</DialogButton>
     {/if}
-    <DialogButton tone="primary" disabled={selection === undefined} onclick={apply}>
-      Use selection
-    </DialogButton>
+    <DialogButton tone="primary" disabled={selection === undefined} onclick={apply}>Use selection</DialogButton>
   {/snippet}
 </Modal>
 

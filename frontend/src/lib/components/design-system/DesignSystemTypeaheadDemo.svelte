@@ -14,9 +14,7 @@
     return repo ? repoValue(repo) : undefined;
   });
 
-  const selectedRepo = $derived(
-    repoSelectionChanged ? repoSelection : configuredRepoSelection,
-  );
+  const selectedRepo = $derived(repoSelectionChanged ? repoSelection : configuredRepoSelection);
 
   function repoValue(repo: ConfigRepo): string {
     const path = repo.repo_path || `${repo.owner}/${repo.name}`;
@@ -34,50 +32,28 @@
 </script>
 
 <div class="typeahead-demo-grid" data-testid="design-system-typeahead-demo">
-  <section
-    class="typeahead-example"
-    aria-labelledby="typeahead-empty-title"
-    data-testid="typeahead-default"
-  >
+  <section class="typeahead-example" aria-labelledby="typeahead-empty-title" data-testid="typeahead-default">
     <div class="example-copy">
       <h3 id="typeahead-empty-title">Default trigger</h3>
       <p>{displaySelection(blankSelection)}</p>
     </div>
-    <RepoTypeahead
-      selected={blankSelection}
-      onchange={(repo) => (blankSelection = repo)}
-    />
+    <RepoTypeahead selected={blankSelection} onchange={(repo) => (blankSelection = repo)} />
   </section>
 
-  <section
-    class="typeahead-example"
-    aria-labelledby="typeahead-selected-title"
-    data-testid="typeahead-selected"
-  >
+  <section class="typeahead-example" aria-labelledby="typeahead-selected-title" data-testid="typeahead-selected">
     <div class="example-copy">
       <h3 id="typeahead-selected-title">Selected repo</h3>
       <p>{displaySelection(selectedRepo)}</p>
     </div>
-    <RepoTypeahead
-      selected={selectedRepo}
-      onchange={updateRepoSelection}
-    />
+    <RepoTypeahead selected={selectedRepo} onchange={updateRepoSelection} />
   </section>
 
-  <section
-    class="typeahead-example open-state"
-    aria-labelledby="typeahead-open-title"
-    data-testid="typeahead-open"
-  >
+  <section class="typeahead-example open-state" aria-labelledby="typeahead-open-title" data-testid="typeahead-open">
     <div class="example-copy">
       <h3 id="typeahead-open-title">Open dropdown</h3>
       <p>{displaySelection(selectedRepo)}</p>
     </div>
-    <RepoTypeahead
-      selected={selectedRepo}
-      onchange={updateRepoSelection}
-      initialOpen={true}
-    />
+    <RepoTypeahead selected={selectedRepo} onchange={updateRepoSelection} initialOpen={true} />
   </section>
 </div>
 

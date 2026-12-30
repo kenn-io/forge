@@ -10,13 +10,7 @@
     onaction?: () => void;
   }
 
-  let {
-    title,
-    message,
-    tone = "neutral",
-    actionLabel = undefined,
-    onaction = undefined,
-  }: Props = $props();
+  let { title, message, tone = "neutral", actionLabel = undefined, onaction = undefined }: Props = $props();
 </script>
 
 <Card level="raised" padding="md" class={["repo-state", `repo-state--${tone}`].join(" ")}>
@@ -35,11 +29,7 @@
   }
 
   :global(.repo-state--error) {
-    border-color: color-mix(
-      in srgb,
-      var(--accent-red) 38%,
-      var(--border-default)
-    );
+    border-color: color-mix(in srgb, var(--accent-red) 38%, var(--border-default));
   }
 
   :global(.repo-state) h2 {

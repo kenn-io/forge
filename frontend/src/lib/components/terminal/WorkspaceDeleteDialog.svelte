@@ -38,7 +38,6 @@
   // Stops the running check, so a closed dialog ignores its answer.
   let interruptCheck: (() => void) | undefined;
   let secondAsk = $state(false);
-  let confirmDialog: ReturnType<typeof ConfirmDialog> | undefined = $state();
 
   $effect(() => {
     if (!open) return;
@@ -49,7 +48,9 @@
         check = { count: 0 };
         return;
       }
-      startCheck(ids, (result) => { check = result; });
+      startCheck(ids, (result) => {
+        check = result;
+      });
       return () => interruptCheck?.();
     });
   });
@@ -58,10 +59,9 @@
     check = "checking";
     interruptCheck = runtime.runCommand(
       executeGeneratedApiRequest("count local-only commits", (client, signal) =>
-        client.WorkspacesService.getWorkspaceLocalOnlyCommits(
-          bulk ? { id: ids, skip_dirty: true } : { id: ids },
-          { signal },
-        ),
+        client.WorkspacesService.getWorkspaceLocalOnlyCommits(bulk ? { id: ids, skip_dirty: true } : { id: ids }, {
+          signal,
+        }),
       ).pipe(Effect.tap(({ count }) => Effect.sync(() => settle({ count })))),
       {
         operation: "count local-only commits",
@@ -93,15 +93,11 @@
   const secondMessage = $derived.by(() => {
     const after = `can't be recovered after ${bulk ? "they're" : "it's"} deleted.`;
     if (check === "failed") return `Any commits that exist only in ${holder} ${after}`;
-    return count === 1
-      ? `It exists only in ${holder} and ${after}`
-      : `They exist only in ${holder} and ${after}`;
+    return count === 1 ? `It exists only in ${holder} and ${after}` : `They exist only in ${holder} and ${after}`;
   });
 
   function askAgain(): void {
     secondAsk = true;
-    // A held Enter key repeats on the focused button, so leave it on the safe one.
-    confirmDialog?.focusCancel();
   }
 
   function confirm(event: MouseEvent): void {
@@ -124,14 +120,16 @@
   }
 </script>
 
-<ConfirmDialog
-  bind:this={confirmDialog}
-  {...dialog}
-  {open}
-  title={secondAsk ? (check === "failed" ? "Delete without checking?" : `Delete ${commits}?`) : title}
-  message={secondAsk ? [secondMessage, remoteNote].filter(Boolean).join(" ") : message}
-  hint={secondAsk ? undefined : firstHint}
-  confirmLabel={secondAsk ? `Delete ${bulk ? "workspaces" : "workspace"} and commits` : confirmLabel}
-  confirmDisabled={check === "checking"}
-  onConfirm={confirm}
-/>
+<!-- The second question is a new dialog, so focus starts on its safe answer. -->
+{#key secondAsk}
+  <ConfirmDialog
+    {...dialog}
+    {open}
+    title={secondAsk ? (check === "failed" ? "Delete without checking?" : `Delete ${commits}?`) : title}
+    message={secondAsk ? [secondMessage, remoteNote].filter(Boolean).join(" ") : message}
+    hint={secondAsk ? undefined : firstHint}
+    confirmLabel={secondAsk ? `Delete ${bulk ? "workspaces" : "workspace"} and commits` : confirmLabel}
+    confirmDisabled={check === "checking"}
+    onConfirm={confirm}
+  />
+{/key}

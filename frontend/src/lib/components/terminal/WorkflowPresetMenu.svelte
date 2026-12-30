@@ -1,5 +1,6 @@
 <script lang="ts">
   import { mountTerminalPopover } from "./terminal-popover.js";
+  import { escapeLayer } from "@kenn-io/kit-ui";
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import PlayIcon from "@lucide/svelte/icons/play";
   import SaveIcon from "@lucide/svelte/icons/save";
@@ -36,9 +37,7 @@
   let rootEl = $state<HTMLDivElement | null>(null);
   let panelEl = $state<HTMLDivElement | null>(null);
 
-  const selectedPreset = $derived(
-    presets.find((preset) => preset.id === selectedPresetId) ?? null,
-  );
+  const selectedPreset = $derived(presets.find((preset) => preset.id === selectedPresetId) ?? null);
 
   $effect(() => {
     if (disabled || !hostVisible) open = false;
@@ -54,17 +53,17 @@
       open = false;
     }
 
-    function onKeydown(ev: KeyboardEvent): void {
-      if (ev.key === "Escape") {
-        open = false;
-      }
-    }
+    const removeLayer = escapeLayer(() => {
+      open = false;
+      rootEl?.querySelector("button")?.focus();
+    }, panelEl);
 
+    // Captured on pointerdown: xterm stops some mousedown events, such as a
+    // Shift-press in a terminal that tracks the mouse.
     window.addEventListener("pointerdown", onPointerDown, true);
-    window.addEventListener("keydown", onKeydown);
     return () => {
+      removeLayer();
       window.removeEventListener("pointerdown", onPointerDown, true);
-      window.removeEventListener("keydown", onKeydown);
     };
   });
 </script>
@@ -98,7 +97,7 @@
       <button
         class="preset-command"
         type="button"
-        disabled={disabled}
+        {disabled}
         onclick={() => {
           if (disabled) return;
           open = false;
@@ -145,7 +144,7 @@
                 class="preset-delete"
                 type="button"
                 aria-label={`Delete ${preset.name}`}
-                disabled={disabled}
+                {disabled}
                 onclick={() => {
                   if (disabled) return;
                   onDelete?.(preset.id);

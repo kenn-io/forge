@@ -32,7 +32,7 @@ describe("commitAttribution", () => {
     ["Generated with Cortex Code", "snowflake", "Cortex Code"],
     ["Generated with Oh My Pi", "omp", "OhMyPi"],
     ["Generated with Amp", "sourcegraph", "Amp"],
-    ["Generated with Freebuff", "codebuff", "Freebuff"],
+    ["Generated with Freebuff", "freebuff", "Freebuff"],
     ["Generated with VS Code Copilot", "vscode", "VS Code Copilot"],
     ["Generated with OpenClaw", "openclaw", "OpenClaw"],
     ["Co-authored-by: Z.ai <agent@example.com>", "zai", "ZCode"],

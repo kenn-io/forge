@@ -3973,7 +3973,7 @@ describe("EventTimeline", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Delete" }));
 
     expect(onDeleteComment).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("button", { name: "Deleting..." }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Deleting..." }).getAttribute("aria-disabled")).toBe("true");
 
     finishDelete();
     await waitFor(() => {
@@ -4014,7 +4014,7 @@ describe("EventTimeline", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Delete comment" }));
     await fireEvent.click(screen.getByRole("button", { name: "Delete" }));
 
-    expect(screen.getByRole("button", { name: "Deleting..." }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Deleting..." }).getAttribute("aria-disabled")).toBe("true");
     expect(screen.getByRole("dialog", { name: "Delete comment?" })).toBeTruthy();
   });
 

@@ -2844,7 +2844,9 @@ test.describe("diff view", () => {
 
     await openDiffFilterMenu(page);
     await page.getByRole("switch", { name: "Rich preview" }).click();
-    await clickTreeFileItem(page, "assets/logo.png");
+    // A real press, unlike the helper's scripted click, closes the filter menu.
+    await treeFileItem(page, "assets/logo.png").click();
+    await expect(page.getByRole("switch", { name: "Rich preview" })).toBeHidden();
 
     const image = page.locator(".kit-image-preview img[alt='assets/logo.png']");
     await expect(image).toHaveAttribute("src", `data:image/png;base64,${firstLogo}`);

@@ -85,17 +85,16 @@
         },
       });
     }
-    return [...new Map(targets.map((option) => [option.key, option])).values()]
-      .sort((left, right) => left.label.localeCompare(right.label));
+    return [...new Map(targets.map((option) => [option.key, option])).values()].sort((left, right) =>
+      left.label.localeCompare(right.label),
+    );
   });
   const repoOptionsByKey = $derived.by(() => new Map(repoOptions.map((option) => [option.key, option])));
   const repoTypeaheadOptions = $derived<TypeaheadOption[]>(
     repoOptions.map((option) => ({ name: option.key, label: option.label })),
   );
   const pendingMappings = $derived(buildPendingMappings());
-  const isDirty = $derived(
-    JSON.stringify(pendingMappings) !== JSON.stringify(currentMappings),
-  );
+  const isDirty = $derived(JSON.stringify(pendingMappings) !== JSON.stringify(currentMappings));
   const hasInvalidDraft = $derived(
     drafts.some((draft) => draft.projectUID.trim() === "" || !repoOptionsByKey.has(draft.repoKey)),
   );
@@ -129,10 +128,7 @@
   }
 
   function daemonStatusTitle(daemon: KataDaemonInfo): string {
-    const details = [
-      `Health: ${daemon.health || "unknown"}`,
-      `API schema ${daemon.api_schema_version || "unknown"}`,
-    ];
+    const details = [`Health: ${daemon.health || "unknown"}`, `API schema ${daemon.api_schema_version || "unknown"}`];
     if (daemon.hint) details.push(daemon.hint);
     return details.join(" · ");
   }
@@ -203,7 +199,12 @@
           onSuccess: (roster) =>
             Effect.sync(() => {
               daemons = [...roster];
-              const effectiveID = (roster.find((daemon) => daemon.id === selectedDaemonID) ?? roster.find((daemon) => daemon.default) ?? roster[0])?.id ?? "";
+              const effectiveID =
+                (
+                  roster.find((daemon) => daemon.id === selectedDaemonID) ??
+                  roster.find((daemon) => daemon.default) ??
+                  roster[0]
+                )?.id ?? "";
               startDiagnostics(effectiveID, true);
             }),
         }),
@@ -297,9 +298,7 @@
 
   function addOverride(project: KataProjectMappingDiagnostic): void {
     const daemonID = diagnostics?.daemon_id ?? selectedDaemonID;
-    const existing = drafts.find(
-      (draft) => draft.projectUID === project.project_uid && draft.daemonID === daemonID,
-    );
+    const existing = drafts.find((draft) => draft.projectUID === project.project_uid && draft.daemonID === daemonID);
     if (existing) return;
     const mappedRepo = project.repo
       ? repoKey(project.repo.provider, project.repo.platform_host, project.repo.repo_path)
@@ -316,14 +315,18 @@
   }
 
   function sourceLabel(source?: string): string {
-    return ({
-      manual_daemon: "Manual, daemon-specific",
-      manual_global: "Manual, all daemons",
-      configured_clone: "Watched clone metadata",
-      registered_project: "Registered project",
-      local_project: "Local project",
-      tracked_repo: "Tracked repository name",
-    } as Record<string, string>)[source ?? ""] ?? "No matching repository";
+    return (
+      (
+        {
+          manual_daemon: "Manual, daemon-specific",
+          manual_global: "Manual, all daemons",
+          configured_clone: "Watched clone metadata",
+          registered_project: "Registered project",
+          local_project: "Local project",
+          tracked_repo: "Tracked repository name",
+        } as Record<string, string>
+      )[source ?? ""] ?? "No matching repository"
+    );
   }
 
   function statusTone(status: string): "success" | "warning" | "danger" | "muted" {
@@ -379,9 +382,11 @@
               }
             }),
         }),
-        Effect.ensuring(Effect.sync(() => {
-          saving = false;
-        })),
+        Effect.ensuring(
+          Effect.sync(() => {
+            saving = false;
+          }),
+        ),
       ),
       {
         operation: "save Kata project mappings",
@@ -393,7 +398,6 @@
 </script>
 
 <div class="kata-project-mappings">
-
   <section class="mapping-section" aria-label="Effective Kata project mappings">
     <div class="mapping-section-header">
       <div>
@@ -492,12 +496,7 @@
         <h3>Manual mappings</h3>
         <p>Overrides take precedence over the effective automatic mapping shown above.</p>
       </div>
-      <Button
-        size="sm"
-        type="button"
-        onclick={addMapping}
-        disabled={saving || repoOptions.length === 0}
-      >
+      <Button size="sm" type="button" onclick={addMapping} disabled={saving || repoOptions.length === 0}>
         <PlusIcon size="14" strokeWidth="2.2" aria-hidden="true" />
         Add mapping
       </Button>
@@ -510,13 +509,7 @@
           : "No manual Kata project mappings configured."}
       </p>
     {:else}
-      <Table
-        unsorted
-        aria-label="Kata project mappings"
-        zebra={false}
-        stickyHeader={false}
-        class="mapping-table-wrap"
-      >
+      <Table unsorted aria-label="Kata project mappings" zebra={false} stickyHeader={false} class="mapping-table-wrap">
         {#snippet header()}
           <th scope="col" class="daemon-col">Daemon</th>
           <th scope="col" class="project-col">Project UID</th>
@@ -577,24 +570,10 @@
   </section>
 
   <div class="settings-actions">
-    <Button
-      size="sm"
-      type="button"
-      onclick={resetDraft}
-      disabled={!isDirty || saving}
-      label="Reset"
-    >
+    <Button size="sm" type="button" onclick={resetDraft} disabled={!isDirty || saving} label="Reset">
       <RotateCcwIcon size="14" strokeWidth="2.2" aria-hidden="true" />
     </Button>
-    <Button
-      tone="info"
-      surface="solid"
-      type="button"
-      onclick={save}
-      disabled={!canSave}
-    >
-      Save Kata mappings
-    </Button>
+    <Button tone="info" surface="solid" type="button" onclick={save} disabled={!canSave}>Save Kata mappings</Button>
   </div>
 </div>
 
@@ -750,5 +729,4 @@
     justify-content: flex-end;
     gap: var(--space-4);
   }
-
 </style>

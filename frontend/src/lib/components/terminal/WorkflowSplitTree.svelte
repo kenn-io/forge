@@ -6,15 +6,16 @@
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import SparklesIcon from "@lucide/svelte/icons/sparkles";
   import TerminalIcon from "@lucide/svelte/icons/terminal";
-  import { clearActiveTabbedPanelDrag, readTabbedPanelTabDrag, startTabbedPanelTabDrag, workspaceTabDragScope } from "../shared/tabbed-panel-drag.js";
+  import {
+    clearActiveTabbedPanelDrag,
+    readTabbedPanelTabDrag,
+    startTabbedPanelTabDrag,
+    workspaceTabDragScope,
+  } from "../shared/tabbed-panel-drag.js";
   import TabbedPanelTree from "../shared/TabbedPanelTree.svelte";
   import type { TabbedPanelDescriptor, TabbedPanelLeaf } from "../shared/tabbed-panel-layout.js";
   import type { SplitDirection, WorkflowNode, WorkflowTabKey } from "./terminal-layout";
-  import {
-    clearActiveTerminalDrag,
-    readWorkflowTabDrag,
-    startWorkflowTabDrag,
-  } from "./terminal-drag";
+  import { clearActiveTerminalDrag, readWorkflowTabDrag, startWorkflowTabDrag } from "./terminal-drag";
   import { launchTargetHarness } from "./agentHarness";
 
   /**
@@ -54,9 +55,7 @@
     disabled?: boolean;
     onSelectTab?: ((tabKey: WorkflowTabKey) => void) | undefined;
     onFocusPane?: ((tabKey: WorkflowTabKey) => void) | undefined;
-    onMoveTabBefore?:
-      | ((sourceTabKey: WorkflowTabKey, targetTabKey: WorkflowTabKey) => void)
-      | undefined;
+    onMoveTabBefore?: ((sourceTabKey: WorkflowTabKey, targetTabKey: WorkflowTabKey) => void) | undefined;
     onAppendTabToLeaf?: ((sourceTabKey: WorkflowTabKey, leafID: string) => void) | undefined;
     onSplitTab?:
       | ((
@@ -176,11 +175,11 @@
   onFocusPane={(tabKey) => {
     onFocusPane?.(workflowTabFrom(tabKey));
   }}
-  onMoveTabBefore={(source, target) =>
-    !disabled && onMoveTabBefore?.(workflowTabFrom(source), workflowTabFrom(target))}
+  onMoveTabBefore={(source, target) => !disabled && onMoveTabBefore?.(workflowTabFrom(source), workflowTabFrom(target))}
   onAppendTabToLeaf={(source, leafID) => !disabled && onAppendTabToLeaf?.(workflowTabFrom(source), leafID)}
   onSplitTab={(source, leafID, direction, placement) =>
-    !disabled && onSplitTab?.(workflowTabFrom(source), leafID, splitDirectionFrom(direction), placement)}
+    !disabled && onSplitTab?.(workflowTabFrom(source), leafID, splitDirectionFrom(direction), placement)
+  }
   onTabDoubleClick={(tabKey) => {
     if (disabled) return;
     onRenameTab?.(workflowTabFrom(tabKey));
@@ -218,7 +217,7 @@
         class="tabbed-panel-tab-tool"
         title="Rename"
         aria-label={`Rename ${tab.label}`}
-        disabled={disabled}
+        {disabled}
         onclick={() => {
           if (disabled) return;
           onRenameTab?.(tabKey);
@@ -232,7 +231,7 @@
         class="tabbed-panel-tab-tool"
         title="Move to terminal"
         aria-label={`Move ${tab.label} to terminal`}
-        disabled={disabled}
+        {disabled}
         onclick={() => {
           if (disabled) return;
           onMoveTabToTerminal?.(tabKey);
@@ -246,7 +245,7 @@
         class="tabbed-panel-tab-tool"
         title="Close"
         aria-label={`Close ${tab.label}`}
-        disabled={disabled}
+        {disabled}
         onclick={() => {
           if (disabled) return;
           onCloseTab?.(tabKey);

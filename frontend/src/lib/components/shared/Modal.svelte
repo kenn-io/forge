@@ -8,6 +8,12 @@
   export function setModalHostShown(shown: () => boolean): void {
     setContext(MODAL_HOST_SHOWN, shown);
   }
+
+  /** Whether the page around a dialog is shown. Call it while the dialog's component starts. */
+  export function modalHostShown(): () => boolean {
+    const shown = getContext<(() => boolean) | undefined>(MODAL_HOST_SHOWN);
+    return () => shown?.() ?? true;
+  }
 </script>
 
 <script lang="ts">
@@ -59,8 +65,8 @@
     footer = undefined,
   }: Props = $props();
 
-  const hostShown = getContext<(() => boolean) | undefined>(MODAL_HOST_SHOWN);
-  const open = $derived(requestedOpen && (hostShown?.() ?? true));
+  const hostShown = modalHostShown();
+  const open = $derived(requestedOpen && hostShown());
 
   let bodyEl: HTMLElement | null = $state(null);
   let footEl: HTMLElement | null = $state(null);
@@ -77,34 +83,36 @@
 
   $effect(() => {
     if (!open) return;
-    const execution = untrack(() => runtime.runMicrotask(() => {
-      // Preserve focus claimed by a mounted child control first. Shared inputs
-      // implement autofocus in their mount attachment rather than by retaining
-      // an HTML autofocus attribute, so replacing it here would move focus back
-      // to the first field in the dialog.
-      const active = document.activeElement;
-      if (
-        active instanceof HTMLElement &&
-        (bodyEl?.contains(active) || footEl?.contains(active))
-      ) {
-        return;
-      }
+    const execution = untrack(() =>
+      runtime.runMicrotask(
+        () => {
+          // Preserve focus claimed by a mounted child control first. Shared inputs
+          // implement autofocus in their mount attachment rather than by retaining
+          // an HTML autofocus attribute, so replacing it here would move focus back
+          // to the first field in the dialog.
+          const active = document.activeElement;
+          if (active instanceof HTMLElement && (bodyEl?.contains(active) || footEl?.contains(active))) {
+            return;
+          }
 
-      // Otherwise prefer an explicit [data-autofocus] control, then a body
-      // input/textarea, then the first enabled body button, then the first
-      // enabled footer button — so confirmation dialogs land on their first
-      // action (Cancel) instead of the panel.
-      const explicit =
-        bodyEl?.querySelector<HTMLElement>("[data-autofocus]") ??
-        footEl?.querySelector<HTMLElement>("[data-autofocus]");
-      const primary = bodyEl?.querySelector<HTMLElement>(
-        "input:not([type='hidden']):not([disabled]), textarea:not([disabled])",
-      );
-      const action =
-        bodyEl?.querySelector<HTMLElement>("button:not([disabled])") ??
-        footEl?.querySelector<HTMLElement>("button:not([disabled])");
-      (explicit ?? primary ?? action)?.focus();
-    }, { operation: "focus opened modal", safeContext: { frameId: frameId ?? "shared-modal" } }));
+          // Otherwise prefer an explicit [data-autofocus] control, then a body
+          // input/textarea, then the first enabled body button, then the first
+          // enabled footer button — so confirmation dialogs land on their first
+          // action (Cancel) instead of the panel.
+          const explicit =
+            bodyEl?.querySelector<HTMLElement>("[data-autofocus]") ??
+            footEl?.querySelector<HTMLElement>("[data-autofocus]");
+          const primary = bodyEl?.querySelector<HTMLElement>(
+            "input:not([type='hidden']):not([disabled]), textarea:not([disabled])",
+          );
+          const action =
+            bodyEl?.querySelector<HTMLElement>("button:not([disabled])") ??
+            footEl?.querySelector<HTMLElement>("button:not([disabled])");
+          (explicit ?? primary ?? action)?.focus();
+        },
+        { operation: "focus opened modal", safeContext: { frameId: frameId ?? "shared-modal" } },
+      ),
+    );
     return execution.interrupt;
   });
 </script>

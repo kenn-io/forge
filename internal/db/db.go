@@ -182,8 +182,9 @@ const (
 // writer's cache is the one that fills. The mapping itself is pageable, not
 // resident.
 //
-// synchronous stays at the WAL default (FULL) so every committed transaction
-// is durable across power loss, not just process crashes. The values are
+// The WAL default (FULL) makes commits durable across power loss except
+// during runMigrations. The next durable write or checkpoint persists
+// those commits. Startup repeats any steps lost before then. The values are
 // constants rather than config: they are tuning for the daemon's own store,
 // not a user-facing preference, and config persistence has no I/O section.
 const connectionDSN = "?_pragma=busy_timeout(5000)" +
@@ -251,13 +252,33 @@ func openPool(dsn string, size int) (*sql.DB, error) {
 // migration stopped before commit reruns on the next Open, and
 // the daemon handles a shutdown signal once Open returns.
 func (d *DB) init() error {
-	if _, err := d.rw.ExecContext(context.Background(), "PRAGMA journal_mode=WAL"); err != nil {
+	var journalMode string
+	if err := d.rw.QueryRowContext(context.Background(), "PRAGMA journal_mode=WAL").Scan(&journalMode); err != nil {
 		return fmt.Errorf("enable WAL: %w", err)
+	}
+	var synchronous int
+	if err := d.rw.QueryRowContext(context.Background(), "PRAGMA synchronous").Scan(&synchronous); err != nil {
+		return fmt.Errorf("read synchronous mode: %w", err)
+	}
+
+	// Only in WAL mode can we skip per-commit flushes safely. After a
+	// power loss, startup repeats any lost migrations and schema repairs.
+	// Disposable databases already skip flushes with synchronous=OFF.
+	relaxSync := journalMode == "wal" && synchronous == 2 // FULL
+	if relaxSync {
+		if _, err := d.rw.ExecContext(context.Background(), "PRAGMA synchronous=NORMAL"); err != nil {
+			return fmt.Errorf("set synchronous=NORMAL: %w", err)
+		}
 	}
 
 	startVersion, err := runMigrations(d.rw)
 	if err != nil {
 		return err
+	}
+	if relaxSync {
+		if _, err := d.rw.ExecContext(context.Background(), "PRAGMA synchronous=FULL"); err != nil {
+			return fmt.Errorf("restore synchronous=FULL: %w", err)
+		}
 	}
 	if dbupgrade.NeedsLegacyTimestampRepair(startVersion) {
 		if err := d.Tx(context.Background(), func(tx *sql.Tx) error {

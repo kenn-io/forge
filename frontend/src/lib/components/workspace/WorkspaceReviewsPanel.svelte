@@ -20,7 +20,13 @@
   import JobTable from "../roborev/JobTable.svelte";
   import ReviewDrawer from "../roborev/ReviewDrawer.svelte";
 
-  let { workspaceID, worktreePath, workspaceRefreshToken, roborevBaseUrl, disabled = false }: {
+  let {
+    workspaceID,
+    worktreePath,
+    workspaceRefreshToken,
+    roborevBaseUrl,
+    disabled = false,
+  }: {
     workspaceID: string;
     worktreePath: string;
     workspaceRefreshToken: number;
@@ -32,7 +38,9 @@
   // The parent keys this panel by workspace and repository.
   const client = createRoborevClient(untrack(() => roborevBaseUrl));
   const owner = makeRoborevOwner(untrack(() => `workspace-reviews:${workspaceID}`));
-  const onError = (message: string) => { showFlash(message, { tone: "danger" }); };
+  const onError = (message: string) => {
+    showFlash(message, { tone: "danger" });
+  };
   const jobs = createJobsStore({ client, runtime, owner, onError });
   const review = createReviewStore({ client, runtime, owner, onError, onClosedChanged: () => jobs.loadJobs() });
   const log = createLogStore({ runtime, baseUrl: untrack(() => roborevBaseUrl), onError });
@@ -56,37 +64,48 @@
     const requestedPath = worktreePath;
     void workspaceRefreshToken;
     const id = workspaceID;
-    const execution = untrack(() => runtime.runCommand(
-      Effect.gen(function* () {
-        yield* Effect.sync(() => { loading = true; resolutionError = null; });
-        yield* daemon.refreshEffect;
-        if (!daemon.isAvailable()) return;
-        const workspace = manualFilter ? undefined : yield* loadReviewWorkspace(id);
-        const branch = workspace?.changes?.branch ?? workspace?.git_head_ref;
-        if (!repositorySelected) {
-          if (!requestedPath) return;
-          const rootPath = yield* resolveRoborevRepoRoot(client, requestedPath);
-          if (!rootPath) return;
+    const execution = untrack(() =>
+      runtime.runCommand(
+        Effect.gen(function* () {
           yield* Effect.sync(() => {
-            repositorySelected = true;
-            jobs.setRepoBranchFilter(rootPath, branch);
+            loading = true;
+            resolutionError = null;
           });
-        } else if (!manualFilter) {
-          jobs.setRepoBranchFilter(jobs.getFilterRepo(), branch);
-        }
-        yield* jobs.loadJobsEffect();
-        // Refresh reads the selected review again once loading ends, whatever its status.
-        yield* Effect.sync(rereadSelectedReview);
-      }).pipe(
-        Effect.catch(() => Effect.sync(() => {
-          // Keep reviews already on screen when a later refresh fails.
-          if (repositorySelected) onError("Failed to load local reviews");
-          else resolutionError = "Failed to load local reviews";
-        })),
-        Effect.ensuring(Effect.sync(() => { loading = false; })),
+          yield* daemon.refreshEffect;
+          if (!daemon.isAvailable()) return;
+          const workspace = manualFilter ? undefined : yield* loadReviewWorkspace(id);
+          const branch = workspace?.changes?.branch ?? workspace?.git_head_ref;
+          if (!repositorySelected) {
+            if (!requestedPath) return;
+            const rootPath = yield* resolveRoborevRepoRoot(client, requestedPath);
+            if (!rootPath) return;
+            yield* Effect.sync(() => {
+              repositorySelected = true;
+              jobs.setRepoBranchFilter(rootPath, branch);
+            });
+          } else if (!manualFilter) {
+            jobs.setRepoBranchFilter(jobs.getFilterRepo(), branch);
+          }
+          yield* jobs.loadJobsEffect();
+          // Refresh reads the selected review again once loading ends, whatever its status.
+          yield* Effect.sync(rereadSelectedReview);
+        }).pipe(
+          Effect.catch(() =>
+            Effect.sync(() => {
+              // Keep reviews already on screen when a later refresh fails.
+              if (repositorySelected) onError("Failed to load local reviews");
+              else resolutionError = "Failed to load local reviews";
+            }),
+          ),
+          Effect.ensuring(
+            Effect.sync(() => {
+              loading = false;
+            }),
+          ),
+        ),
+        { operation: "refresh workspace local reviews", safeContext: { owner }, onFailure: () => {} },
       ),
-      { operation: "refresh workspace local reviews", safeContext: { owner }, onFailure: () => {} },
-    ));
+    );
     return execution.interrupt;
   });
 
@@ -97,14 +116,21 @@
   });
 
   const rereadSelectedReview = followRoborevReviews({
-    runtime, jobs, review, owner,
+    runtime,
+    jobs,
+    review,
+    owner,
     baseUrl: untrack(() => roborevBaseUrl),
     listedJobs: () => jobs.getVisibleJobs(),
     isRefreshing: () => loading,
   });
 
   const activeJobs = $derived(
-    jobs.getVisibleJobs().filter((job) => isActiveStatus(job.status)).map((job) => `${job.id}:${job.status}`).join(),
+    jobs
+      .getVisibleJobs()
+      .filter((job) => isActiveStatus(job.status))
+      .map((job) => `${job.id}:${job.status}`)
+      .join(),
   );
   // The header's worker count comes from the daemon's status, not the job list.
   $effect(() => {
@@ -116,24 +142,38 @@
 
   onDestroy(() => {
     jobs.dispose();
-    runtime.runCommand(Effect.gen(function* () {
-      const workflow = yield* RoborevWorkflow;
-      yield* workflow.stop(owner);
-    }), { operation: "stop workspace local reviews", safeContext: { owner }, onFailure: () => {} });
+    runtime.runCommand(
+      Effect.gen(function* () {
+        const workflow = yield* RoborevWorkflow;
+        yield* workflow.stop(owner);
+      }),
+      { operation: "stop workspace local reviews", safeContext: { owner }, onFailure: () => {} },
+    );
   });
 </script>
 
 <SidebarStoreScope {stores}>
   <div class="sidebar-reviews" inert={disabled}>
     <div class="sidebar-reviews-header">
-      <Button size="sm" onclick={refresh} disabled={disabled || loading} ariaLabel="Refresh local reviews">Refresh</Button>
+      <Button size="sm" onclick={refresh} disabled={disabled || loading} ariaLabel="Refresh local reviews">
+        Refresh
+      </Button>
       <DaemonStatus onRetry={refresh} />
       {#if daemon.isAvailable()}
-        <FilterBar disabled={disabled || (loading && !repositorySelected)} onRepositoryChange={() => { manualFilter = true; repositorySelected = true; resolutionError = null; }} />
+        <FilterBar
+          disabled={disabled || (loading && !repositorySelected)}
+          onRepositoryChange={() => {
+            manualFilter = true;
+            repositorySelected = true;
+            resolutionError = null;
+          }}
+        />
       {/if}
     </div>
     {#if loading && !repositorySelected}
-      <div class="loading-placeholder"><Spinner size={14} label="Loading local reviews" /> Loading local reviews...</div>
+      <div class="loading-placeholder">
+        <Spinner size={14} label="Loading local reviews" /> Loading local reviews...
+      </div>
     {:else if !daemon.isAvailable()}
       <EmptyState title="Roborev daemon not reachable" description={daemon.getEndpoint()} />
     {:else if resolutionError}
@@ -150,14 +190,18 @@
 </SidebarStoreScope>
 
 <style>
-  .sidebar-reviews, .sidebar-reviews-body, .sidebar-reviews-table {
+  .sidebar-reviews,
+  .sidebar-reviews-body,
+  .sidebar-reviews-table {
     display: flex;
     flex-direction: column;
     flex: 1;
     min-height: 0;
     overflow: hidden;
   }
-  .sidebar-reviews-header { flex-shrink: 0; }
+  .sidebar-reviews-header {
+    flex-shrink: 0;
+  }
   .loading-placeholder {
     display: flex;
     align-items: center;

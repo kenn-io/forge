@@ -35,10 +35,11 @@ func (o deletionPTYOwner) Stop(ctx context.Context, key string) error {
 func TestDeletionOrderingSurvivesLifecycleMigration(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
-		name          string
-		queued, force bool
+		name                     string
+		queued, force, selfClose bool
 	}{
 		{name: "interactive dirty"},
+		{name: "self close", selfClose: true},
 		{name: "queued dirty", queued: true},
 		{name: "interactive force", force: true},
 		{name: "queued force", queued: true, force: true},
@@ -51,7 +52,9 @@ func TestDeletionOrderingSurvivesLifecycleMigration(t *testing.T) {
 			gitfixture.Run(t, repo.Dir, "remote", "add", "origin", "https://github.com/acme/widget.git")
 			path := filepath.Join(t.TempDir(), "checkout")
 			gitfixture.Run(t, repo.Dir, "worktree", "add", path, "-b", "kenn-forge/pr-42", "HEAD")
-			require.NoError(os.WriteFile(filepath.Join(path, "notes.txt"), []byte("keep"), 0o600))
+			if !tt.selfClose {
+				require.NoError(os.WriteFile(filepath.Join(path, "notes.txt"), []byte("keep"), 0o600))
+			}
 			const id = "workspace-upgrade"
 			ws := &db.Workspace{
 				ID: id, Platform: "github", PlatformHost: "github.com", RepoOwner: "acme", RepoName: "widget",
@@ -64,7 +67,13 @@ func TestDeletionOrderingSurvivesLifecycleMigration(t *testing.T) {
 				return repo.Dir, true, nil
 			})
 			stops := make(chan deletionStopObservation, 8)
+			requestCtx, cancel := context.WithCancel(t.Context())
+			defer cancel()
 			owner := deletionPTYOwner{initialMessagePTYOwner: newInitialMessagePTYOwner(), observe: func(key string) {
+				if tt.selfClose {
+					// Stopping the requesting agent closes its HTTP connection.
+					cancel()
+				}
 				stored, err := database.GetWorkspace(t.Context(), id)
 				observation := deletionStopObservation{key: key, err: err}
 				if stored != nil {
@@ -99,8 +108,8 @@ func TestDeletionOrderingSurvivesLifecycleMigration(t *testing.T) {
 					return err == nil && (stored == nil || stored.Status == "deletion_failed")
 				}, 5*time.Second, 10*time.Millisecond)
 			} else {
-				_, err = h.DeleteWorkspace(t.Context(), &DeleteWorkspaceInput{ID: id, Force: tt.force})
-				if tt.force {
+				_, err = h.DeleteWorkspace(requestCtx, &DeleteWorkspaceInput{ID: id, Force: tt.force})
+				if tt.force || tt.selfClose {
 					require.NoError(err)
 				} else {
 					require.Error(err)
@@ -108,7 +117,7 @@ func TestDeletionOrderingSurvivesLifecycleMigration(t *testing.T) {
 			}
 			stored, err := database.GetWorkspace(t.Context(), id)
 			require.NoError(err)
-			if tt.force {
+			if tt.force || tt.selfClose {
 				require.Nil(stored)
 				require.Empty(runtime.ListSessions(id))
 				require.NoDirExists(path)

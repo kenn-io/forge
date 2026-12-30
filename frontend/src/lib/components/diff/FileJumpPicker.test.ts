@@ -109,7 +109,8 @@ describe("FileJumpPicker", () => {
     await fireEvent.keyDown(search, { key: "Escape" });
     expect((screen.getByRole("combobox", { name: "Jump to file" }) as HTMLInputElement).value).toBe("");
 
-    await fireEvent.keyDown(search, { key: "Escape" });
+    // An unclaimed key would also close the pull request behind the picker.
+    expect(await fireEvent.keyDown(search, { key: "Escape" })).toBe(false);
     expect(screen.queryByRole("combobox", { name: "Jump to file" })).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(trigger));
   });

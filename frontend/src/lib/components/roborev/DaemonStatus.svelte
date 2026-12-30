@@ -24,9 +24,7 @@
     <span
       class="conn-indicator"
       class:connected={daemon.isAvailable()}
-      title={daemon.isAvailable()
-        ? "Connected"
-        : "Disconnected"}
+      title={daemon.isAvailable() ? "Connected" : "Disconnected"}
     >
       <span class="conn-dot"></span>
       {daemon.isAvailable() ? "Connected" : "Disconnected"}
@@ -54,20 +52,13 @@
         <span class="count count-running" title="Running">
           {displayCount(counts?.running, daemon.getRunningJobs())} running
         </span>
-        <span class="count count-done" title="Done">
-          {displayCount(counts?.done, daemon.getCompletedJobs())} done
-        </span>
+        <span class="count count-done" title="Done">{displayCount(counts?.done, daemon.getCompletedJobs())} done</span>
         <span class="count count-failed" title="Failed">
           {displayCount(counts?.failed, daemon.getFailedJobs())} failed
         </span>
       </span>
     {:else}
-      <button
-        class="retry-btn"
-        onclick={() => onRetry ? onRetry() : daemon.checkHealth()}
-      >
-        Retry
-      </button>
+      <button class="retry-btn" onclick={() => (onRetry ? onRetry() : daemon.checkHealth())}>Retry</button>
     {/if}
   </div>
 {/if}
@@ -124,10 +115,18 @@
     white-space: nowrap;
   }
 
-  .count-queued { color: var(--review-queued); }
-  .count-running { color: var(--review-running); }
-  .count-done { color: var(--review-done); }
-  .count-failed { color: var(--review-failed); }
+  .count-queued {
+    color: var(--review-queued);
+  }
+  .count-running {
+    color: var(--review-running);
+  }
+  .count-done {
+    color: var(--review-done);
+  }
+  .count-failed {
+    color: var(--review-failed);
+  }
 
   .retry-btn {
     padding: 2px 8px;

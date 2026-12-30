@@ -53,8 +53,11 @@
     font-size: var(--font-size-sm);
     font-weight: 600;
     cursor: pointer;
-    transition: background-color 80ms ease, color 80ms ease,
-      border-color 80ms ease, filter 80ms ease;
+    transition:
+      background-color 80ms ease,
+      color 80ms ease,
+      border-color 80ms ease,
+      filter 80ms ease;
   }
 
   .dialog-button-secondary {

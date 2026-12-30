@@ -389,12 +389,8 @@
       {@render managerBody()}
     </PhoneModal>
   {:else}
-    <div
-      class="pinned-popover kit-popover-card"
-      role="dialog"
-      aria-label="Pinned filters"
-      {@attach mountPopover}
-    >
+    <!-- kit-ui-check-ignore: several controls open it, and phones show the same form in a dialog -->
+    <div class="pinned-popover kit-popover-card" role="dialog" aria-label="Pinned filters" {@attach mountPopover}>
       {@render managerBody()}
     </div>
   {/if}
@@ -402,9 +398,11 @@
 
 <Menu bind:open={contextMenuOpen} anchor={contextMenu?.anchor} returnFocus={contextMenu?.returnFocus}>
   <MenuContent
-    ariaLabel={contextMenu
-      ? `Pinned filter actions for ${contextMenu.filter.label || contextMenu.filter.query}`
-      : "Pinned filter actions"}
+    ariaLabel={
+      contextMenu
+        ? `Pinned filter actions for ${contextMenu.filter.label || contextMenu.filter.query}`
+        : "Pinned filter actions"
+    }
   >
     {#if contextMenu}
       {@const target = contextMenu.filter}

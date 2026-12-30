@@ -4,10 +4,7 @@
   import { makeAppRuntime } from "../../app/runtime.js";
   import { setAppRuntime } from "../../app/runtime-context.js";
   import DetailPaneLayout from "../shared/DetailPaneLayout.svelte";
-  import type {
-    PaneLayoutStore,
-    PaneTabSpec,
-  } from "../../stores/paneLayout.svelte.js";
+  import type { PaneLayoutStore, PaneTabSpec } from "../../stores/paneLayout.svelte.js";
   import type { InlineWorkspaceController } from "../../workspace-inline.js";
 
   interface Props {

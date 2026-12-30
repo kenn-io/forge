@@ -28,7 +28,12 @@
     type ItemPreviewOutcome,
   } from "../../stores/item-preview.js";
   import { isPullMerging } from "../../stores/pull-merges.svelte.js";
-  import { getRoute, getURLChangeCount, isPlainPrimaryClick, type RoutableItemRef } from "../../stores/router.svelte.js";
+  import {
+    getRoute,
+    getURLChangeCount,
+    isPlainPrimaryClick,
+    type RoutableItemRef,
+  } from "../../stores/router.svelte.js";
   import { bucketCIChecks, parseCIChecks, safeDiagnosticText } from "../../utils/ci-buckets.js";
   import {
     buildItemReferenceHref,
@@ -64,18 +69,19 @@
     onOpenItem?: (item: RoutableItemRef) => void;
   }
 
-  let {
-    getConfiguredRepos = () => [],
-    getCurrentItem = () => null,
-    onOpenItem = undefined,
-  }: Props = $props();
+  let { getConfiguredRepos = () => [], getCurrentItem = () => null, onOpenItem = undefined }: Props = $props();
 
   type CardState =
     | { readonly kind: "loading"; readonly ref: ResolvableItemReference }
     | { readonly kind: "loaded"; readonly ref: ResolvableItemReference; readonly preview: ItemPreview }
     | { readonly kind: "not-synced"; readonly ref: ResolvableItemReference }
     | { readonly kind: "not-found"; readonly ref: ResolvableItemReference }
-    | { readonly kind: "error"; readonly ref: ResolvableItemReference; readonly message: string; readonly retrying?: boolean };
+    | {
+        readonly kind: "error";
+        readonly ref: ResolvableItemReference;
+        readonly message: string;
+        readonly retrying?: boolean;
+      };
 
   const runtime = getAppRuntime();
   const popoverId = $props.id();
@@ -125,9 +131,7 @@
   function detachDescribedBy(): void {
     if (!describedAnchor) return;
     const existing = describedAnchor.getAttribute("aria-describedby")?.trim() ?? "";
-    const remaining = existing
-      ? existing.split(/\s+/).filter((token) => token !== popoverId)
-      : [];
+    const remaining = existing ? existing.split(/\s+/).filter((token) => token !== popoverId) : [];
     if (remaining.length > 0) {
       describedAnchor.setAttribute("aria-describedby", remaining.join(" "));
     } else {
@@ -191,10 +195,7 @@
     }
     const trigger = triggerRectForAnchor(activeAnchor, lastPointer);
     const outOfView =
-      trigger.bottom < 0 ||
-      trigger.top > window.innerHeight ||
-      trigger.right < 0 ||
-      trigger.left > window.innerWidth;
+      trigger.bottom < 0 || trigger.top > window.innerHeight || trigger.right < 0 || trigger.left > window.innerWidth;
     if (outOfView) {
       hide();
       return;
@@ -687,11 +688,7 @@
         {/if}
       </div>
 
-      <a
-        class="item-ref-popover__title"
-        href={itemHref}
-        onclick={(event) => handleTitleClick(event, loadedPreview)}
-      >
+      <a class="item-ref-popover__title" href={itemHref} onclick={(event) => handleTitleClick(event, loadedPreview)}>
         {item.Title}
       </a>
 
@@ -704,7 +701,9 @@
           {#if loadedPull.HeadBranch}
             <span
               class="item-ref-popover__branches"
-              title={loadedPull.BaseBranch ? `${loadedPull.HeadBranch} -> ${loadedPull.BaseBranch}` : loadedPull.HeadBranch}
+              title={
+                loadedPull.BaseBranch ? `${loadedPull.HeadBranch} -> ${loadedPull.BaseBranch}` : loadedPull.HeadBranch
+              }
             >
               <span class="item-ref-popover__branch">{loadedPull.HeadBranch}</span>
               {#if loadedPull.BaseBranch}

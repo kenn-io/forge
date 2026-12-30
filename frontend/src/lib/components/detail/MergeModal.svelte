@@ -26,12 +26,7 @@
   import type { StackMemberResponse } from "../../api/generated/models/stackMemberResponse.js";
   import { nativeStackMergeScope, nativeStackMergeTargets } from "./stack-merge.js";
   import type { RepositoryKey } from "../../api/repository-key.js";
-  import {
-    ciStatusHasFailed,
-    ciStatusIsPending,
-    defaultMergeCommit,
-    nativeStackBelowCI,
-  } from "./merge-policy.js";
+  import { ciStatusHasFailed, ciStatusIsPending, defaultMergeCommit, nativeStackBelowCI } from "./merge-policy.js";
   import { commitsNotInPRNote } from "./workspace-commits.js";
 
   const { detail } = getStores();
@@ -108,28 +103,50 @@
     /** Start on the merge button, so Enter confirms. */
     focusPrimary?: boolean;
     onclose: () => void;
-    onstateconflict?: ((
-      reason: Exclude<ConflictReason, "conflict">,
-      context: string | undefined,
-      expectedHeadSha: string,
-      ref: ProviderRouteRef,
-      number: number,
-      routeGeneration: number,
-    ) => void) | undefined;
+    onstateconflict?:
+      | ((
+          reason: Exclude<ConflictReason, "conflict">,
+          context: string | undefined,
+          expectedHeadSha: string,
+          ref: ProviderRouteRef,
+          number: number,
+          routeGeneration: number,
+        ) => void)
+      | undefined;
   }
 
   const {
-    owner, name, number, provider, platformHost, repositoryKey, repoPath, prTitle, prBody,
-    prAuthor, prAuthorDisplayName,
-    allowSquash, allowMerge, allowRebase,
-    expectedHeadSha, requireHeadPin = false, routeGeneration = 0,
+    owner,
+    name,
+    number,
+    provider,
+    platformHost,
+    repositoryKey,
+    repoPath,
+    prTitle,
+    prBody,
+    prAuthor,
+    prAuthorDisplayName,
+    allowSquash,
+    allowMerge,
+    allowRebase,
+    expectedHeadSha,
+    requireHeadPin = false,
+    routeGeneration = 0,
     deferUntilChecksPass = false,
     ciFailed = false,
     isDraft = false,
     immediateMergeBlocked = false,
     canBypassRules = false,
-    alreadyQueued = false, workspaceId, commitsNotInPR, stackNote, nativeStack, mergeQueue = false,
-    focusPrimary = false, onclose, onstateconflict,
+    alreadyQueued = false,
+    workspaceId,
+    commitsNotInPR,
+    stackNote,
+    nativeStack,
+    mergeQueue = false,
+    focusPrimary = false,
+    onclose,
+    onstateconflict,
   }: Props = $props();
 
   // The stack target starts at this pull request; choosing another merges up
@@ -149,19 +166,13 @@
   const nativeStackMerge = $derived(nativeStackMergeScope(nativeStack, targetNumber));
   // The members below the target land with it, so their CI counts too.
   const belowCI = $derived(nativeStackBelowCI(nativeStack, targetNumber));
-  const targetCIFailed = $derived(
-    mergingThis ? ciFailed : ciStatusHasFailed(targetMember?.ci_status ?? ""),
-  );
+  const targetCIFailed = $derived(mergingThis ? ciFailed : ciStatusHasFailed(targetMember?.ci_status ?? ""));
   const targetCIPending = $derived(
     mergingThis ? deferUntilChecksPass : ciStatusIsPending(targetMember?.ci_status ?? ""),
   );
   const landingCIFailed = $derived(targetCIFailed || belowCI.failed.length > 0);
-  const landingCIPending = $derived(
-    !landingCIFailed && (targetCIPending || belowCI.pending.length > 0),
-  );
-  const pendingNumbers = $derived(
-    targetCIPending ? [...belowCI.pending, targetNumber] : belowCI.pending,
-  );
+  const landingCIPending = $derived(!landingCIFailed && (targetCIPending || belowCI.pending.length > 0));
+  const pendingNumbers = $derived(targetCIPending ? [...belowCI.pending, targetNumber] : belowCI.pending);
   // Only this pull request's detail says what is queued and what its rules
   // block; for another target the provider decides when the merge runs.
   const targetQueued = $derived(mergingThis && alreadyQueued);
@@ -179,7 +190,7 @@
   });
 
   function numberList(numbers: number[]): string {
-    const refs = numbers.map(n => `#${n}`);
+    const refs = numbers.map((n) => `#${n}`);
     if (refs.length <= 2) return refs.join(" and ");
     return `${refs.slice(0, -1).join(", ")}, and ${refs.at(-1)}`;
   }
@@ -197,9 +208,7 @@
   const routeGenerationAtOpen = untrack(() => routeGeneration);
 
   // Another target pins the reviewed head its stack entry reports.
-  const targetPin = $derived(
-    mergingThis ? pinnedHeadShaAtOpen : (pinnedTargetMember?.reviewed_head_sha ?? "").trim(),
-  );
+  const targetPin = $derived(mergingThis ? pinnedHeadShaAtOpen : (pinnedTargetMember?.reviewed_head_sha ?? "").trim());
   // A head-binding provider cannot merge without a pinned head; the user
   // must wait for sync and re-review before merging.
   const requireHeadPinAtOpen = untrack(() => requireHeadPin);
@@ -250,14 +259,16 @@
   // Props are stable for the lifetime of this modal, so these
   // editable fields intentionally capture their initial values.
   let selectedMethod = $state<Method>(methods[0]?.value ?? "squash");
-  const initialCommit = untrack(() => defaultMergeCommit({
-    provider,
-    number,
-    title: prTitle,
-    body: prBody,
-    author: prAuthor,
-    authorDisplayName: prAuthorDisplayName,
-  }));
+  const initialCommit = untrack(() =>
+    defaultMergeCommit({
+      provider,
+      number,
+      title: prTitle,
+      body: prBody,
+      author: prAuthor,
+      authorDisplayName: prAuthorDisplayName,
+    }),
+  );
   let commitTitle = $state(initialCommit.title);
   let commitMessage = $state(initialCommit.message);
   // Deletion starts ticked only once the workspace is known to hold nothing
@@ -272,23 +283,24 @@
     return undefined;
   }
 
-  const targetOptions: SelectDropdownOption[] = $derived(stackTargets.map((member) => {
-    const indicator = ciIndicator(liveMember(member).ci_status);
-    return {
-      value: String(member.number),
-      label: `#${member.number} ${member.title}`,
-      triggerLabel: `#${member.number}`,
-      ...(indicator && { indicator }),
-    };
-  }));
+  const targetOptions: SelectDropdownOption[] = $derived(
+    stackTargets.map((member) => {
+      const indicator = ciIndicator(liveMember(member).ci_status);
+      return {
+        value: String(member.number),
+        label: `#${member.number} ${member.title}`,
+        triggerLabel: `#${member.number}`,
+        ...(indicator && { indicator }),
+      };
+    }),
+  );
 
   function chooseTarget(value: string): void {
     const member = stackTargets.find((candidate) => String(candidate.number) === value);
     if (!member || member.number === targetNumber) return;
     targetNumber = member.number;
-    const commit = member.number === number
-      ? initialCommit
-      : { title: `${member.title} (#${member.number})`, message: "" };
+    const commit =
+      member.number === number ? initialCommit : { title: `${member.title} (#${member.number})`, message: "" };
     commitTitle = commit.title;
     commitMessage = commit.message;
     bypassRules = false;
@@ -325,10 +337,17 @@
     const mergedNumber = targetNumber;
     const pin = targetPin;
     const target = `${repoPath} #${mergedNumber}`;
-    detail.mergePull({ provider, platformHost, repositoryKey, owner, name, repoPath }, mergedNumber, params, deferred, {
-      onProblem: (problem) => handleMergeProblem(problem, mergedNumber, pin),
-      onFailure: (message) => showFlash(`${target}: ${message}`, { tone: "danger" }),
-    }, number);
+    detail.mergePull(
+      { provider, platformHost, repositoryKey, owner, name, repoPath },
+      mergedNumber,
+      params,
+      deferred,
+      {
+        onProblem: (problem) => handleMergeProblem(problem, mergedNumber, pin),
+        onFailure: (message) => showFlash(`${target}: ${message}`, { tone: "danger" }),
+      },
+      number,
+    );
     onclose();
   }
 
@@ -345,10 +364,7 @@
   }
 
   function methodLabel(): string {
-    return (
-      methods.find(m => m.value === selectedMethod)?.label
-      ?? "Merge"
-    );
+    return methods.find((m) => m.value === selectedMethod)?.label ?? "Merge";
   }
 
   function primaryButtonLabel(): string {
@@ -359,186 +375,165 @@
     if (landingCIFailed) return "Merge Anyway";
     return stackLandingCount ? `${methodLabel()} ${stackLandingCount} pull requests` : methodLabel();
   }
-
 </script>
 
-<Modal
-  title={modalTitle()}
-  width="min(560px, 92vw)"
-  maxWidth="min(560px, 92vw)"
-  {onclose}
->
+<Modal title={modalTitle()} width="min(560px, 92vw)" maxWidth="min(560px, 92vw)" {onclose}>
   <div class="merge-body">
-      {#if mergeQueue && !nativeStackMerge}
-        <p class="queue-subject">#{number} {prTitle}</p>
-      {/if}
-      {#if stackTargets.length > 1}
-        <div class="field">
-          <span class="field-label">Merge up to</span>
-          <SelectDropdown
-            --kit-select-dropdown-max-width="none"
-            title="Merge up to"
-            value={String(targetNumber)}
-            options={targetOptions}
-            onchange={chooseTarget}
-          />
-        </div>
-      {/if}
-      {#if nativeStackMerge}
-        <div class="stack-merge-note">
-          {#if stackLandingCount}
-            <p>
-              {#if mergeQueue}
-                Joins the queue as one group: {numberList(nativeStackMerge.landing)}.
-              {:else}
-                This merges {stackLandingCount} pull requests into
-                <code>{nativeStackMerge.baseBranch}</code> as one GitHub stack
-                merge: {numberList(nativeStackMerge.landing)}.
-              {/if}
-            </p>
-            {#if !mergeQueue}
-              <p>GitHub merges the stack asynchronously. Forge shows the result when GitHub finishes.</p>
-            {/if}
-          {:else}
-            <p>Only this pull request merges.</p>
-          {/if}
-          {#if nativeStackMerge.remaining.length > 0}
-            <p>
-              {numberList(nativeStackMerge.remaining)}
-              {nativeStackMerge.remaining.length === 1 ? "stays" : "stay"} open and
-              GitHub rebases {nativeStackMerge.remaining.length === 1 ? "it" : "them"}
-              onto <code>{nativeStackMerge.baseBranch}</code>.
-            </p>
-          {/if}
-        </div>
-      {:else if stackNote}
-        <p class="stack-note">{stackNote}</p>
-      {/if}
-      {#if !mergeQueue && methods.length > 1}
-        <div class="field">
-          <span class="field-label">Merge method</span>
-          <SegmentedControl
-            ariaLabel="Merge method"
-            options={methods}
-            value={selectedMethod}
-            onchange={(value) => {
-              selectedMethod = value as Method;
-            }}
-          />
-        </div>
-      {/if}
-
-      {#if !mergeQueue}
-        <div class="field">
-          <label class="field-label" for="commit-title">
-            Commit title
-          </label>
-          <input
-            id="commit-title"
-            class="field-input"
-            type="text"
-            bind:value={commitTitle}
-          />
-        </div>
-
-        <div class="field">
-          <label class="field-label" for="commit-message">
-            Commit message
-          </label>
-          <textarea
-            id="commit-message"
-            class="field-textarea"
-            bind:value={commitMessage}
-            rows={8}
-          ></textarea>
-        </div>
-      {/if}
-
-      {#if workspaceLands}
-        <Checkbox
-          checked={deleteWorkspaceAfterMerge}
-          label="Delete workspace after merge"
-          onchange={(checked) => {
-            deleteChoice = checked;
-          }}
+    {#if mergeQueue && !nativeStackMerge}
+      <p class="queue-subject">#{number} {prTitle}</p>
+    {/if}
+    {#if stackTargets.length > 1}
+      <div class="field">
+        <span class="field-label">Merge up to</span>
+        <SelectDropdown
+          --kit-select-dropdown-max-width="none"
+          title="Merge up to"
+          value={String(targetNumber)}
+          options={targetOptions}
+          onchange={chooseTarget}
         />
-        {#if commitsNotInPR}
-          <p class="head-pin-note workspace-commits-note" role="status">
-            {commitsNotInPRNote(commitsNotInPR)}
+      </div>
+    {/if}
+    {#if nativeStackMerge}
+      <div class="stack-merge-note">
+        {#if stackLandingCount}
+          <p>
+            {#if mergeQueue}
+              Joins the queue as one group: {numberList(nativeStackMerge.landing)}.
+            {:else}
+              This merges {stackLandingCount} pull requests into <code>{nativeStackMerge.baseBranch}</code> as one
+              GitHub stack merge: {numberList(nativeStackMerge.landing)}.
+            {/if}
+          </p>
+          {#if !mergeQueue}
+            <p>GitHub merges the stack asynchronously. Forge shows the result when GitHub finishes.</p>
+          {/if}
+        {:else}
+          <p>Only this pull request merges.</p>
+        {/if}
+        {#if nativeStackMerge.remaining.length > 0}
+          <p>
+            {numberList(nativeStackMerge.remaining)}
+            {nativeStackMerge.remaining.length === 1 ? "stays" : "stay"} open and GitHub rebases
+            {nativeStackMerge.remaining.length === 1 ? "it" : "them"} onto <code>{nativeStackMerge.baseBranch}</code>.
           </p>
         {/if}
-      {/if}
-
-      {#if targetDraft}
-        <div class="ci-defer-note" role="alert">
-          {#if mergingThis}
-            This pull request is a draft. Mark it ready for review before merging.
-          {:else}
-            #{targetNumber} is a draft. Mark it ready for review before merging.
-          {/if}
-        </div>
-      {/if}
-      {#if targetImmediateBlocked && targetCanBypass}
-        <Checkbox
-          checked={bypassRules}
-          onchange={(checked) => {
-            bypassRules = checked;
+      </div>
+    {:else if stackNote}
+      <p class="stack-note">{stackNote}</p>
+    {/if}
+    {#if !mergeQueue && methods.length > 1}
+      <div class="field">
+        <span class="field-label">Merge method</span>
+        <SegmentedControl
+          ariaLabel="Merge method"
+          options={methods}
+          value={selectedMethod}
+          onchange={(value) => {
+            selectedMethod = value as Method;
           }}
-        >
-          <span class="bypass-label">
-            <ShieldAlertIcon size={14} strokeWidth={2.2} aria-hidden="true" />
-            Bypass branch protection and repository rules
-          </span>
-        </Checkbox>
+        />
+      </div>
+    {/if}
+
+    {#if !mergeQueue}
+      <div class="field">
+        <label class="field-label" for="commit-title">Commit title</label>
+        <input id="commit-title" class="field-input" type="text" bind:value={commitTitle} />
+      </div>
+
+      <div class="field">
+        <label class="field-label" for="commit-message">Commit message</label>
+        <textarea id="commit-message" class="field-textarea" bind:value={commitMessage} rows={8}></textarea>
+      </div>
+    {/if}
+
+    {#if workspaceLands}
+      <Checkbox
+        checked={deleteWorkspaceAfterMerge}
+        label="Delete workspace after merge"
+        onchange={(checked) => {
+          deleteChoice = checked;
+        }}
+      />
+      {#if commitsNotInPR}
+        <p class="head-pin-note workspace-commits-note" role="status">
+          {commitsNotInPRNote(commitsNotInPR)}
+        </p>
       {/if}
-      {#if landingCIFailed}
-        <div class="ci-defer-note" role="alert">
-          {#if !targetCIFailed}
-            CI failed on {numberList(belowCI.failed)}.
-          {:else if mergeQueue}
-            CI has failed. The merge queue may remove the pull request if required checks fail.
-          {:else}
-            CI has failed. Merging now will include changes with failing checks.
-          {/if}
-        </div>
-      {/if}
-      {#if targetQueued}
-        <div class="ci-defer-note">
-          {#if mergeQueue}
-            A request is already waiting to add this pull request to the merge
-            queue after CI. Adding it here adds it to the queue immediately
-            instead.
-          {:else}
-            A merge is already queued to run after CI. Merging here merges
-            immediately instead.
-          {/if}
-        </div>
-      {:else if landingCIPending}
-        <!-- On GitHub the deferred merge goes to GitHub auto-merge, which
+    {/if}
+
+    {#if targetDraft}
+      <div class="ci-defer-note" role="alert">
+        {#if mergingThis}
+          This pull request is a draft. Mark it ready for review before merging.
+        {:else}
+          #{targetNumber} is a draft. Mark it ready for review before merging.
+        {/if}
+      </div>
+    {/if}
+    {#if targetImmediateBlocked && targetCanBypass}
+      <Checkbox
+        checked={bypassRules}
+        onchange={(checked) => {
+          bypassRules = checked;
+        }}
+      >
+        <span class="bypass-label">
+          <ShieldAlertIcon size={14} strokeWidth={2.2} aria-hidden="true" />
+          Bypass branch protection and repository rules
+        </span>
+      </Checkbox>
+    {/if}
+    {#if landingCIFailed}
+      <div class="ci-defer-note" role="alert">
+        {#if !targetCIFailed}
+          CI failed on {numberList(belowCI.failed)}.
+        {:else if mergeQueue}
+          CI has failed. The merge queue may remove the pull request if required checks fail.
+        {:else}
+          CI has failed. Merging now will include changes with failing checks.
+        {/if}
+      </div>
+    {/if}
+    {#if targetQueued}
+      <div class="ci-defer-note">
+        {#if mergeQueue}
+          A request is already waiting to add this pull request to the merge queue after CI. Adding it here adds it to
+          the queue immediately instead.
+        {:else}
+          A merge is already queued to run after CI. Merging here merges immediately instead.
+        {/if}
+      </div>
+    {:else if landingCIPending}
+      <!-- On GitHub the deferred merge goes to GitHub auto-merge, which
              follows the branch's required checks, unless it bypasses rules.
              GitHub's API refuses auto-merge for stacked pull requests, so a
              native stack merge waits in Forge's worker. -->
-        <div class="ci-defer-note">
-          {#if nativeStackMerge}
-            CI is still running on {numberList(pendingNumbers)}. Forge
-            {mergeQueue ? "adds" : "merges"} {stackLandingCount ? "the stack" : "it"}{mergeQueue ? " to the merge queue" : ""}
-            once {stackLandingCount ? "every included pull request passes CI" : "CI passes"}, and stops waiting if it restarts.
-          {:else if provider === "github" && !sendsBypass && mergeQueue}
-            CI is still running. If GitHub accepts auto-merge for this pull request, GitHub adds it to the merge queue once the branch's required checks and reviews pass; otherwise Forge adds it only if the checks that are pending now pass.
-          {:else if provider === "github" && !sendsBypass}
-            CI is still running. If GitHub accepts auto-merge for this pull request, GitHub merges it once the branch's required checks and reviews pass; otherwise Forge merges it only if the checks that are pending now pass.
-          {:else if mergeQueue}
-            CI is still running. This adds the pull request to the merge queue only if the checks that are pending now pass.
-          {:else}
-            CI is still running. This will merge only if the checks that are pending now pass.
-          {/if}
-        </div>
-      {/if}
+      <div class="ci-defer-note">
+        {#if nativeStackMerge}
+          CI is still running on {numberList(pendingNumbers)}. Forge {mergeQueue ? "adds" : "merges"}
+          {stackLandingCount ? "the stack" : "it"}{mergeQueue ? " to the merge queue" : ""} once
+          {stackLandingCount ? "every included pull request passes CI" : "CI passes"}, and stops waiting if it restarts.
+        {:else if provider === "github" && !sendsBypass && mergeQueue}
+          CI is still running. If GitHub accepts auto-merge for this pull request, GitHub adds it to the merge queue
+          once the branch's required checks and reviews pass; otherwise Forge adds it only if the checks that are
+          pending now pass.
+        {:else if provider === "github" && !sendsBypass}
+          CI is still running. If GitHub accepts auto-merge for this pull request, GitHub merges it once the branch's
+          required checks and reviews pass; otherwise Forge merges it only if the checks that are pending now pass.
+        {:else if mergeQueue}
+          CI is still running. This adds the pull request to the merge queue only if the checks that are pending now
+          pass.
+        {:else}
+          CI is still running. This will merge only if the checks that are pending now pass.
+        {/if}
+      </div>
+    {/if}
 
     {#if headPinMissing}
       <p class="head-pin-note">
-        The reviewed head commit has not been synced yet. Reload after the
-        next sync and re-review before merging.
+        The reviewed head commit has not been synced yet. Reload after the next sync and re-review before merging.
       </p>
     {/if}
   </div>
@@ -560,14 +555,7 @@
         </Button>
       {/if}
       <div class="merge-actions-main">
-        <Button
-          class="btn btn--secondary"
-          onclick={onclose}
-          tone="neutral"
-          surface="outline"
-        >
-          Cancel
-        </Button>
+        <Button class="btn btn--secondary" onclick={onclose} tone="neutral" surface="outline">Cancel</Button>
         <span class="merge-primary" bind:this={primaryAction}>
           <Button
             class="btn btn--primary btn--green"
@@ -711,5 +699,4 @@
     border-color: var(--accent-blue);
     outline: none;
   }
-
 </style>

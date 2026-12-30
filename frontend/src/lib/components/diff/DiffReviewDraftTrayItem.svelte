@@ -14,7 +14,14 @@
     DiffReviewDraftCommentEditState,
   } from "../../stores/diff-review-draft.svelte.js";
   import type { MutationCallbacks } from "../../stores/ordered-mutations.js";
-  import { followPRDraft, isSendingPRDraft, readPRDraft, sendPRDraft, takePRDraft, writePRDraft } from "../../stores/pr-drafts.svelte.js";
+  import {
+    followPRDraft,
+    isSendingPRDraft,
+    readPRDraft,
+    sendPRDraft,
+    takePRDraft,
+    writePRDraft,
+  } from "../../stores/pr-drafts.svelte.js";
 
   interface Props {
     comment: DiffReviewDraftComment;
@@ -28,7 +35,8 @@
     oneditstatechange: (id: string, state: DiffReviewDraftCommentEditState) => void;
   }
 
-  const { comment, draftKey, location, olderCommit, disabled, onjump, ondelete, onsave, oneditstatechange }: Props = $props();
+  const { comment, draftKey, location, olderCommit, disabled, onjump, ondelete, onsave, oneditstatechange }: Props =
+    $props();
   const runtime = getAppRuntime();
 
   let expanded = $state(false);
@@ -50,8 +58,8 @@
       truncated = false;
       return;
     }
-    truncated = bodyElement.scrollHeight > bodyElement.clientHeight + 1
-      || bodyElement.scrollWidth > bodyElement.clientWidth + 1;
+    truncated =
+      bodyElement.scrollHeight > bodyElement.clientHeight + 1 || bodyElement.scrollWidth > bodyElement.clientWidth + 1;
   }
 
   function queueMeasure(): void {
@@ -97,9 +105,7 @@
     expanded = true;
     focusExecution?.interrupt();
     focusExecution = runtime.runCommand(
-      Effect.promise(() => tick()).pipe(
-        Effect.andThen(Effect.sync(() => editorElement?.focus())),
-      ),
+      Effect.promise(() => tick()).pipe(Effect.andThen(Effect.sync(() => editorElement?.focus()))),
       { operation: "focus review draft editor", safeContext: {}, onFailure: () => {} },
     );
   }
@@ -129,18 +135,22 @@
     }
     const body = draftBody;
     saving = true;
-    void sendPRDraft(draftKey, () => new Promise<void>((resolve, reject) => {
-      onsave(comment, body, {
-        onSuccess: () => {
-          resolve();
-          closeEdit();
-        },
-        onSettled: () => {
-          saving = false;
-          reject(new Error("pending comment save failed"));
-        },
-      });
-    }));
+    void sendPRDraft(
+      draftKey,
+      () =>
+        new Promise<void>((resolve, reject) => {
+          onsave(comment, body, {
+            onSuccess: () => {
+              resolve();
+              closeEdit();
+            },
+            onSettled: () => {
+              saving = false;
+              reject(new Error("pending comment save failed"));
+            },
+          });
+        }),
+    );
   }
 
   followPRDraft(
@@ -158,12 +168,14 @@
 
   onMount(() => {
     const element = bodyElement;
-    const observerExecution = element === undefined || typeof ResizeObserver === "undefined"
-      ? undefined
-      : runtime.runCommand(
-        Effect.scoped(observeResize(element, queueMeasure).pipe(Effect.andThen(Effect.never))),
-        { operation: "observe review draft body", safeContext: {}, onFailure: () => {} },
-      );
+    const observerExecution =
+      element === undefined || typeof ResizeObserver === "undefined"
+        ? undefined
+        : runtime.runCommand(Effect.scoped(observeResize(element, queueMeasure).pipe(Effect.andThen(Effect.never))), {
+            operation: "observe review draft body",
+            safeContext: {},
+            onFailure: () => {},
+          });
     queueMeasure();
 
     return () => {
@@ -184,11 +196,7 @@
   <div class="draft-item__layout">
     <div class="draft-content">
       <div class="draft-location">
-        <button
-          class="draft-jump"
-          type="button"
-          onclick={() => onjump?.(comment)}
-        >
+        <button class="draft-jump" type="button" onclick={() => onjump?.(comment)}>
           {location}
         </button>
         {#if olderCommit}
@@ -206,10 +214,7 @@
           oninput={handleDraftBodyInput}
         ></textarea>
       {:else}
-        <p
-          bind:this={bodyElement}
-          class={["draft-body", expanded && "draft-body--expanded"]}
-        >
+        <p bind:this={bodyElement} class={["draft-body", expanded && "draft-body--expanded"]}>
           {comment.body}
         </p>
         {#if truncated || expanded}
@@ -221,30 +226,14 @@
     </div>
     <div class="draft-actions">
       {#if editing}
-        <IconButton
-          size="sm"
-          tone="success"
-          ariaLabel="Save draft comment"
-          onclick={saveEdit}
-          disabled={saveDisabled}
-        >
+        <IconButton size="sm" tone="success" ariaLabel="Save draft comment" onclick={saveEdit} disabled={saveDisabled}>
           <CheckIcon size={13} />
         </IconButton>
-        <IconButton
-          size="sm"
-          ariaLabel="Cancel editing draft comment"
-          onclick={cancelEdit}
-          disabled={editDisabled}
-        >
+        <IconButton size="sm" ariaLabel="Cancel editing draft comment" onclick={cancelEdit} disabled={editDisabled}>
           <XIcon size={13} />
         </IconButton>
       {:else}
-        <IconButton
-          size="sm"
-          ariaLabel="Edit draft comment"
-          onclick={beginEdit}
-          disabled={disabled}
-        >
+        <IconButton size="sm" ariaLabel="Edit draft comment" onclick={beginEdit} {disabled}>
           <PencilIcon size={13} />
         </IconButton>
         <IconButton
@@ -252,7 +241,7 @@
           tone="danger"
           ariaLabel="Delete draft comment"
           onclick={() => ondelete(comment.id)}
-          disabled={disabled}
+          {disabled}
         >
           <XIcon size={13} />
         </IconButton>

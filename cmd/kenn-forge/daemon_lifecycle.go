@@ -181,7 +181,7 @@ func (l *daemonLifecycle) ensureBackgroundWithProgress(ctx context.Context, conf
 	reporter.start(func(ctx context.Context) {
 		timer := time.NewTimer(2 * time.Second)
 		defer timer.Stop()
-		message := "Setting up the database (first run)…"
+		message := "Starting the daemon…"
 		for {
 			select {
 			case <-ctx.Done():

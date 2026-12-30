@@ -35,9 +35,11 @@
     }
     const { data, size } = encoded;
     let path = "";
-    data.forEach((row, y) => row.forEach((dark, x) => {
-      if (dark) path += `M${x} ${y}h1v1h-1z`;
-    }));
+    data.forEach((row, y) =>
+      row.forEach((dark, x) => {
+        if (dark) path += `M${x} ${y}h1v1h-1z`;
+      }),
+    );
     return { path, size };
   });
 </script>
@@ -86,9 +88,7 @@
       <label class="field">
         <span class="field-label">Auth token</span>
         <TextInput block type="password" bind:value={token} ariaLabel="Auth token" autocomplete="off" />
-        <span class="field-help">
-          Copy it from the <code>auth_token</code> file in Forge's data directory.
-        </span>
+        <span class="field-help">Copy it from the <code>auth_token</code> file in Forge's data directory.</span>
       </label>
     {/if}
   {/if}

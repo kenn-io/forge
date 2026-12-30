@@ -11,8 +11,7 @@
     onToggleVisibility: () => void;
   }
 
-  let { repoLabel, hidden, visibilityPending, onEditLocalClone, onToggleVisibility }: Props =
-    $props();
+  let { repoLabel, hidden, visibilityPending, onEditLocalClone, onToggleVisibility }: Props = $props();
 
   let open = $state(false);
   let root = $state<HTMLDivElement>();
@@ -83,7 +82,9 @@
     ariaHaspopup="menu"
     ariaExpanded={open}
     onclick={() => void toggle()}
-  ><SettingsIcon size={14} aria-hidden="true" /></IconButton>
+  >
+    <SettingsIcon size={14} aria-hidden="true" />
+  </IconButton>
   {#if open}
     <ul
       bind:this={panel}
@@ -94,17 +95,10 @@
       {@attach overlayScrollbars({ axis: "y" })}
     >
       <li>
-        <button type="button" role="menuitem" onclick={editLocalClone}>
-          Edit local clone path…
-        </button>
+        <button type="button" role="menuitem" onclick={editLocalClone}>Edit local clone path…</button>
       </li>
       <li>
-        <button
-          type="button"
-          role="menuitem"
-          disabled={visibilityPending}
-          onclick={toggleVisibility}
-        >
+        <button type="button" role="menuitem" disabled={visibilityPending} onclick={toggleVisibility}>
           {hidden ? "Show in UI" : "Hide from UI"}
         </button>
       </li>

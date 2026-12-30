@@ -1,17 +1,17 @@
 <script lang="ts">
-  import { SelectDropdown } from "@kenn-io/kit-ui"
-  import { Typeahead } from "@kenn-io/kit-ui"
-  import type { SessionConfigOption } from "./chat-types.js"
+  import { SelectDropdown } from "@kenn-io/kit-ui";
+  import { Typeahead } from "@kenn-io/kit-ui";
+  import type { SessionConfigOption } from "./chat-types.js";
 
   let {
     options,
     disabled,
     onchange,
   }: {
-    options: SessionConfigOption[]
-    disabled: boolean
-    onchange: (id: string, value: string) => void
-  } = $props()
+    options: SessionConfigOption[];
+    disabled: boolean;
+    onchange: (id: string, value: string) => void;
+  } = $props();
 </script>
 
 <div class="session-options">
@@ -39,16 +39,13 @@
             placeholder={option.name}
             triggerPrefix={`${option.name}:`}
             {disabled}
-            onselect={(value) =>
-              onchange(option.id, value.slice("value:".length))}
+            onselect={(value) => onchange(option.id, value.slice("value:".length))}
           />
         {:else}
           <SelectDropdown
             value={option.currentValue}
             options={option.options.flatMap((choice) =>
-              "value" in choice
-                ? [{ value: choice.value, label: choice.name }]
-                : [],
+              "value" in choice ? [{ value: choice.value, label: choice.name }] : [],
             )}
             title={option.name}
             {disabled}

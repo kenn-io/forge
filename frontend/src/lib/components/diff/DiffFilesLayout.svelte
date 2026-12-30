@@ -73,9 +73,7 @@
   // affordances disappear — surface why instead of leaving the user
   // guessing.
   const reviewUnavailableReason = $derived(
-    (capabilities?.review_draft_mutation ?? false) && reviewDraftGate.unavailable
-      ? reviewDraftGate.reason
-      : undefined,
+    (capabilities?.review_draft_mutation ?? false) && reviewDraftGate.unavailable ? reviewDraftGate.reason : undefined,
   );
 
   const storageKey = "diff-file-tree-width";
@@ -98,10 +96,7 @@
     if (filesLayoutWidth <= 0) {
       return maxFileTreeWidth;
     }
-    return Math.max(
-      0,
-      filesLayoutWidth - minDiffPaneWidth - resizeHandleWidth,
-    );
+    return Math.max(0, filesLayoutWidth - minDiffPaneWidth - resizeHandleWidth);
   }
 
   function minAllowedFileTreeWidth(): number {
@@ -113,10 +108,7 @@
   }
 
   function clampFileTreeWidth(width: number): number {
-    return Math.max(
-      minAllowedFileTreeWidth(),
-      Math.min(maxAllowedFileTreeWidth(), Math.round(width)),
-    );
+    return Math.max(minAllowedFileTreeWidth(), Math.min(maxAllowedFileTreeWidth(), Math.round(width)));
   }
 
   function loadFileTreeWidth(): number {
@@ -148,9 +140,7 @@
   }
 
   function widthFromResize(event: SplitResizeEvent): number {
-    return clampFileTreeWidth(
-      fileTreeResizeStartWidth + event.delta,
-    );
+    return clampFileTreeWidth(fileTreeResizeStartWidth + event.delta);
   }
 
   function handleFileTreeResize(event: SplitResizeEvent): void {
@@ -169,27 +159,22 @@
 
     updateFilesLayoutWidth(layout.getBoundingClientRect().width);
     if (typeof ResizeObserver === "undefined") return;
-    const execution = untrack(() => runtime.runCommand(
-      Effect.scoped(
-        observeResize(layout, (entries) => {
-          updateFilesLayoutWidth(
-            entries[0]?.contentRect.width ?? layout.getBoundingClientRect().width,
-          );
-        }).pipe(Effect.andThen(Effect.never)),
+    const execution = untrack(() =>
+      runtime.runCommand(
+        Effect.scoped(
+          observeResize(layout, (entries) => {
+            updateFilesLayoutWidth(entries[0]?.contentRect.width ?? layout.getBoundingClientRect().width);
+          }).pipe(Effect.andThen(Effect.never)),
+        ),
+        { operation: "observe diff files layout", safeContext: {}, onFailure: () => {} },
       ),
-      { operation: "observe diff files layout", safeContext: {}, onFailure: () => {} },
-    ));
+    );
     return execution.interrupt;
   });
-
 </script>
 
 <div class="files-view">
-  <DiffToolbar
-    phone={phonePresentation}
-    fileListHidden={fileTreeHidden}
-    onToggleFileList={toggleFileTree}
-  />
+  <DiffToolbar phone={phonePresentation} fileListHidden={fileTreeHidden} onToggleFileList={toggleFileTree} />
   <div class="files-layout" bind:this={filesLayout}>
     {#if !fileTreeHidden}
       <aside
@@ -198,10 +183,7 @@
         style:--diff-file-tree-width={`${fileTreeWidth}px`}
         {@attach overlayScrollbars({ axis: "y" })}
       >
-        <DiffSidebar
-          showCommits={false}
-          onCollapseFileTree={toggleFileTree}
-        />
+        <DiffSidebar showCommits={false} onCollapseFileTree={toggleFileTree} />
       </aside>
       <SplitResizeHandle
         ariaLabel="Resize file tree"
@@ -228,10 +210,8 @@
         {diffHeadSHA}
         {currentHeadSHA}
         {reviewThreads}
-        reviewDraftMutation={(capabilities?.review_draft_mutation ?? false)
-          && !reviewDraftGate.unavailable}
-        canReplyToThreads={(capabilities?.thread_reply ?? false)
-          && !replyThreadGate.unavailable}
+        reviewDraftMutation={(capabilities?.review_draft_mutation ?? false) && !reviewDraftGate.unavailable}
+        canReplyToThreads={(capabilities?.thread_reply ?? false) && !replyThreadGate.unavailable}
         {reviewUnavailableReason}
         {keyboardActive}
         {pageKeyboardActive}

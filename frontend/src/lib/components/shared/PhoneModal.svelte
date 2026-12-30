@@ -8,9 +8,7 @@
   /** Moves a dialog to the top of the phone layout, or of the app, out of any
    * pane that can be hidden or painted over. */
   export function mountInAppLayout(node: HTMLElement): () => void {
-    const host = node.parentElement?.closest(".focus-layout--phone")
-      ?? document.getElementById("app")
-      ?? document.body;
+    const host = node.parentElement?.closest(".focus-layout--phone") ?? document.getElementById("app") ?? document.body;
     host.appendChild(node);
     return () => node.remove();
   }

@@ -23,13 +23,7 @@
     onSavingChange?: (saving: boolean) => void;
   }
 
-  let {
-    modes,
-    onUpdate,
-    compact = false,
-    saveLabel = "Save",
-    onSavingChange,
-  }: Props = $props();
+  let { modes, onUpdate, compact = false, saveLabel = "Save", onSavingChange }: Props = $props();
 
   const { settings: settingsStore } = getStores();
   const runtime = getAppRuntime();
@@ -101,10 +95,12 @@
               settingsStore.setModeVisibility(updated);
             }),
         }),
-        Effect.ensuring(Effect.sync(() => {
-          saving = false;
-          onSavingChange?.(false);
-        })),
+        Effect.ensuring(
+          Effect.sync(() => {
+            saving = false;
+            onSavingChange?.(false);
+          }),
+        ),
       ),
       {
         operation: "save visible modes",
@@ -131,12 +127,7 @@
   </div>
 
   <div class="actions">
-    <button
-      class="save-btn"
-      type="button"
-      disabled={!canSave}
-      onclick={save}
-    >
+    <button class="save-btn" type="button" disabled={!canSave} onclick={save}>
       {saving ? "Saving..." : saveLabel}
     </button>
   </div>

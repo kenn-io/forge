@@ -1,10 +1,6 @@
 <script lang="ts">
   import { dismissable, overlayScrollbars } from "@kenn-io/kit-ui";
-  import type {
-    LocalSyncCeilingStatus,
-    RateLimitHostStatus,
-    RateLimitResourceStatus,
-  } from "../../api/types.js";
+  import type { LocalSyncCeilingStatus, RateLimitHostStatus, RateLimitResourceStatus } from "../../api/types.js";
   import { budgetColor, formatCompact, syncBudgetColor } from "./budget-utils";
 
   interface Props {
@@ -105,9 +101,7 @@
   }
 
   function poolAtReserve(pool: RateLimitHostStatus): boolean {
-    return poolResources(pool).some(
-      (resource) => resourceFresh(resource) && resource.remaining <= pool.reserve_buffer,
-    );
+    return poolResources(pool).some((resource) => resourceFresh(resource) && resource.remaining <= pool.reserve_buffer);
   }
 
   function resourcesAtReserve(pool: RateLimitHostStatus): string[] {
@@ -205,7 +199,7 @@
             </span>
             <span class="row-value">
               {formatCompact(resource.remaining)} / {formatCompact(resource.limit)} <span class="row-unit">{unit}</span>
-              {#if resetText(resource.reset_at)}<span class="row-reset"> · {resetText(resource.reset_at)}</span>{/if}
+              {#if resetText(resource.reset_at)}<span class="row-reset">· {resetText(resource.reset_at)}</span>{/if}
             </span>
           {:else}
             <span class="row-bar-cell"></span>
@@ -263,18 +257,21 @@
             </span>
           </span>
           <span class="row-value">
-            <span
-              class="budget-spent"
-              style:color={syncBudgetColor(ceiling.spent, ceiling.limit)}
-            >{formatCompact(ceiling.spent)}</span> / {formatCompact(ceiling.limit)} <span class="row-unit">requests</span>
+            <span class="budget-spent" style:color={syncBudgetColor(ceiling.spent, ceiling.limit)}>
+              {formatCompact(ceiling.spent)}
+            </span>
+            / {formatCompact(ceiling.limit)} <span class="row-unit">requests</span>
           </span>
           {#if ceiling.spent >= ceiling.limit}
             <span class="row-note">
-              app sync paused · request limit reached{#if resetText(ceiling.reset_at)} · {resetText(ceiling.reset_at)}{/if}
+              app sync paused · request limit reached{#if resetText(ceiling.reset_at)}
+                · {resetText(ceiling.reset_at)}
+              {/if}
             </span>
           {:else if backgroundRefreshPaused(ceiling)}
             <span class="row-note">
-              background refresh paused · {formatCompact(Math.max(ceiling.limit - ceiling.spent, 0))} requests left before app sync pauses{#if resetText(ceiling.reset_at)} · {resetText(ceiling.reset_at)}{/if}
+              background refresh paused · {formatCompact(Math.max(ceiling.limit - ceiling.spent, 0))} requests left
+              before app sync pauses{#if resetText(ceiling.reset_at)}· {resetText(ceiling.reset_at)}{/if}
             </span>
           {/if}
         </div>

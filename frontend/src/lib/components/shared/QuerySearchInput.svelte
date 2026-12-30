@@ -111,13 +111,17 @@
     style:height="{geometry.height}px"
     {@attach trackInput}
   >
-    <span class="query-field__text" style:transform="translateX({-scrollLeft}px)"
-      >{#each segments as segment (segment.start)}{#if segment.kind === "operator"}<span
-            class="query-field__operator">{segment.text}</span
-          >{:else if segment.kind === "team"}<span
-            class="query-field__team">{segment.text}</span
-          >{:else}{segment.text}{/if}{/each}</span
-    >
+    <span class="query-field__text" style:transform="translateX({-scrollLeft}px)">
+      {#each segments as segment (segment.start)}
+        {#if segment.kind === "operator"}
+          <span class="query-field__operator">{segment.text}</span>
+        {:else if segment.kind === "team"}
+          <span class="query-field__team">{segment.text}</span>
+        {:else}
+          {segment.text}
+        {/if}
+      {/each}
+    </span>
   </div>
 {/if}
 

@@ -6,7 +6,9 @@
 
   // The quick start linked from llms.txt holds the setup steps; keep the prompt to the outcome.
   const parts = [
-    { text: "Help me set up Kenn Forge. Read https://forge.kenn.io/llms.txt, connect the code host and repositories I work on, then run " },
+    {
+      text: "Help me set up Kenn Forge. Read https://forge.kenn.io/llms.txt, connect the code host and repositories I work on, then run ",
+    },
     { code: "kenn-forge agent setup" },
     { text: " to connect my coding agents." },
   ];
@@ -31,14 +33,25 @@
     if (!active) return;
     copyResult = ok ? "Copied" : "Copy failed";
     clearTimeout(resetTimer);
-    if (ok) resetTimer = setTimeout(() => { copyResult = ""; }, 1500);
+    if (ok)
+      resetTimer = setTimeout(() => {
+        copyResult = "";
+      }, 1500);
   }
 </script>
 
 <Card class="agent-setup" title="Set up with your coding agent">
-  <blockquote>{#each parts as part, index (index)}{#if "code" in part}<code>{part.code}</code>{:else}{part.text}{/if}{/each}</blockquote>
+  <blockquote>
+    {#each parts as part, index (index)}
+      {#if "code" in part}<code>{part.code}</code>{:else}{part.text}{/if}
+    {/each}
+  </blockquote>
   <Button onclick={() => void copyPrompt()}>
-    {#if copyResult === "Copied"}<CheckIcon size={14} aria-hidden="true" />{:else}<CopyIcon size={14} aria-hidden="true" />{/if}{copyResult || "Copy prompt"}
+    {#if copyResult === "Copied"}
+      <CheckIcon size={14} aria-hidden="true" />
+    {:else}
+      <CopyIcon size={14} aria-hidden="true" />
+    {/if}{copyResult || "Copy prompt"}
   </Button>
   <span class="kit-sr-only" role="status">{copyResult}</span>
 </Card>
@@ -56,8 +69,22 @@
     line-height: 1.5;
     overflow-wrap: anywhere;
   }
-  :global(:root.dark) blockquote { color: color-mix(in srgb, var(--text-secondary) 75%, var(--text-primary)); }
-  code { font-family: var(--font-mono); font-size: var(--font-size-sm); white-space: nowrap; }
-  nav { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-4); font-size: var(--font-size-sm); }
-  nav span { color: var(--text-muted); }
+  :global(:root.dark) blockquote {
+    color: color-mix(in srgb, var(--text-secondary) 75%, var(--text-primary));
+  }
+  code {
+    font-family: var(--font-mono);
+    font-size: var(--font-size-sm);
+    white-space: nowrap;
+  }
+  nav {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-2) var(--space-4);
+    font-size: var(--font-size-sm);
+  }
+  nav span {
+    color: var(--text-muted);
+  }
 </style>

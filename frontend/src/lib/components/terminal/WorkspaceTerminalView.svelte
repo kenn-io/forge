@@ -40,16 +40,10 @@
   import TerminalZoomControl from "./TerminalZoomControl.svelte";
   import DockedTerminalPanel from "./DockedTerminalPanel.svelte";
   import WorkspacePaneControls from "./WorkspacePaneControls.svelte";
-  import WorkflowSplitTree, {
-    type WorkflowTabDescriptor,
-  } from "./WorkflowSplitTree.svelte";
+  import WorkflowSplitTree, { type WorkflowTabDescriptor } from "./WorkflowSplitTree.svelte";
   import WorkflowPresetMenu from "./WorkflowPresetMenu.svelte";
   import PackagePlusIcon from "@lucide/svelte/icons/package-plus";
-  import type {
-    LaunchTarget,
-    QuickAction,
-    RuntimeSession,
-  } from "../../api/types.js";
+  import type { LaunchTarget, QuickAction, RuntimeSession } from "../../api/types.js";
   import {
     workspaceSessionWebSocketPath,
     workspaceTmuxWebSocketPath,
@@ -123,15 +117,8 @@
     type WorkflowNode,
     type WorkflowTabKey,
   } from "./terminal-layout";
-  import {
-    mapWorkflowNodeSessionKeys,
-    type WorkflowPreset,
-    type WorkflowPresetSession,
-  } from "./workflow-presets";
-  import {
-    clearActiveTerminalDrag,
-    readRuntimeSessionDrag,
-  } from "./terminal-drag";
+  import { mapWorkflowNodeSessionKeys, type WorkflowPreset, type WorkflowPresetSession } from "./workflow-presets";
+  import { clearActiveTerminalDrag, readRuntimeSessionDrag } from "./terminal-drag";
   import { watchFleetWorkspaceDiff } from "./fleet-diff-watch.js";
   import { workspaceEventStream } from "./workspace-event-stream.js";
   import { loadWorkspaceViewState, saveWorkspaceViewState } from "./workspace-view-state.js";
@@ -149,7 +136,11 @@
     type PaneSurfaceKey,
   } from "../../stores/paneLayout.svelte.js";
   import { getStores } from "../../context.js";
-  import { parseSessionPaneKey, sessionPaneKey, sessionPaneKeyMatchesWorkspace } from "../../stores/session-pane-key.js";
+  import {
+    parseSessionPaneKey,
+    sessionPaneKey,
+    sessionPaneKeyMatchesWorkspace,
+  } from "../../stores/session-pane-key.js";
   import WorkspaceRightSidebar from "../workspace/WorkspaceRightSidebar.svelte";
   import WorkspaceItemSearch from "../workspace/WorkspaceItemSearch.svelte";
   import type { NumberedRouteItemRef } from "../../routes.js";
@@ -160,10 +151,7 @@
   import ChevronsUpIcon from "@lucide/svelte/icons/chevrons-up";
   import PanelBottomCloseIcon from "@lucide/svelte/icons/panel-bottom-close";
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
-  import {
-    AlertIcon,
-    RefreshIcon,
-  } from "../../icons.ts";
+  import { AlertIcon, RefreshIcon } from "../../icons.ts";
   import { apiErrorMessage } from "../../api/runtime.js";
   import { ProblemCodes } from "../../api/problems.js";
   import {
@@ -275,9 +263,7 @@
     onWorkspaceTabChange,
   }: Props = $props();
 
-  const basePath = (
-    window.__BASE_PATH__ ?? "/"
-  ).replace(/\/$/, "");
+  const basePath = (window.__BASE_PATH__ ?? "/").replace(/\/$/, "");
   const { events: eventsStore, settings: settingsStore } = getStores();
   const appRuntime = getAppRuntime();
   const runtimeOwner = makeWorkspaceRuntimeOwner("workspace-view");
@@ -310,34 +296,21 @@
     });
   }
 
-  function stopRuntimeSessionProgram(
-    workspaceId: string,
-    hostKey: string | undefined,
-    sessionKey: string,
-  ) {
+  function stopRuntimeSessionProgram(workspaceId: string, hostKey: string | undefined, sessionKey: string) {
     return Effect.gen(function* () {
       const workflow = yield* WorkspaceRuntimeWorkflow;
-      yield* workflow.stop(
-        runtimeTarget(workspaceId, hostKey),
-        sessionKey,
-      );
+      yield* workflow.stop(runtimeTarget(workspaceId, hostKey), sessionKey);
     });
   }
 
-  function refreshWorkspaceMutationProgram(
-    workspaceId: string,
-    hostKey: string | undefined,
-  ) {
+  function refreshWorkspaceMutationProgram(workspaceId: string, hostKey: string | undefined) {
     return Effect.gen(function* () {
       const workflow = yield* WorkspaceRuntimeWorkflow;
       yield* workflow.refresh(runtimeTarget(workspaceId, hostKey));
     });
   }
 
-  function retryWorkspaceSetupMutationProgram(
-    workspaceId: string,
-    hostKey: string | undefined,
-  ) {
+  function retryWorkspaceSetupMutationProgram(workspaceId: string, hostKey: string | undefined) {
     return Effect.gen(function* () {
       const workflow = yield* WorkspaceRuntimeWorkflow;
       yield* workflow.retrySetup(runtimeTarget(workspaceId, hostKey));
@@ -382,11 +355,7 @@
   ) {
     return Effect.gen(function* () {
       const workflow = yield* WorkspaceRuntimeWorkflow;
-      return yield* workflow.rename(
-        runtimeTarget(workspaceId, hostKey),
-        sessionKey,
-        label,
-      );
+      return yield* workflow.rename(runtimeTarget(workspaceId, hostKey), sessionKey, label);
     });
   }
   // Launcher, controls, and pending-write state is keyed by workspace identity
@@ -415,14 +384,15 @@
       terminalZoomSaving = pending;
     },
   });
-  const terminalFontSize = $derived(
-    settingsStore.getTerminalFontSize(),
-  );
+  const terminalFontSize = $derived(settingsStore.getTerminalFontSize());
 
   let workspace = $state<Workspace | null>(null);
   $effect(() => {
-    onWorkspaceTabChange?.(workspace
-    ? { hostKey: workspace.fleet_host_key, id: workspace.id, name: mobileWorkspaceDisplayName(workspace) } : null);
+    onWorkspaceTabChange?.(
+      workspace
+        ? { hostKey: workspace.fleet_host_key, id: workspace.id, name: mobileWorkspaceDisplayName(workspace) }
+        : null,
+    );
     return () => onWorkspaceTabChange?.(null);
   });
   $effect(() => {
@@ -436,13 +406,11 @@
   });
   let workspaceReadinessGeneration = 0;
   let runtime = $state.raw<WorkspaceRuntimeState | null>(null);
-  let appliedRuntimeState:
-    | {
-        workspaceId: string;
-        hostKey: string | undefined;
-        fingerprint: string;
-      }
-    | null = null;
+  let appliedRuntimeState: {
+    workspaceId: string;
+    hostKey: string | undefined;
+    fingerprint: string;
+  } | null = null;
   // The workspace ID that `runtime` was fetched for. Stored
   // alongside the payload so we never render or operate on
   // sessions/targets that belong to a previous workspace
@@ -509,11 +477,9 @@
     appRuntime.runCommand(
       Effect.gen(function* () {
         const workflow = yield* WorkspaceRuntimeWorkflow;
-        yield* Effect.forEach(
-          leases,
-          (lease) => workflow.releasePresenter(lease.target, lease.presenterID),
-          { discard: true },
-        );
+        yield* Effect.forEach(leases, (lease) => workflow.releasePresenter(lease.target, lease.presenterID), {
+          discard: true,
+        });
       }),
       {
         operation: "workspace.runtime.presenter.release",
@@ -523,12 +489,8 @@
     );
   });
   let runtimeError = $state<string | null>(null);
-  let workspacePolling:
-    | { key: string; interrupt: () => void }
-    | null = null;
-  let runtimePolling:
-    | { key: string; interrupt: () => void }
-    | null = null;
+  let workspacePolling: { key: string; interrupt: () => void } | null = null;
+  let runtimePolling: { key: string; interrupt: () => void } | null = null;
   let activeTabKey = $state<WorkflowTabKey>("home");
   let workspaceTabLoaded = $state(false);
   let restoredTabKey: WorkflowTabKey | null = null;
@@ -537,9 +499,7 @@
   let mountedSessionKeys = $state<string[]>([]);
   let closedSessions = $state<ClosedRuntimeSession[]>([]);
   let launchingKey = $state<string | null>(null);
-  let terminalLayout = $state<TerminalLayoutState>(
-    defaultTerminalLayout(),
-  );
+  let terminalLayout = $state<TerminalLayoutState>(defaultTerminalLayout());
   let terminalLayoutWorkspaceId = $state("");
   let terminalLaunching = $state(false);
   let workspaceListState = $state<{
@@ -550,12 +510,9 @@
   const SIDEBAR_TAB_KEY_PREFIX = "kenn-forge-workspace-sidebar-tab:";
   const SIDEBAR_OPEN_KEY = "kenn-forge-workspace-sidebar-open";
   const SIDEBAR_WIDTH_KEY = "kenn-forge-workspace-sidebar-width";
-  const WORKSPACE_LIST_WIDTH_KEY =
-    "kenn-forge-workspace-list-sidebar-width";
-  const ACTIVE_WORKSPACE_TAB_KEY_PREFIX =
-    "kenn-forge-workspace-active-tab:";
-  const TERMINAL_LAYOUT_KEY_PREFIX =
-    "kenn-forge-workspace-terminal-layout:";
+  const WORKSPACE_LIST_WIDTH_KEY = "kenn-forge-workspace-list-sidebar-width";
+  const ACTIVE_WORKSPACE_TAB_KEY_PREFIX = "kenn-forge-workspace-active-tab:";
+  const TERMINAL_LAYOUT_KEY_PREFIX = "kenn-forge-workspace-terminal-layout:";
   const WORKFLOW_PRESETS_KEY = "kenn-forge-workspace-layout-presets";
   const PLAIN_SHELL_TARGET = "plain_shell";
   type EmptyLaunchTargetsState = "idle" | "loading" | "loaded" | "error";
@@ -577,29 +534,16 @@
   const DEFAULT_WORKSPACE_LIST_WIDTH = 260;
   const MAX_WORKSPACE_LIST_WIDTH = 420;
 
-  function clampWorkspaceListWidth(
-    value: number,
-  ): number {
-    return Math.max(
-      MIN_WORKSPACE_LIST_WIDTH,
-      Math.min(
-        MAX_WORKSPACE_LIST_WIDTH,
-        Math.round(value),
-      ),
-    );
+  function clampWorkspaceListWidth(value: number): number {
+    return Math.max(MIN_WORKSPACE_LIST_WIDTH, Math.min(MAX_WORKSPACE_LIST_WIDTH, Math.round(value)));
   }
 
-  function updateWorkspaceListState(
-    state: { status: "loading" | "retrying" | "loaded"; total: number },
-  ): void {
+  function updateWorkspaceListState(state: { status: "loading" | "retrying" | "loaded"; total: number }): void {
     workspaceListState = state;
   }
 
   function loadEmptyLaunchTargets(): void {
-    if (
-      emptyLaunchTargetsState === "loaded" ||
-      emptyLaunchTargetsState === "loading"
-    ) {
+    if (emptyLaunchTargetsState === "loaded" || emptyLaunchTargetsState === "loading") {
       return;
     }
     emptyLaunchTargetsState = "loading";
@@ -646,13 +590,8 @@
   }
 
   function loadWorkspaceListWidth(): number {
-    const value = parseInt(
-      readLocalStorage(WORKSPACE_LIST_WIDTH_KEY) ?? "",
-      10,
-    );
-    return Number.isFinite(value)
-      ? clampWorkspaceListWidth(value)
-      : DEFAULT_WORKSPACE_LIST_WIDTH;
+    const value = parseInt(readLocalStorage(WORKSPACE_LIST_WIDTH_KEY) ?? "", 10);
+    return Number.isFinite(value) ? clampWorkspaceListWidth(value) : DEFAULT_WORKSPACE_LIST_WIDTH;
   }
 
   function sidebarTabStorageKey(storageId: string): string {
@@ -669,13 +608,8 @@
   const RIGHT_SIDEBAR_RESIZE_HANDLE_WIDTH = SPLIT_HANDLE_SIZE;
 
   function loadSidebarWidth(): number {
-    const v = parseInt(
-      readLocalStorage(SIDEBAR_WIDTH_KEY) ?? "",
-      10,
-    );
-    return Number.isFinite(v)
-      ? Math.max(MIN_SIDEBAR_WIDTH, v)
-      : DEFAULT_SIDEBAR_WIDTH;
+    const v = parseInt(readLocalStorage(SIDEBAR_WIDTH_KEY) ?? "", 10);
+    return Number.isFinite(v) ? Math.max(MIN_SIDEBAR_WIDTH, v) : DEFAULT_SIDEBAR_WIDTH;
   }
 
   let selectedSidebarTabs = $state.raw<Record<string, SidebarTab>>({});
@@ -695,7 +629,9 @@
   let sidebarExpanded = $state(loadSidebarOpen());
   const sidebarOpen = $derived(sidebarExpanded && sidebarTab !== null);
   let itemSearchAnchor = $state<HTMLElement | null>(null);
-  const itemSelectionStorageKey = $derived(`kenn-forge-workspace-viewed-items:${JSON.stringify([workspaceHostKey ?? "self", workspaceId])}`);
+  const itemSelectionStorageKey = $derived(
+    `kenn-forge-workspace-viewed-items:${JSON.stringify([workspaceHostKey ?? "self", workspaceId])}`,
+  );
   const ViewedItem = Schema.Struct({
     provider: Schema.NonEmptyString,
     platformHost: Schema.NonEmptyString,
@@ -706,10 +642,12 @@
     repoPath: Schema.NonEmptyString,
     number: Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0)),
   });
-  const ViewedItems = Schema.fromJsonString(Schema.Struct({
-    pr: Schema.NullOr(ViewedItem),
-    issue: Schema.NullOr(ViewedItem),
-  }));
+  const ViewedItems = Schema.fromJsonString(
+    Schema.Struct({
+      pr: Schema.NullOr(ViewedItem),
+      issue: Schema.NullOr(ViewedItem),
+    }),
+  );
   type StoredViewedItem = typeof ViewedItem.Type;
   function viewedItemFromStorage(stored: StoredViewedItem | null): NumberedRouteItemRef | null {
     if (!stored) return null;
@@ -729,11 +667,7 @@
   );
   let preferredRightSidebarWidth = $state(loadSidebarWidth());
   let workspaceListWidth = $state(loadWorkspaceListWidth());
-  const currentWorkspaceListWidth = $derived(
-    clampWorkspaceListWidth(
-      externalWorkspaceListWidth ?? workspaceListWidth,
-    ),
-  );
+  const currentWorkspaceListWidth = $derived(clampWorkspaceListWidth(externalWorkspaceListWidth ?? workspaceListWidth));
 
   // Runtime is only "live" when both runtime and workspace data belong
   // to the current route, including a restored presentation. Without the
@@ -761,7 +695,8 @@
       terminalLayout = {
         ...terminalLayout,
         workflowTree: normalizeWorkflowTree(terminalLayout.workflowTree, [
-          ...collectWorkflowTabKeys(terminalLayout.workflowTree), "home",
+          ...collectWorkflowTabKeys(terminalLayout.workflowTree),
+          "home",
         ]),
       };
     });
@@ -779,14 +714,8 @@
 
   const workspaceDetailsReady = $derived(workspaceLive && (runtimeLive || runtimeError !== null));
 
-  function hasAppliedRuntimeFor(
-    id: string,
-    hostKey: string | undefined,
-  ): boolean {
-    return (
-      appliedRuntimeState?.workspaceId === id &&
-      appliedRuntimeState.hostKey === hostKey
-    );
+  function hasAppliedRuntimeFor(id: string, hostKey: string | undefined): boolean {
+    return appliedRuntimeState?.workspaceId === id && appliedRuntimeState.hostKey === hostKey;
   }
 
   function releaseRuntimeRead(): void {
@@ -810,10 +739,7 @@
   const runtimeSessions = $derived(
     runtimeLive
       ? (runtime?.sessions ?? []).filter(
-          (session) =>
-            !closedSessions.some((closed) =>
-              sessionGenerationMatches(closed, session),
-            ),
+          (session) => !closedSessions.some((closed) => sessionGenerationMatches(closed, session)),
         )
       : [],
   );
@@ -828,9 +754,7 @@
       recentWorkspaces.remember(key, { workspace, runtime: { ...runtime, sessions: runtimeSessions } });
     }
   });
-  const launchTargets = $derived(
-    runtimeLive ? (runtime?.launch_targets ?? []) : [],
-  );
+  const launchTargets = $derived(runtimeLive ? (runtime?.launch_targets ?? []) : []);
   const sessionDisplayLabels = $derived.by(() => {
     const labels: Record<string, string> = {};
     for (const session of runtimeSessions) {
@@ -852,10 +776,7 @@
   const renderedWorkspaceInputRegion = $derived.by<WorkspaceInputRegion | null>(() => {
     if (!hostVisible) return null;
     if (workspaceInputRegion === "workflow" && !workflowLive) return null;
-    if (
-      workspaceInputRegion === "details" &&
-      (!workspaceDetailsReady || hideRightSidebar || !sidebarOpen)
-    ) {
+    if (workspaceInputRegion === "details" && (!workspaceDetailsReady || hideRightSidebar || !sidebarOpen)) {
       return null;
     }
     if (workspaceInputRegion === "terminal" && terminalLayout.dock !== "bottom") {
@@ -866,8 +787,7 @@
 
   $effect.pre(() => {
     const workflowVisible = hostVisible && workflowLive;
-    const detailsVisible =
-      hostVisible && workspaceDetailsReady && !hideRightSidebar && sidebarOpen;
+    const detailsVisible = hostVisible && workspaceDetailsReady && !hideRightSidebar && sidebarOpen;
     const terminalVisible = hostVisible && terminalLayout.dock === "bottom";
     const focusedRegion = untrack(() => workspaceInputRegion);
     const focusedRegionDisappears =
@@ -885,10 +805,12 @@
     // interrupt the recovery before it observes the updated DOM.
     appRuntime.runCommand(
       Effect.promise(() => tick()).pipe(
-        Effect.andThen(Effect.sync(() => {
-          if (!hostVisible || document.activeElement !== document.body) return;
-          workspaceRoot?.focus();
-        })),
+        Effect.andThen(
+          Effect.sync(() => {
+            if (!hostVisible || document.activeElement !== document.body) return;
+            workspaceRoot?.focus();
+          }),
+        ),
       ),
       {
         operation: "workspace.restore.focus",
@@ -970,10 +892,7 @@
     // session strip is the one bar that pane has. The dock's own sole session
     // stays bare: its pane renders as a plain terminal, and the workflow tree it
     // would otherwise mount has no tab for a docked session anyway.
-    if (
-      sessionRegion(session) !== "terminal" &&
-      surfaceLayout?.paneRender()?.soloChromeTabs.includes("workspace")
-    ) {
+    if (sessionRegion(session) !== "terminal" && surfaceLayout?.paneRender()?.soloChromeTabs.includes("workspace")) {
       return null;
     }
     return session;
@@ -1042,7 +961,9 @@
     untrack(() => publishHostedSessions(key, sessions));
   });
 
-  const workspaceErrorVisible = $derived(hostVisible && (!embeddedWorkspace || pendingWorkspaceLaunch(workspaceId, workspaceHostKey) !== null));
+  const workspaceErrorVisible = $derived(
+    hostVisible && (!embeddedWorkspace || pendingWorkspaceLaunch(workspaceId, workspaceHostKey) !== null),
+  );
 
   // `auto` records who opened it: an overlay the view raised over an empty pane is
   // its own to take back once there is something to show, while one the user asked
@@ -1070,7 +991,8 @@
     return (
       (identity !== undefined ? pendingWorkspaceCreateLaunch(identity) : null) ??
       pendingWorkspaceLaunch(workspaceId, workspaceHostKey)?.targetKey ??
-      quickActionLaunches.get(quickActionWorkspaceKey(workspaceId, workspaceHostKey))?.targetKey ?? null
+      quickActionLaunches.get(quickActionWorkspaceKey(workspaceId, workspaceHostKey))?.targetKey ??
+      null
     );
   }
 
@@ -1082,9 +1004,7 @@
     explicitLaunchTargetKey() !== null ||
       quickActionWorkspaces.has(quickActionWorkspaceKey(workspaceId, workspaceHostKey)),
   );
-  const launcherOverlayAllowed = $derived(
-    launcherState?.auto !== true || !automaticLauncherBlocked,
-  );
+  const launcherOverlayAllowed = $derived(launcherState?.auto !== true || !automaticLauncherBlocked);
 
   /**
    * The view's own fallback when a pane has nothing left to render.
@@ -1247,10 +1167,15 @@
       return;
     }
     const tabs = workflowTabDescriptors;
-    const activeMissing = (activeTabKey === "home" && lastRequestedTabKey === null && restoredTabKey === null && runtimeSessions.length > 0 && tabs[0]?.key !== "home") ||
-      !tabs.some((tab) => tab.key === activeTabKey) &&
-      !promotedSessionKeys.has(sessionKeyFromWorkflowTab(activeTabKey) ?? "") &&
-      !(activeTabKey === "terminal" && runtimeSessions.some((session) => sessionRegion(session) === "terminal"));
+    const activeMissing =
+      (activeTabKey === "home" &&
+        lastRequestedTabKey === null &&
+        restoredTabKey === null &&
+        runtimeSessions.length > 0 &&
+        tabs[0]?.key !== "home") ||
+      (!tabs.some((tab) => tab.key === activeTabKey) &&
+        !promotedSessionKeys.has(sessionKeyFromWorkflowTab(activeTabKey) ?? "") &&
+        !(activeTabKey === "terminal" && runtimeSessions.some((session) => sessionRegion(session) === "terminal")));
     const workspaceKey = viewWorkspaceKey;
     const anySession = runtimeSessions.length > 0;
     const openState = launcherState;
@@ -1324,7 +1249,8 @@
     // the only session there was to promote.
     soleEmbeddedSession?.key ??
       (activeTabKey === "home" && baseTerminalHostKey !== null
-        ? workspaceBaseSessionKey(workspaceId) : sessionKeyFromWorkflowTab(activeTabKey)) ??
+        ? workspaceBaseSessionKey(workspaceId)
+        : sessionKeyFromWorkflowTab(activeTabKey)) ??
       (terminalLayout.open ? terminalLayout.activeSessionKey : null),
   );
 
@@ -1334,23 +1260,32 @@
   // selected in the workflow, dock, or a promoted pane.
   let selectedSessionKey = $state<string | null>(null);
   const acpZoomActive = $derived(
-    (runtimeSessions.find((session) => session.key === selectedSessionKey) ??
-      runtimeSessions.find((session) => session.key === currentSessionKey))?.kind === "acp",
+    (
+      runtimeSessions.find((session) => session.key === selectedSessionKey) ??
+      runtimeSessions.find((session) => session.key === currentSessionKey)
+    )?.kind === "acp",
   );
   const acpFontSize = $derived(settingsStore.getACPSettings().font_size);
 
   function setACPFontSize(fontSize: number): void {
     if (acpZoomSaving || fontSize === acpFontSize) return;
     acpZoomSaving = true;
-    appRuntime.runCommand(saveACPSettings(settingsStore, { font_size: fontSize }).pipe(
-      Effect.ensuring(Effect.sync(() => { acpZoomSaving = false; })),
-    ), {
-      operation: "save ACP font size",
-      safeContext: {},
-      onFailure: (error) => {
-        showFlash(`Couldn't save ACP font size: ${settingsErrorMessage(error)}`, { tone: "danger" });
+    appRuntime.runCommand(
+      saveACPSettings(settingsStore, { font_size: fontSize }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            acpZoomSaving = false;
+          }),
+        ),
+      ),
+      {
+        operation: "save ACP font size",
+        safeContext: {},
+        onFailure: (error) => {
+          showFlash(`Couldn't save ACP font size: ${settingsErrorMessage(error)}`, { tone: "danger" });
+        },
       },
-    });
+    );
   }
 
   // A promoted agent has its own detail pane, outside the workflow tab strip.
@@ -1363,9 +1298,7 @@
     const session = runtimeSessions.find((candidate) => candidate.key === sessionKey);
     if (!session) return;
     untrack(() => {
-      const tab = sessionRegion(session) === "terminal"
-        ? "terminal"
-        : workflowTabKeyForSession(session.key);
+      const tab = sessionRegion(session) === "terminal" ? "terminal" : workflowTabKeyForSession(session.key);
       if (tab === "terminal") rememberActiveTab(tab);
       else if (activeTabKey !== tab) selectWorkspaceTab(tab);
       selectedSessionKey = session.key;
@@ -1453,9 +1386,7 @@
   }
 
   const terminalSessions = $derived(
-    runtimeSessions.filter(
-      (session) => sessionRegion(session) === "terminal" && !isPromoted(session),
-    ),
+    runtimeSessions.filter((session) => sessionRegion(session) === "terminal" && !isPromoted(session)),
   );
 
   // An open dock with nothing in it is a saved-height hole in the stage: the last
@@ -1495,29 +1426,20 @@
       restoredSessionKeys = new Set([...restoredSessionKeys, sessionHostKeyFor(session)]);
     }
     const currentRuntime =
-      runtime !== null &&
-      runtimeForId === workspaceId &&
-      runtimeForHostKey === workspaceHostKey
-        ? runtime
-        : null;
+      runtime !== null && runtimeForId === workspaceId && runtimeForHostKey === workspaceHostKey ? runtime : null;
     if (currentRuntime === null) runtimeSnapshotAuthoritative = false;
     const sessions = [
       ...(currentRuntime?.sessions ?? []).filter(
         (candidate) =>
           candidate.key !== session.key &&
-          !closedSessions.some((closed) =>
-            sessionGenerationMatches(closed, candidate),
-          ),
+          !closedSessions.some((closed) => sessionGenerationMatches(closed, candidate)),
       ),
       session,
     ];
     invalidateRuntimeSnapshot();
     runtime = {
       launch_targets: currentRuntime?.launch_targets ?? [],
-      sessions: [
-        ...(currentRuntime?.sessions ?? []).filter((candidate) => candidate.key !== session.key),
-        session,
-      ],
+      sessions: [...(currentRuntime?.sessions ?? []).filter((candidate) => candidate.key !== session.key), session],
     };
     runtimeForId = workspaceId;
     runtimeForHostKey = workspaceHostKey;
@@ -1525,14 +1447,9 @@
   }
   const currentTerminalGroup = $derived(activeTerminalGroup(terminalLayout));
   const workflowSessions = $derived(
-    runtimeSessions.filter(
-      (session) => sessionRegion(session) === "workflow" && !isPromoted(session),
-    ),
+    runtimeSessions.filter((session) => sessionRegion(session) === "workflow" && !isPromoted(session)),
   );
-  function workflowSessionStatus(
-    session: RuntimeSession,
-    label: string,
-  ): WorkflowTabDescriptor["status"] {
+  function workflowSessionStatus(session: RuntimeSession, label: string): WorkflowTabDescriptor["status"] {
     if (session.status === "starting") {
       return { value: "stale", label: `${label} starting` };
     }
@@ -1544,10 +1461,7 @@
 
   const workflowTabDescriptors = $derived.by<WorkflowTabDescriptor[]>(() => {
     const tabs: WorkflowTabDescriptor[] = [];
-    if (
-      terminalLayout.dock === "top" &&
-      (terminalLayout.open || terminalSessions.length > 0)
-    ) {
+    if (terminalLayout.dock === "top" && (terminalLayout.open || terminalSessions.length > 0)) {
       tabs.push({
         key: "terminal",
         label: "Terminal",
@@ -1610,16 +1524,18 @@
     // gets to inspect the updated DOM and restore a disconnected descendant.
     appRuntime.runCommand(
       Effect.promise(() => tick()).pipe(
-        Effect.andThen(Effect.sync(() => {
-          if (!hostVisible) return;
-          const focused = document.activeElement;
-          if (focused !== null && focused !== document.body) return;
-          focusedWorkflowTabKey = null;
-          focusedWorkflowInputElement = null;
-          workspaceInputRegion = null;
-          if (focusedInput?.isConnected) return;
-          workspaceRoot?.focus();
-        })),
+        Effect.andThen(
+          Effect.sync(() => {
+            if (!hostVisible) return;
+            const focused = document.activeElement;
+            if (focused !== null && focused !== document.body) return;
+            focusedWorkflowTabKey = null;
+            focusedWorkflowInputElement = null;
+            workspaceInputRegion = null;
+            if (focusedInput?.isConnected) return;
+            workspaceRoot?.focus();
+          }),
+        ),
       ),
       {
         operation: "workspace.restore.focus",
@@ -1629,9 +1545,7 @@
     );
   });
   const workspacePaneEmpty = $derived(
-    controlsInPane &&
-      runtimeSessions.length > 0 &&
-      promotedSessionKeys.size === runtimeSessions.length,
+    controlsInPane && runtimeSessions.length > 0 && promotedSessionKeys.size === runtimeSessions.length,
   );
   const workspacePaneRowOnly = $derived(
     controlsInPane &&
@@ -1652,9 +1566,9 @@
   const externalControlsVisible = $derived(
     workspacePaneEmpty ||
       workspacePaneRowOnly ||
-      (surfaceLayout?.paneRender()?.onScreenTabs.some((tabKey) =>
-        sessionPaneKeyMatchesWorkspace(tabKey, workspaceId, workspaceHostKey),
-      ) ??
+      (surfaceLayout
+        ?.paneRender()
+        ?.onScreenTabs.some((tabKey) => sessionPaneKeyMatchesWorkspace(tabKey, workspaceId, workspaceHostKey)) ??
         false),
   );
   // A parked terminal host stays inactive, but controls actually rendered in a
@@ -1716,8 +1630,10 @@
   function activeWorkflowSessionKeys(node: WorkflowNode | null): string[] {
     if (node === null) return [];
     if (node.type === "leaf") {
-      const sessionKey = node.activeTabKey === "home" && baseTerminalHostKey !== null
-        ? workspaceBaseSessionKey(workspaceId) : sessionKeyFromWorkflowTab(node.activeTabKey);
+      const sessionKey =
+        node.activeTabKey === "home" && baseTerminalHostKey !== null
+          ? workspaceBaseSessionKey(workspaceId)
+          : sessionKeyFromWorkflowTab(node.activeTabKey);
       return sessionKey === null ? [] : [sessionKey];
     }
     return [...activeWorkflowSessionKeys(node.first), ...activeWorkflowSessionKeys(node.second)];
@@ -1754,21 +1670,16 @@
   const transitioning = $derived(
     workspaceId !== "" &&
       workspace !== null &&
-      (workspace.id !== workspaceId ||
-        workspaceHostKey !== selectedWorkspaceHostKey(workspace)),
+      (workspace.id !== workspaceId || workspaceHostKey !== selectedWorkspaceHostKey(workspace)),
   );
   const deletingSelectedWorkspace = $derived(
-    deletingWorkspaceTargets.some((target) =>
-      isDeletingWorkspaceTarget(target, workspaceId, workspaceHostKey),
-    ) || isWorkspaceDeletionPending(workspaceId, workspaceHostKey),
+    deletingWorkspaceTargets.some((target) => isDeletingWorkspaceTarget(target, workspaceId, workspaceHostKey)) ||
+      isWorkspaceDeletionPending(workspaceId, workspaceHostKey),
   );
   const workspaceDeletionLifecycleActive = $derived(
-    workspaceLive &&
-      (workspace?.status === "deleting" || workspace?.status === "deletion_failed"),
+    workspaceLive && (workspace?.status === "deleting" || workspace?.status === "deletion_failed"),
   );
-  const actionsBlocked = $derived(
-    transitioning || deletingSelectedWorkspace || workspaceDeletionLifecycleActive,
-  );
+  const actionsBlocked = $derived(transitioning || deletingSelectedWorkspace || workspaceDeletionLifecycleActive);
   const usableWorkspace = $derived(workspaceLive && !actionsBlocked ? workspace : null);
   $effect(() => {
     if (!hostVisible || actionsBlocked) itemSearchAnchor = null;
@@ -1796,32 +1707,20 @@
   );
 
   $effect(() => {
-    writeLocalStorage(
-      SIDEBAR_OPEN_KEY,
-      String(sidebarExpanded),
-    );
+    writeLocalStorage(SIDEBAR_OPEN_KEY, String(sidebarExpanded));
   });
   $effect(() => {
-    writeLocalStorage(
-      SIDEBAR_WIDTH_KEY,
-      String(preferredRightSidebarWidth),
-    );
+    writeLocalStorage(SIDEBAR_WIDTH_KEY, String(preferredRightSidebarWidth));
   });
   $effect(() => {
     if (externalWorkspaceListWidth !== undefined) return;
-    writeLocalStorage(
-      WORKSPACE_LIST_WIDTH_KEY,
-      String(workspaceListWidth),
-    );
+    writeLocalStorage(WORKSPACE_LIST_WIDTH_KEY, String(workspaceListWidth));
   });
   $effect(() => {
     if (!workspaceId) return;
     const storageId = workspaceStorageId(workspaceId, workspaceHostKey);
     if (terminalLayoutWorkspaceId !== storageId) return;
-    writeLocalStorage(
-      terminalLayoutStorageKey(storageId),
-      JSON.stringify(terminalLayout),
-    );
+    writeLocalStorage(terminalLayoutStorageKey(storageId), JSON.stringify(terminalLayout));
   });
   $effect(() => {
     writeLocalStorage(WORKFLOW_PRESETS_KEY, JSON.stringify(workflowPresets));
@@ -1838,11 +1737,7 @@
     }
   }
 
-  function setSidebarTab(
-    tab: SidebarTab,
-    targetId: string | undefined = undefined,
-    targetHostKey?: string,
-  ): void {
+  function setSidebarTab(tab: SidebarTab, targetId: string | undefined = undefined, targetHostKey?: string): void {
     const storageId = workspaceStorageId(
       targetId ?? workspaceId,
       targetId === undefined ? workspaceHostKey : targetHostKey,
@@ -1851,23 +1746,14 @@
     writeLocalStorage(sidebarTabStorageKey(storageId), tab ?? "none");
   }
 
-  function openItemSidebar(
-    targetId: string,
-    tab: SidebarTab,
-    targetHostKey?: string,
-  ): void {
+  function openItemSidebar(targetId: string, tab: SidebarTab, targetHostKey?: string): void {
     // Cross-workspace click: navigate first, then ensure
     // the sidebar is open for the target tab.
-    if (
-      targetId !== workspaceId ||
-      (targetHostKey ?? undefined) !== workspaceHostKey
-    ) {
+    if (targetId !== workspaceId || (targetHostKey ?? undefined) !== workspaceHostKey) {
       setSidebarTab(tab, targetId, targetHostKey);
       sidebarExpanded = true;
       if (targetHostKey) {
-        navigate(
-          `/terminal/fleet/${encodeURIComponent(targetHostKey)}/${encodeURIComponent(targetId)}`,
-        );
+        navigate(`/terminal/fleet/${encodeURIComponent(targetHostKey)}/${encodeURIComponent(targetId)}`);
       } else {
         navigate(`/terminal/${encodeURIComponent(targetId)}`);
       }
@@ -1895,28 +1781,15 @@
   let containerWidth = $state(0);
   const compactHeader = $derived(containerWidth > 0 && containerWidth < 800);
 
-  function maxRightSidebarWidth(
-    containerWidth: number,
-  ): number {
-    return Math.max(
-      0,
-      containerWidth -
-        MIN_TERMINAL_WIDTH -
-        RIGHT_SIDEBAR_RESIZE_HANDLE_WIDTH,
-    );
+  function maxRightSidebarWidth(containerWidth: number): number {
+    return Math.max(0, containerWidth - MIN_TERMINAL_WIDTH - RIGHT_SIDEBAR_RESIZE_HANDLE_WIDTH);
   }
 
   const rightSidebarAriaMax = $derived(
-    containerWidth > 0
-      ? maxRightSidebarWidth(containerWidth)
-      : Math.max(MIN_SIDEBAR_WIDTH, preferredRightSidebarWidth),
+    containerWidth > 0 ? maxRightSidebarWidth(containerWidth) : Math.max(MIN_SIDEBAR_WIDTH, preferredRightSidebarWidth),
   );
-  const rightSidebarAriaMin = $derived(
-    Math.min(MIN_SIDEBAR_WIDTH, rightSidebarAriaMax),
-  );
-  const rightSidebarResizeDisabled = $derived(
-    rightSidebarAriaMax < MIN_SIDEBAR_WIDTH,
-  );
+  const rightSidebarAriaMin = $derived(Math.min(MIN_SIDEBAR_WIDTH, rightSidebarAriaMax));
+  const rightSidebarResizeDisabled = $derived(rightSidebarAriaMax < MIN_SIDEBAR_WIDTH);
   // The saved width records user intent. A narrow window or a wider workspace
   // list may temporarily leave less room, but that layout constraint must not
   // replace the preference and strand the pane at its constrained width after
@@ -1933,23 +1806,15 @@
 
   function handleSidebarResizeStart(): void {
     sidebarResizeStartWidth = renderedRightSidebarWidth;
-    sidebarResizeMaxWidth = containerEl
-      ? maxRightSidebarWidth(containerEl.clientWidth)
-      : 9999;
-    sidebarResizeMinWidth = Math.min(
-      MIN_SIDEBAR_WIDTH,
-      sidebarResizeMaxWidth,
-    );
+    sidebarResizeMaxWidth = containerEl ? maxRightSidebarWidth(containerEl.clientWidth) : 9999;
+    sidebarResizeMinWidth = Math.min(MIN_SIDEBAR_WIDTH, sidebarResizeMaxWidth);
   }
 
   function handleSidebarResize(event: SplitResizeEvent): void {
     if (rightSidebarResizeDisabled) return;
     preferredRightSidebarWidth = Math.max(
       sidebarResizeMinWidth,
-      Math.min(
-        sidebarResizeMaxWidth,
-        sidebarResizeStartWidth - event.delta,
-      ),
+      Math.min(sidebarResizeMaxWidth, sidebarResizeStartWidth - event.delta),
     );
   }
 
@@ -1960,26 +1825,16 @@
     if (!hostVisible || hideRightSidebar || !workspaceContainerInputActive) return;
     function onKeydown(e: KeyboardEvent): void {
       const focusTarget = e.target instanceof Node ? e.target : document.activeElement;
-      if (
-        focusTarget !== null &&
-        focusTarget !== document.body &&
-        workspaceRoot?.contains(focusTarget) !== true
-      ) {
+      if (focusTarget !== null && focusTarget !== document.body && workspaceRoot?.contains(focusTarget) !== true) {
         return;
       }
-      if (
-        e.key === "]" &&
-        (e.metaKey || e.ctrlKey) &&
-        !e.defaultPrevented &&
-        getStackDepth() === 0
-      ) {
+      if (e.key === "]" && (e.metaKey || e.ctrlKey) && !e.defaultPrevented && getStackDepth() === 0) {
         e.preventDefault();
         toggleRightSidebar();
       }
     }
     window.addEventListener("keydown", onKeydown);
-    return () =>
-      window.removeEventListener("keydown", onKeydown);
+    return () => window.removeEventListener("keydown", onKeydown);
   });
 
   function displayName(ws: Workspace): string {
@@ -1994,18 +1849,11 @@
   }
 
   function unmountSessionTerminal(sessionKey: string): void {
-    mountedSessionKeys = mountedSessionKeys.filter(
-      (key) => key !== sessionKey,
-    );
+    mountedSessionKeys = mountedSessionKeys.filter((key) => key !== sessionKey);
   }
 
   function sessionHostKeyFor(session: RuntimeSession): SessionHostKey {
-    return sessionHostKey(
-      workspaceId,
-      workspaceHostKey,
-      session.key,
-      session.created_at,
-    );
+    return sessionHostKey(workspaceId, workspaceHostKey, session.key, session.created_at);
   }
 
   // Prefixes this view has claimed terminals under. Moving to another workspace
@@ -2025,9 +1873,7 @@
   // Sessions the terminal dock puts on screen: the leaves of its tree, and only
   // while the panel is open. A terminal-region session with no leaf has no
   // terminal today and must not gain one just because the pool could park it.
-  const dockedSessionKeys = $derived(
-    terminalLayout.open ? new Set(collectSessionKeys(dockTree)) : new Set<string>(),
-  );
+  const dockedSessionKeys = $derived(terminalLayout.open ? new Set(collectSessionKeys(dockTree)) : new Set<string>());
 
   // Mirror the sessions this workspace puts on screen into the app-level pool,
   // which owns the live terminals. Both regions render pooled slots, so a shell
@@ -2067,11 +1913,7 @@
       desired.set(hostKey, {
         hostKey,
         ...(workspaceHostKey === undefined ? {} : { fleetHostKey: workspaceHostKey }),
-        websocketPath: workspaceSessionWebSocketPath(
-          workspaceId,
-          session.key,
-          workspaceHostKey,
-        ),
+        websocketPath: workspaceSessionWebSocketPath(workspaceId, session.key, workspaceHostKey),
         status: session.status,
         kind: session.kind,
         label: session.label,
@@ -2085,9 +1927,8 @@
     // route switch `runtimeSessions` is empty, and launch replay can publish a
     // live snapshot containing only its confirmed session. Neither may tombstone
     // retained peers before hydration reconciles the complete session list.
-    const liveGenerationKeys = runtimeLive && runtimeSnapshotAuthoritative
-      ? new Set(runtimeSessions.map(sessionHostKeyFor))
-      : null;
+    const liveGenerationKeys =
+      runtimeLive && runtimeSnapshotAuthoritative ? new Set(runtimeSessions.map(sessionHostKeyFor)) : null;
     if (baseTerminalHostKey !== null) liveGenerationKeys?.add(baseTerminalHostKey);
     untrack(() => {
       releaseOwnedSessions(prefix);
@@ -2116,17 +1957,12 @@
   // from being mistaken for the dead one.
   $effect(() =>
     onSessionExited((hostKey) => {
-      const session = runtimeSessions.find(
-        (candidate) => sessionHostKeyFor(candidate) === hostKey,
-      );
+      const session = runtimeSessions.find((candidate) => sessionHostKeyFor(candidate) === hostKey);
       if (session) handleSessionExit(session);
     }),
   );
 
-  function sessionGenerationMatches(
-    closed: ClosedRuntimeSession,
-    session: RuntimeSession,
-  ): boolean {
+  function sessionGenerationMatches(closed: ClosedRuntimeSession, session: RuntimeSession): boolean {
     return (
       closed.workspaceId === session.workspace_id &&
       closed.key === session.key &&
@@ -2135,11 +1971,7 @@
   }
 
   function markSessionClosed(session: RuntimeSession): void {
-    if (
-      !closedSessions.some((closed) =>
-        sessionGenerationMatches(closed, session),
-      )
-    ) {
+    if (!closedSessions.some((closed) => sessionGenerationMatches(closed, session))) {
       closedSessions = [
         ...closedSessions,
         {
@@ -2152,14 +1984,10 @@
   }
 
   function clearClosedSession(session: RuntimeSession): void {
-    closedSessions = closedSessions.filter(
-      (closed) => !sessionGenerationMatches(closed, session),
-    );
+    closedSessions = closedSessions.filter((closed) => !sessionGenerationMatches(closed, session));
   }
 
-  function isSessionTerminalMounted(
-    sessionKey: string,
-  ): boolean {
+  function isSessionTerminalMounted(sessionKey: string): boolean {
     return mountedSessionKeys.includes(sessionKey);
   }
 
@@ -2186,10 +2014,7 @@
     return tabKey.startsWith("session:") ? tabKey.slice("session:".length) : null;
   }
 
-  function workspaceStorageId(
-    id: string,
-    hostKey: string | undefined,
-  ): string {
+  function workspaceStorageId(id: string, hostKey: string | undefined): string {
     return hostKey ? `fleet:${encodeURIComponent(hostKey)}:${id}` : id;
   }
 
@@ -2198,9 +2023,7 @@
   }
 
   function loadTerminalLayout(storageId: string): TerminalLayoutState {
-    return parseTerminalLayout(
-      readLocalStorage(terminalLayoutStorageKey(storageId)),
-    );
+    return parseTerminalLayout(readLocalStorage(terminalLayoutStorageKey(storageId)));
   }
 
   function loadWorkflowPresets(): WorkflowPreset[] {
@@ -2264,16 +2087,9 @@
     };
   }
 
-  function terminalSessionKeysFrom(
-    sessions: RuntimeSession[],
-    layout: TerminalLayoutState = terminalLayout,
-  ): string[] {
+  function terminalSessionKeysFrom(sessions: RuntimeSession[], layout: TerminalLayoutState = terminalLayout): string[] {
     return sessions
-      .filter(
-        (session) =>
-          (layout.sessionRegions[session.key] ?? defaultSessionRegion(session)) ===
-          "terminal",
-      )
+      .filter((session) => (layout.sessionRegions[session.key] ?? defaultSessionRegion(session)) === "terminal")
       .map((session) => session.key);
   }
 
@@ -2282,15 +2098,11 @@
     layout: TerminalLayoutState = terminalLayout,
   ): WorkflowTabKey[] {
     const keys: WorkflowTabKey[] = [];
-    if (
-      layout.dock === "top" &&
-      (layout.open || terminalSessionKeysFrom(sessions, layout).length > 0)
-    ) {
+    if (layout.dock === "top" && (layout.open || terminalSessionKeysFrom(sessions, layout).length > 0)) {
       keys.push("terminal");
     }
     for (const session of sessions) {
-      const region =
-        layout.sessionRegions[session.key] ?? defaultSessionRegion(session);
+      const region = layout.sessionRegions[session.key] ?? defaultSessionRegion(session);
       if (region === "workflow") {
         keys.push(workflowTabKeyForSession(session.key));
       }
@@ -2309,17 +2121,14 @@
     let next = normalizeTerminalLayout(base, allKeys);
     const sessionRegions = { ...next.sessionRegions };
     for (const session of sessions) {
-      sessionRegions[session.key] =
-        sessionRegions[session.key] ?? defaultSessionRegion(session);
+      sessionRegions[session.key] = sessionRegions[session.key] ?? defaultSessionRegion(session);
     }
     next = { ...next, sessionRegions };
     const terminalKeys = terminalSessionKeysFrom(sessions, next);
     let terminalGroups = next.terminalGroups.filter((group) =>
       collectTerminalGroupKeys(group).some((key) => terminalKeys.includes(key)),
     );
-    const groupedKeys = terminalGroups.flatMap((group) =>
-      collectTerminalGroupKeys(group),
-    );
+    const groupedKeys = terminalGroups.flatMap((group) => collectTerminalGroupKeys(group));
     for (const key of terminalKeys) {
       if (!groupedKeys.includes(key)) {
         terminalGroups = [...terminalGroups, createTerminalGroup(key)];
@@ -2327,20 +2136,13 @@
       }
     }
     const activeGroup =
-      (next.activeTerminalGroupID
-        ? terminalGroups.find((group) => group.id === next.activeTerminalGroupID)
-        : null) ??
+      (next.activeTerminalGroupID ? terminalGroups.find((group) => group.id === next.activeTerminalGroupID) : null) ??
       (next.activeSessionKey
-        ? terminalGroups.find((group) =>
-            collectTerminalGroupKeys(group).includes(next.activeSessionKey!),
-          )
+        ? terminalGroups.find((group) => collectTerminalGroupKeys(group).includes(next.activeSessionKey!))
         : null) ??
       terminalGroups[0] ??
       null;
-    const activeSessionKey =
-      activeGroup?.activeSessionKey ??
-      firstLeaf(activeGroup?.tree ?? null)?.sessionKey ??
-      null;
+    const activeSessionKey = activeGroup?.activeSessionKey ?? firstLeaf(activeGroup?.tree ?? null)?.sessionKey ?? null;
     const normalized = {
       ...next,
       activeSessionKey,
@@ -2349,10 +2151,7 @@
       activeTerminalGroupID: activeGroup?.id ?? null,
     };
     const workflowTree = activateWorkflowTab(
-      normalizeWorkflowTree(
-        normalized.workflowTree,
-        workflowTabKeysFrom(sessions, normalized),
-      ),
+      normalizeWorkflowTree(normalized.workflowTree, workflowTabKeysFrom(sessions, normalized)),
       activeWorkflowTab,
     );
     return {
@@ -2371,11 +2170,7 @@
     activeGroupID: string | null,
   ): TerminalLayoutState {
     const activeGroup =
-      (activeGroupID
-        ? groups.find((group) => group.id === activeGroupID)
-        : null) ??
-      groups[0] ??
-      null;
+      (activeGroupID ? groups.find((group) => group.id === activeGroupID) : null) ?? groups[0] ?? null;
     return {
       ...base,
       terminalGroups: groups,
@@ -2392,10 +2187,7 @@
     if (lastTabSave?.key === key) return;
     const request = { key };
     lastTabSave = request;
-    writeLocalStorage(
-      `${ACTIVE_WORKSPACE_TAB_KEY_PREFIX}${workspaceStorageId(workspaceId, workspaceHostKey)}`,
-      key,
-    );
+    writeLocalStorage(`${ACTIVE_WORKSPACE_TAB_KEY_PREFIX}${workspaceStorageId(workspaceId, workspaceHostKey)}`, key);
     appRuntime.runCommand(saveWorkspaceViewState(workspaceId, workspaceHostKey, key), {
       operation: "workspace.tab.save",
       safeContext: { surface: "workspace" },
@@ -2424,7 +2216,8 @@
       workflowTree: activateWorkflowTab(terminalLayout.workflowTree, key),
     };
     activeTabKey = key;
-    selectedSessionKey = sessionKeyFromWorkflowTab(key) ?? (key === "terminal" ? terminalLayout.activeSessionKey : null);
+    selectedSessionKey =
+      sessionKeyFromWorkflowTab(key) ?? (key === "terminal" ? terminalLayout.activeSessionKey : null);
     if (remember) rememberActiveTab(key);
   }
 
@@ -2433,7 +2226,8 @@
       terminalLayout = { ...terminalLayout, open: true };
     }
     if (key === activeTabKey) {
-      selectedSessionKey = sessionKeyFromWorkflowTab(key) ?? (key === "terminal" ? terminalLayout.activeSessionKey : null);
+      selectedSessionKey =
+        sessionKeyFromWorkflowTab(key) ?? (key === "terminal" ? terminalLayout.activeSessionKey : null);
       rememberActiveTab(key);
       return;
     }
@@ -2451,9 +2245,7 @@
   }
 
   function restoreWorkspaceTabSelection(key: WorkflowTabKey): void {
-    const sessions = hasAppliedRuntimeFor(workspaceId, workspaceHostKey)
-      ? (runtime?.sessions ?? [])
-      : [];
+    const sessions = hasAppliedRuntimeFor(workspaceId, workspaceHostKey) ? (runtime?.sessions ?? []) : [];
     const sessionKey = sessionKeyFromWorkflowTab(key);
     const session = sessions.find((candidate) => candidate.key === sessionKey);
     const terminalSession = session && sessionRegion(session) === "terminal" ? session : null;
@@ -2472,66 +2264,67 @@
   function loadWorkspaceTabProgram(id: string, hostKey: string | undefined) {
     const generation = workspacePresentationGeneration;
     return loadWorkspaceViewState(id, hostKey).pipe(
-      Effect.tap((state) => Effect.gen(function* () {
-        if (
-          !isCurrentWorkspace(id, hostKey) ||
-          generation !== workspacePresentationGeneration ||
-          lastRequestedTabKey !== null
-        ) return;
-        const key = state.active_tab;
-        if (key === "home" || key === "terminal" || key?.startsWith("session:")) {
-          const tab = key as WorkflowTabKey;
-          const sessionKey = sessionKeyFromWorkflowTab(tab);
+      Effect.tap((state) =>
+        Effect.gen(function* () {
           if (
-            sessionKey &&
-            hasAppliedRuntimeFor(id, hostKey) &&
-            !runtime?.sessions.some((session) => session.key === sessionKey)
-          ) {
-            // The saved choice may be newer than the independently loaded runtime.
-            const fresh = yield* fetchRuntimeProgram({ force: true });
+            !isCurrentWorkspace(id, hostKey) ||
+            generation !== workspacePresentationGeneration ||
+            lastRequestedTabKey !== null
+          )
+            return;
+          const key = state.active_tab;
+          if (key === "home" || key === "terminal" || key?.startsWith("session:")) {
+            const tab = key as WorkflowTabKey;
+            const sessionKey = sessionKeyFromWorkflowTab(tab);
             if (
-              !isCurrentWorkspace(id, hostKey) ||
-              generation !== workspacePresentationGeneration ||
-              lastRequestedTabKey !== null ||
-              !fresh?.sessions.some((session) => session.key === sessionKey)
-            ) return;
+              sessionKey &&
+              hasAppliedRuntimeFor(id, hostKey) &&
+              !runtime?.sessions.some((session) => session.key === sessionKey)
+            ) {
+              // The saved choice may be newer than the independently loaded runtime.
+              const fresh = yield* fetchRuntimeProgram({ force: true });
+              if (
+                !isCurrentWorkspace(id, hostKey) ||
+                generation !== workspacePresentationGeneration ||
+                lastRequestedTabKey !== null ||
+                !fresh?.sessions.some((session) => session.key === sessionKey)
+              )
+                return;
+            }
+            restoredTabKey = tab;
+            restoreWorkspaceTabSelection(tab);
           }
-          restoredTabKey = tab;
-          restoreWorkspaceTabSelection(tab);
-        }
-      })),
+        }),
+      ),
       Effect.catch(() => Effect.void),
-      Effect.andThen(Effect.sync(() => {
-        if (isCurrentWorkspace(id, hostKey) && generation === workspacePresentationGeneration) {
-          workspaceTabLoaded = true;
-        }
-      })),
+      Effect.andThen(
+        Effect.sync(() => {
+          if (isCurrentWorkspace(id, hostKey) && generation === workspacePresentationGeneration) {
+            workspaceTabLoaded = true;
+          }
+        }),
+      ),
     );
   }
 
   function restoreWorkspaceTab(storageId: string): WorkflowTabKey | null {
-    const remembered = readLocalStorage(
-      `${ACTIVE_WORKSPACE_TAB_KEY_PREFIX}${storageId}`,
-    );
+    const remembered = readLocalStorage(`${ACTIVE_WORKSPACE_TAB_KEY_PREFIX}${storageId}`);
     if (remembered === "diff") return "home";
-    if (
-      remembered === "home" ||
-      remembered === "terminal" ||
-      remembered?.startsWith("session:")
-    ) {
+    if (remembered === "home" || remembered === "terminal" || remembered?.startsWith("session:")) {
       return remembered as WorkflowTabKey;
     }
     return null;
   }
 
   function defaultSidebarTab(ws: Workspace): SidebarTab {
-    return defaultWorkspaceSidebarTab(settingsStore.getWorkspaceSettings().default_sidebar_view, ws.item_type, getWorkspacePRNumber(ws) !== null);
+    return defaultWorkspaceSidebarTab(
+      settingsStore.getWorkspaceSettings().default_sidebar_view,
+      ws.item_type,
+      getWorkspacePRNumber(ws) !== null,
+    );
   }
 
-  function isSidebarTabSupported(
-    ws: Workspace,
-    tab: SidebarTab,
-  ): boolean {
+  function isSidebarTabSupported(ws: Workspace, tab: SidebarTab): boolean {
     if (tab === null || tab === "diff") return true;
     if (tab === "issue") {
       return ws.item_type === "issue" || viewedItems.issue !== null;
@@ -2552,24 +2345,45 @@
   function selectWorkspaceItem(itemType: "pr" | "issue", item: NumberedRouteItemRef | null): void {
     if (!workspace || actionsBlocked) return;
     itemSelectionGeneration += 1;
-    const linkedNumber = itemType === "pr" ? getWorkspacePRNumber(workspace)
-      : workspace.item_type === "issue" ? workspace.item_number : null;
+    const linkedNumber =
+      itemType === "pr"
+        ? getWorkspacePRNumber(workspace)
+        : workspace.item_type === "issue"
+          ? workspace.item_number
+          : null;
     const repo = workspace.repo;
-    const target = item ?? (linkedNumber === null ? null : {
-      provider: repo.provider, platformHost: repo.platform_host, repositoryKey: repositoryKeyFromWire(repo),
-      owner: repo.owner, name: repo.name, repoPath: repo.repo_path, number: linkedNumber,
-    });
+    const target =
+      item ??
+      (linkedNumber === null
+        ? null
+        : {
+            provider: repo.provider,
+            platformHost: repo.platform_host,
+            repositoryKey: repositoryKeyFromWire(repo),
+            owner: repo.owner,
+            name: repo.name,
+            repoPath: repo.repo_path,
+            number: linkedNumber,
+          });
     if (target) {
       const id = workspaceId;
       const hostKey = workspaceHostKey;
-      appRuntime.runCommand(updateWorkspaceTarget(id, hostKey, itemType, target, false).pipe(
-        Effect.tap(() => Effect.sync(() => {
-          if (isCurrentWorkspace(id, hostKey)) targetsRefreshToken += 1;
-        })),
-      ), {
-        operation: "track visited workspace target", safeContext: { workspaceID: id },
-        onFailure: () => { showFlash("Could not save target. Open it again to retry.", { tone: "danger" }); },
-      });
+      appRuntime.runCommand(
+        updateWorkspaceTarget(id, hostKey, itemType, target, false).pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              if (isCurrentWorkspace(id, hostKey)) targetsRefreshToken += 1;
+            }),
+          ),
+        ),
+        {
+          operation: "track visited workspace target",
+          safeContext: { workspaceID: id },
+          onFailure: () => {
+            showFlash("Could not save target. Open it again to retry.", { tone: "danger" });
+          },
+        },
+      );
     }
     showWorkspaceItem(itemType, item);
   }
@@ -2591,44 +2405,64 @@
 
   function attachWorkspaceItemReferences(node: HTMLElement): (() => void) | undefined {
     if (getRoute().page !== "terminal") return;
-    return initItemRefHandler(appRuntime, undefined, node, () => settingsStore.getConfiguredRepos().map(repo => ({
-      provider: repo.provider,
-      platformHost: repo.platform_host,
-    })), undefined, (reference) => {
-      if (!workspace || actionsBlocked) return;
-      const id = workspaceId;
-      const hostKey = workspaceHostKey;
-      const selectionGeneration = ++itemSelectionGeneration;
-      const urlChangesAtClick = getURLChangeCount();
-      appRuntime.runCommand(visitWorkspaceTargetReference(id, hostKey, reference, (resolution) => {
-        if (selectionGeneration !== itemSelectionGeneration || !isCurrentWorkspace(id, hostKey)) return;
-        if (resolution.kind === "item") {
-          const { item } = resolution;
-          showWorkspaceItem(item.itemType, {
-            ...item,
-            platformHost: resolvedPlatformHost(item.provider, item.platformHost),
-          });
-          return;
-        }
-        // A parked view keeps its workspace, so also require an unchanged URL.
-        if (getURLChangeCount() !== urlChangesAtClick) return;
-        if (resolution.kind === "providerPage") navigateToURL(resolution.url);
-        // The queue saved no target for an untracked item, so the added one saves its own.
-        else if (resolution.reason === "not-tracked") {
-          offerAddRepository(reference, (item) => {
-            // The dialog is global: skip the open once the user has left this workspace or picked another item.
+    return initItemRefHandler(
+      appRuntime,
+      undefined,
+      node,
+      () =>
+        settingsStore.getConfiguredRepos().map((repo) => ({
+          provider: repo.provider,
+          platformHost: repo.platform_host,
+        })),
+      undefined,
+      (reference) => {
+        if (!workspace || actionsBlocked) return;
+        const id = workspaceId;
+        const hostKey = workspaceHostKey;
+        const selectionGeneration = ++itemSelectionGeneration;
+        const urlChangesAtClick = getURLChangeCount();
+        appRuntime.runCommand(
+          visitWorkspaceTargetReference(id, hostKey, reference, (resolution) => {
             if (selectionGeneration !== itemSelectionGeneration || !isCurrentWorkspace(id, hostKey)) return;
-            selectWorkspaceItem(item.itemType, { ...item, platformHost: resolvedPlatformHost(item.provider, item.platformHost) });
-          });
-        }
-        else showFlash(resolution.message, { tone: "danger" });
-      }).pipe(Effect.tap(() => Effect.sync(() => {
-        if (isCurrentWorkspace(id, hostKey)) targetsRefreshToken += 1;
-      }))), {
-        operation: "track visited workspace target", safeContext: { workspaceID: id },
-        onFailure: () => { showFlash("Could not save target. Open it again to retry.", { tone: "danger" }); },
-      });
-    });
+            if (resolution.kind === "item") {
+              const { item } = resolution;
+              showWorkspaceItem(item.itemType, {
+                ...item,
+                platformHost: resolvedPlatformHost(item.provider, item.platformHost),
+              });
+              return;
+            }
+            // A parked view keeps its workspace, so also require an unchanged URL.
+            if (getURLChangeCount() !== urlChangesAtClick) return;
+            if (resolution.kind === "providerPage") navigateToURL(resolution.url);
+            // The queue saved no target for an untracked item, so the added one saves its own.
+            else if (resolution.reason === "not-tracked") {
+              offerAddRepository(reference, (item) => {
+                // The dialog is global: skip the open once the user has left this workspace or picked another item.
+                if (selectionGeneration !== itemSelectionGeneration || !isCurrentWorkspace(id, hostKey)) return;
+                selectWorkspaceItem(item.itemType, {
+                  ...item,
+                  platformHost: resolvedPlatformHost(item.provider, item.platformHost),
+                });
+              });
+            } else showFlash(resolution.message, { tone: "danger" });
+          }).pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                if (isCurrentWorkspace(id, hostKey)) targetsRefreshToken += 1;
+              }),
+            ),
+          ),
+          {
+            operation: "track visited workspace target",
+            safeContext: { workspaceID: id },
+            onFailure: () => {
+              showFlash("Could not save target. Open it again to retry.", { tone: "danger" });
+            },
+          },
+        );
+      },
+    );
   }
 
   function getWorkspacePRNumber(ws: Workspace): number | null {
@@ -2692,7 +2526,11 @@
       recordWorkspaceSwitchPhase("workspace-request-start", id, hostKey);
       const data = hostKey
         ? yield* executeOpaqueGeneratedApiRequest<unknown>("load fleet workspace", (generatedClient, signal) =>
-            (hostKey.startsWith("devbox:") ? generatedClient.DevboxesService.getDevboxWorkspace({ connectionId: hostKey.slice(7),  id }, undefined, { signal }) : generatedClient.FleetService.getFleetWorkspace({ hostKey, id }, { signal })),
+            hostKey.startsWith("devbox:")
+              ? generatedClient.DevboxesService.getDevboxWorkspace({ connectionId: hostKey.slice(7), id }, undefined, {
+                  signal,
+                })
+              : generatedClient.FleetService.getFleetWorkspace({ hostKey, id }, { signal }),
           )
         : yield* executeGeneratedApiRequest("load workspace", (generatedClient, signal) =>
             generatedClient.WorkspacesService.getWorkspace({ id }, undefined, { signal }),
@@ -2704,8 +2542,13 @@
         });
         if (!isCurrentWorkspace(id, hostKey)) return null;
         // A pre-readiness snapshot must not restart setup after the ready event.
-        if (nextWorkspace.status === "creating" && workspaceLive && workspace?.status === "ready" &&
-          readinessGeneration !== workspaceReadinessGeneration) return workspace;
+        if (
+          nextWorkspace.status === "creating" &&
+          workspaceLive &&
+          workspace?.status === "ready" &&
+          readinessGeneration !== workspaceReadinessGeneration
+        )
+          return workspace;
         workspace = nextWorkspace;
         targetsRefreshToken += 1;
         syncSidebarTabForWorkspace(nextWorkspace);
@@ -2726,7 +2569,9 @@
         Effect.sync(() => {
           recordWorkspaceSwitchPhase("workspace-request-end", id, hostKey, { error: true });
           if (!isCurrentWorkspace(id, hostKey)) return null;
-          const missing = failure._tag === "ApiProblemError" && failure.problem.status === 404 &&
+          const missing =
+            failure._tag === "ApiProblemError" &&
+            failure.problem.status === 404 &&
             (hostKey === undefined || failure.problem.code === ProblemCodes.workspaceNotFound);
           const gone = workspaceLive && missing;
           if (missing) {
@@ -2756,14 +2601,14 @@
     return terminalLaunching || launchingKey !== null;
   }
 
-  function fetchRuntimeProgram(
-    options: FetchRuntimeOptions = {},
-  ) {
+  function fetchRuntimeProgram(options: FetchRuntimeOptions = {}) {
     if (!workspaceId) return Effect.succeed<WorkspaceRuntimeState | null>(null);
     const id = workspaceId;
     const hostKey = workspaceHostKey;
-    const admission = workspaceLive && workspace?.status === "ready" && pendingWorkspaceLaunch(id, hostKey)?.phase === "queued"
-      ? Symbol("queued-launch-read") : undefined;
+    const admission =
+      workspaceLive && workspace?.status === "ready" && pendingWorkspaceLaunch(id, hostKey)?.phase === "queued"
+        ? Symbol("queued-launch-read")
+        : undefined;
     return Effect.gen(function* () {
       if (admission !== undefined) queuedLaunchRead = admission;
       recordWorkspaceSwitchPhase("runtime-request-start", id, hostKey);
@@ -2793,10 +2638,7 @@
         }
         runtimeSnapshotAuthoritative = true;
         restoredSessionKeys = null;
-        if (
-          hasAppliedRuntimeFor(id, hostKey) &&
-          appliedRuntimeState?.fingerprint === fingerprint
-        ) {
+        if (hasAppliedRuntimeFor(id, hostKey) && appliedRuntimeState?.fingerprint === fingerprint) {
           runtimeError = null;
           if (admission !== undefined) reconcileQueuedWorkspaceLaunch(data);
           return data;
@@ -2826,10 +2668,7 @@
             error: true,
           });
           if (!isCurrentWorkspace(id, hostKey)) return null;
-          runtimeError = workspaceMutationFailureMessage(
-            failure,
-            "Runtime load failed",
-          );
+          runtimeError = workspaceMutationFailureMessage(failure, "Runtime load failed");
           // Another machine sends this Forge no deletion events, so a missing
           // workspace is confirmed by reading it. That read's 404 clears the
           // item's link and pane; any other failure keeps them.
@@ -2839,9 +2678,11 @@
           return null;
         }),
       ),
-      Effect.ensuring(Effect.sync(() => {
-        if (queuedLaunchRead === admission) queuedLaunchRead = undefined;
-      })),
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (queuedLaunchRead === admission) queuedLaunchRead = undefined;
+        }),
+      ),
     );
   }
 
@@ -2893,10 +2734,7 @@
         retryingSetup = false;
         return;
       case "Delete":
-        removeDeletingWorkspaceTarget(
-          state.request.target.workspaceId,
-          state.request.target.hostKey,
-        );
+        removeDeletingWorkspaceTarget(state.request.target.workspaceId, state.request.target.hostKey);
         if (state.kind !== "uncertain") {
           clearRetainedDeletePresentation(state.request.target);
         }
@@ -2955,7 +2793,9 @@
         }
         const fallback =
           state.operation === "Launch"
-            ? state.request.region === "terminal" ? "Terminal launch failed" : "Launch failed"
+            ? state.request.region === "terminal"
+              ? "Terminal launch failed"
+              : "Launch failed"
             : state.operation === "Stop"
               ? "Stop failed"
               : state.operation === "Rename"
@@ -2986,16 +2826,14 @@
             clearClosedSession(session);
             const groupsWithoutSession = closeSessionInTerminalGroups(terminalLayout.terminalGroups, session.key);
             const group = groupsWithoutSession.find((candidate) => candidate.id === placement.groupID);
-            const groups = group === undefined
-              ? [
-                  ...groupsWithoutSession,
-                  createTerminalGroup(session.key, placement.groupID),
-                ]
-              : updateTerminalGroupTree(groupsWithoutSession, placement.groupID, (candidate) => ({
-                  ...candidate,
-                  activeSessionKey: session.key,
-                  tree: splitPane(candidate.tree, placement.targetLeafID ?? null, session.key, placement.direction),
-                }));
+            const groups =
+              group === undefined
+                ? [...groupsWithoutSession, createTerminalGroup(session.key, placement.groupID)]
+                : updateTerminalGroupTree(groupsWithoutSession, placement.groupID, (candidate) => ({
+                    ...candidate,
+                    activeSessionKey: session.key,
+                    tree: splitPane(candidate.tree, placement.targetLeafID ?? null, session.key, placement.direction),
+                  }));
             terminalLayout = normalizeLayoutForSessions(
               upsertRuntimeSession(session),
               layoutWithTerminalGroups(
@@ -3214,32 +3052,41 @@
     const hostKey = workspaceHostKey;
     launchingKey = targetKey;
     appRuntime.runCommand(
-      launchRuntimeSessionProgram(id, hostKey, targetKey, "workflow", {
-        _tag: "Workflow",
-        leaf,
-        ...(launchClaim === undefined
-          ? {}
-          : {
-              onSettled: (settlement) => {
-                if (settlement._tag === "Accepted") {
-                  const acceptedAt = Date.now();
-                  if (acceptWorkspaceLaunch(launchClaim, settlement.sessionKey, acceptedAt)) {
-                    const label = launchTargets.find((target) => target.key === launchClaim.targetKey)?.label
-                      ?? launchClaim.targetKey;
-                    startAcceptedWorkspaceLaunchReconciliation(
-                      launchClaim.workspaceId,
-                      launchClaim.workspaceHostKey,
-                      settlement.sessionKey,
-                      acceptedAt,
-                      label,
-                    );
+      launchRuntimeSessionProgram(
+        id,
+        hostKey,
+        targetKey,
+        "workflow",
+        {
+          _tag: "Workflow",
+          leaf,
+          ...(launchClaim === undefined
+            ? {}
+            : {
+                onSettled: (settlement) => {
+                  if (settlement._tag === "Accepted") {
+                    const acceptedAt = Date.now();
+                    if (acceptWorkspaceLaunch(launchClaim, settlement.sessionKey, acceptedAt)) {
+                      const label =
+                        launchTargets.find((target) => target.key === launchClaim.targetKey)?.label ??
+                        launchClaim.targetKey;
+                      startAcceptedWorkspaceLaunchReconciliation(
+                        launchClaim.workspaceId,
+                        launchClaim.workspaceHostKey,
+                        settlement.sessionKey,
+                        acceptedAt,
+                        label,
+                      );
+                    }
+                  } else {
+                    failWorkspaceLaunch(launchClaim);
                   }
-                } else {
-                  failWorkspaceLaunch(launchClaim);
-                }
-              },
-            }),
-      }, admissionRuntime, acpSessionId),
+                },
+              }),
+        },
+        admissionRuntime,
+        acpSessionId,
+      ),
       {
         operation: "workspace.session.launch",
         safeContext: { surface: "workspace" },
@@ -3254,14 +3101,10 @@
   // The agent handoff endpoint exists for local and devbox workspaces only;
   // fleet peer workspaces keep the plain launch surface.
   const workspaceQuickActions = $derived(
-    workspaceHostKey === undefined || workspaceHostKey.startsWith("devbox:")
-      ? settingsStore.getQuickActions()
-      : [],
+    workspaceHostKey === undefined || workspaceHostKey.startsWith("devbox:") ? settingsStore.getQuickActions() : [],
   );
 
-  const quickActionBusy = $derived(
-    quickActionLaunches.has(quickActionWorkspaceKey(workspaceId, workspaceHostKey)),
-  );
+  const quickActionBusy = $derived(quickActionLaunches.has(quickActionWorkspaceKey(workspaceId, workspaceHostKey)));
 
   // A launch picked in the detail header. A workspace still being set up takes it
   // the way a create does: queued, and launched once the workspace is ready.
@@ -3376,10 +3219,7 @@
   function closeSession(session: RuntimeSession): void {
     if (actionsBlocked) return;
     if (session.status === "running") {
-      const triggerEl =
-        document.activeElement instanceof HTMLElement
-          ? document.activeElement
-          : null;
+      const triggerEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       previouslyFocusedEl = triggerEl;
       stopPromptSession = session;
       return;
@@ -3402,16 +3242,13 @@
   function stopSession(session: RuntimeSession): void {
     const id = workspaceId;
     const hostKey = workspaceHostKey;
-    appRuntime.runCommand(
-      stopRuntimeSessionProgram(id, hostKey, session.key),
-      {
-        operation: "workspace.session.stop",
-        safeContext: { surface: "workspace" },
-        onFailure: () => {
-          stopSessionStopping = false;
-        },
+    appRuntime.runCommand(stopRuntimeSessionProgram(id, hostKey, session.key), {
+      operation: "workspace.session.stop",
+      safeContext: { surface: "workspace" },
+      onFailure: () => {
+        stopSessionStopping = false;
       },
-    );
+    });
   }
 
   function handleSessionExit(session: RuntimeSession): void {
@@ -3427,17 +3264,10 @@
     }
     markSessionClosed(session);
     unmountSessionTerminal(session.key);
-    const terminalGroups = closeSessionInTerminalGroups(
-      terminalLayout.terminalGroups,
-      session.key,
-    );
+    const terminalGroups = closeSessionInTerminalGroups(terminalLayout.terminalGroups, session.key);
     terminalLayout = normalizeLayoutForSessions(
       runtimeSessions,
-      layoutWithTerminalGroups(
-        terminalLayout,
-        terminalGroups,
-        terminalLayout.activeTerminalGroupID,
-      ),
+      layoutWithTerminalGroups(terminalLayout, terminalGroups, terminalLayout.activeTerminalGroupID),
     );
     if (activeTabKey === `session:${session.key}`) {
       selectFallbackTab();
@@ -3453,16 +3283,13 @@
     const id = workspaceId;
     const hostKey = workspaceHostKey;
     terminalLaunching = true;
-    appRuntime.runCommand(
-      launchRuntimeSessionProgram(id, hostKey, PLAIN_SHELL_TARGET, "terminal", placement),
-      {
-        operation: "workspace.terminal.launch",
-        safeContext: { surface: "workspace" },
-        onFailure: () => {
-          if (isCurrentWorkspace(id, hostKey)) terminalLaunching = false;
-        },
+    appRuntime.runCommand(launchRuntimeSessionProgram(id, hostKey, PLAIN_SHELL_TARGET, "terminal", placement), {
+      operation: "workspace.terminal.launch",
+      safeContext: { surface: "workspace" },
+      onFailure: () => {
+        if (isCurrentWorkspace(id, hostKey)) terminalLaunching = false;
       },
-    );
+    });
   }
 
   function toggleTerminalPanel(): void {
@@ -3507,9 +3334,7 @@
     if (remember && actionsBlocked) return;
     const group = terminalGroupForSession(terminalLayout.terminalGroups, sessionKey);
     const groups = terminalLayout.terminalGroups.map((candidate) =>
-      candidate.id === group?.id
-        ? { ...candidate, activeSessionKey: sessionKey }
-        : candidate,
+      candidate.id === group?.id ? { ...candidate, activeSessionKey: sessionKey } : candidate,
     );
     const selected = layoutWithTerminalGroups(
       {
@@ -3519,9 +3344,7 @@
       groups,
       group?.id ?? terminalLayout.activeTerminalGroupID,
     );
-    terminalLayout = runtimeSnapshotAuthoritative
-      ? normalizeLayoutForSessions(sessions, selected)
-      : selected;
+    terminalLayout = runtimeSnapshotAuthoritative ? normalizeLayoutForSessions(sessions, selected) : selected;
     selectedSessionKey = sessionKey;
     if (terminalLayout.dock === "top") {
       selectWorkspaceTab("terminal", remember);
@@ -3532,11 +3355,7 @@
     if (actionsBlocked) return;
     terminalLayout = normalizeLayoutForSessions(
       runtimeSessions,
-      layoutWithTerminalGroups(
-        { ...terminalLayout, open: true },
-        terminalLayout.terminalGroups,
-        groupID,
-      ),
+      layoutWithTerminalGroups({ ...terminalLayout, open: true }, terminalLayout.terminalGroups, groupID),
     );
     selectedSessionKey = terminalLayout.activeSessionKey;
     if (terminalLayout.dock === "top") {
@@ -3572,10 +3391,7 @@
     }
   }
 
-  function moveSessionToWorkflow(
-    sessionKey: string,
-    sessions: RuntimeSession[] = runtimeSessions,
-  ): void {
+  function moveSessionToWorkflow(sessionKey: string, sessions: RuntimeSession[] = runtimeSessions): void {
     if (actionsBlocked) return;
     if (sessions.some((session) => session.key === sessionKey)) rememberQuickActionSessionPlacement(sessionKey);
     applySessionToWorkflow(sessionKey, sessions);
@@ -3585,10 +3401,7 @@
     const session = sessions.find((candidate) => candidate.key === sessionKey);
     if (!session) return;
     if (isPromoted(session)) surfaceLayout?.demoteTab(sessionPaneKeyFor(session));
-    const terminalGroups = closeSessionInTerminalGroups(
-      terminalLayout.terminalGroups,
-      sessionKey,
-    );
+    const terminalGroups = closeSessionInTerminalGroups(terminalLayout.terminalGroups, sessionKey);
     terminalLayout = normalizeLayoutForSessions(sessions, {
       ...layoutWithTerminalGroups(
         {
@@ -3607,20 +3420,14 @@
     selectWorkspaceTab(workflowTabKeyForSession(sessionKey));
   }
 
-  function layoutWithWorkflowTab(
-    tabKey: WorkflowTabKey,
-    base: TerminalLayoutState,
-  ): TerminalLayoutState {
+  function layoutWithWorkflowTab(tabKey: WorkflowTabKey, base: TerminalLayoutState): TerminalLayoutState {
     if (tabKey === "terminal") {
       return { ...base, open: true, dock: "top" };
     }
     const sessionKey = sessionKeyFromWorkflowTab(tabKey);
     if (sessionKey === null) return base;
     mountSessionTerminal(sessionKey);
-    const terminalGroups = closeSessionInTerminalGroups(
-      base.terminalGroups,
-      sessionKey,
-    );
+    const terminalGroups = closeSessionInTerminalGroups(base.terminalGroups, sessionKey);
     return {
       ...layoutWithTerminalGroups(
         {
@@ -3637,24 +3444,14 @@
     };
   }
 
-  function moveWorkflowTabBeforeTarget(
-    sourceTabKey: WorkflowTabKey,
-    targetTabKey: WorkflowTabKey,
-  ): void {
+  function moveWorkflowTabBeforeTarget(sourceTabKey: WorkflowTabKey, targetTabKey: WorkflowTabKey): void {
     if (actionsBlocked) return;
     demoteWorkflowTab(sourceTabKey);
     if (sourceTabKey === targetTabKey) return;
-    const prepared = normalizeLayoutForSessions(
-      runtimeSessions,
-      layoutWithWorkflowTab(sourceTabKey, terminalLayout),
-    );
+    const prepared = normalizeLayoutForSessions(runtimeSessions, layoutWithWorkflowTab(sourceTabKey, terminalLayout));
     terminalLayout = normalizeLayoutForSessions(runtimeSessions, {
       ...prepared,
-      workflowTree: moveWorkflowTabBefore(
-        prepared.workflowTree,
-        sourceTabKey,
-        targetTabKey,
-      ),
+      workflowTree: moveWorkflowTabBefore(prepared.workflowTree, sourceTabKey, targetTabKey),
     });
     selectWorkspaceTab(sourceTabKey);
   }
@@ -3666,17 +3463,10 @@
   ): void {
     if (actionsBlocked) return;
     demoteWorkflowTab(sourceTabKey);
-    const prepared = normalizeLayoutForSessions(
-      sessions,
-      layoutWithWorkflowTab(sourceTabKey, terminalLayout),
-    );
+    const prepared = normalizeLayoutForSessions(sessions, layoutWithWorkflowTab(sourceTabKey, terminalLayout));
     terminalLayout = normalizeLayoutForSessions(sessions, {
       ...prepared,
-      workflowTree: appendWorkflowTabToLeaf(
-        prepared.workflowTree,
-        sourceTabKey,
-        leafID,
-      ),
+      workflowTree: appendWorkflowTabToLeaf(prepared.workflowTree, sourceTabKey, leafID),
     });
     selectWorkspaceTab(sourceTabKey);
   }
@@ -3689,19 +3479,10 @@
   ): void {
     if (actionsBlocked) return;
     demoteWorkflowTab(sourceTabKey);
-    const prepared = normalizeLayoutForSessions(
-      runtimeSessions,
-      layoutWithWorkflowTab(sourceTabKey, terminalLayout),
-    );
+    const prepared = normalizeLayoutForSessions(runtimeSessions, layoutWithWorkflowTab(sourceTabKey, terminalLayout));
     terminalLayout = normalizeLayoutForSessions(runtimeSessions, {
       ...prepared,
-      workflowTree: splitWorkflowTabIntoLeaf(
-        prepared.workflowTree,
-        sourceTabKey,
-        leafID,
-        direction,
-        placement,
-      ),
+      workflowTree: splitWorkflowTabIntoLeaf(prepared.workflowTree, sourceTabKey, leafID, direction, placement),
     });
     selectWorkspaceTab(sourceTabKey);
   }
@@ -3744,10 +3525,7 @@
   }
 
   function openRenamePrompt(session: RuntimeSession): void {
-    const triggerEl =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
+    const triggerEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     previouslyFocusedEl = triggerEl;
     renamePrompt = {
       sessionKey: session.key,
@@ -3769,16 +3547,13 @@
     const hostKey = workspaceHostKey;
     const sessionKey = renamePrompt.sessionKey;
     renameSaving = true;
-    appRuntime.runCommand(
-      renameRuntimeSessionProgram(id, hostKey, sessionKey, trimmed),
-      {
-        operation: "workspace.session.rename",
-        safeContext: { surface: "workspace" },
-        onFailure: () => {
-          if (isCurrentWorkspace(id, hostKey)) renameSaving = false;
-        },
+    appRuntime.runCommand(renameRuntimeSessionProgram(id, hostKey, sessionKey, trimmed), {
+      operation: "workspace.session.rename",
+      safeContext: { surface: "workspace" },
+      onFailure: () => {
+        if (isCurrentWorkspace(id, hostKey)) renameSaving = false;
       },
-    );
+    });
   }
 
   function cancelRenamePrompt(): void {
@@ -3796,8 +3571,7 @@
     return {
       id,
       name,
-      createdAt:
-        workflowPresets.find((preset) => preset.id === id)?.createdAt ?? now,
+      createdAt: workflowPresets.find((preset) => preset.id === id)?.createdAt ?? now,
       updatedAt: now,
       sessions: runtimeSessions.map((session) => ({
         sourceKey: session.key,
@@ -3823,9 +3597,7 @@
     const existing = workflowPresets.find((preset) => preset.id === presetID);
     if (!existing) return;
     const preset = createPresetSnapshot(existing.name, existing.id);
-    workflowPresets = workflowPresets.map((candidate) =>
-      candidate.id === presetID ? preset : candidate,
-    );
+    workflowPresets = workflowPresets.map((candidate) => (candidate.id === presetID ? preset : candidate));
     selectedWorkflowPresetId = preset.id;
   }
 
@@ -3860,10 +3632,7 @@
     }
   }
 
-  function mapPresetLayout(
-    layout: TerminalLayoutState,
-    keyMap: Record<string, string>,
-  ): TerminalLayoutState {
+  function mapPresetLayout(layout: TerminalLayoutState, keyMap: Record<string, string>): TerminalLayoutState {
     const sessionRegions: Record<string, SessionRegion> = {};
     for (const [sourceKey, region] of Object.entries(layout.sessionRegions)) {
       const mappedKey = keyMap[sourceKey];
@@ -3871,8 +3640,7 @@
     }
     return {
       ...layout,
-      activeSessionKey:
-        layout.activeSessionKey ? keyMap[layout.activeSessionKey] ?? null : null,
+      activeSessionKey: layout.activeSessionKey ? (keyMap[layout.activeSessionKey] ?? null) : null,
       tree: mapPaneNodeSessionKeys(layout.tree, keyMap),
       terminalGroups: mapTerminalGroupSessionKeys(layout.terminalGroups, keyMap),
       workflowTree: mapWorkflowNodeSessionKeys(layout.workflowTree, keyMap),
@@ -3881,10 +3649,7 @@
     };
   }
 
-  function mapTerminalGroupSessionKeys(
-    groups: TerminalGroup[],
-    keyMap: Record<string, string>,
-  ): TerminalGroup[] {
+  function mapTerminalGroupSessionKeys(groups: TerminalGroup[], keyMap: Record<string, string>): TerminalGroup[] {
     return groups.flatMap((group) => {
       const tree = mapPaneNodeSessionKeys(group.tree, keyMap);
       if (!tree) return [];
@@ -3892,18 +3657,15 @@
         {
           ...group,
           activeSessionKey: group.activeSessionKey
-            ? keyMap[group.activeSessionKey] ?? firstLeaf(tree)?.sessionKey ?? null
-            : firstLeaf(tree)?.sessionKey ?? null,
+            ? (keyMap[group.activeSessionKey] ?? firstLeaf(tree)?.sessionKey ?? null)
+            : (firstLeaf(tree)?.sessionKey ?? null),
           tree,
         },
       ];
     });
   }
 
-  function mapPaneNodeSessionKeys(
-    node: PaneNode | null,
-    keyMap: Record<string, string>,
-  ): PaneNode | null {
+  function mapPaneNodeSessionKeys(node: PaneNode | null, keyMap: Record<string, string>): PaneNode | null {
     if (!node) return null;
     if (node.type === "leaf") {
       const mappedKey = keyMap[node.sessionKey];
@@ -3932,10 +3694,7 @@
     return firstWorkflowLeafFrom(node.first) ?? firstWorkflowLeafFrom(node.second);
   }
 
-  function sessionRegionForLayout(
-    session: RuntimeSession,
-    layout: TerminalLayoutState,
-  ): SessionRegion {
+  function sessionRegionForLayout(session: RuntimeSession, layout: TerminalLayoutState): SessionRegion {
     return layout.sessionRegions[session.key] ?? defaultSessionRegion(session);
   }
 
@@ -3943,9 +3702,8 @@
     if (typeof crypto.randomUUID === "function") {
       return `preset-${crypto.randomUUID()}`;
     }
-    return `preset-${Date.now().toString(36)}-${Array.from(
-      crypto.getRandomValues(new Uint32Array(2)),
-      (word) => word.toString(16).padStart(8, "0"),
+    return `preset-${Date.now().toString(36)}-${Array.from(crypto.getRandomValues(new Uint32Array(2)), (word) =>
+      word.toString(16).padStart(8, "0"),
     ).join("")}`;
   }
 
@@ -3983,19 +3741,9 @@
       return;
     }
     rememberQuickActionSessionPlacement(sessionKey);
-    const groupsWithoutSource = closeSessionInTerminalGroups(
-      terminalLayout.terminalGroups,
-      sessionKey,
-    );
-    const targetGroup =
-      groupsWithoutSource.find((candidate) => candidate.id === groupID) ?? group;
-    const tree = splitSessionIntoPane(
-      targetGroup.tree,
-      targetLeafID,
-      sessionKey,
-      direction,
-      placement,
-    );
+    const groupsWithoutSource = closeSessionInTerminalGroups(terminalLayout.terminalGroups, sessionKey);
+    const targetGroup = groupsWithoutSource.find((candidate) => candidate.id === groupID) ?? group;
+    const tree = splitSessionIntoPane(targetGroup.tree, targetLeafID, sessionKey, direction, placement);
     const groups = updateTerminalGroupTree(
       groupsWithoutSource.some((candidate) => candidate.id === groupID)
         ? groupsWithoutSource
@@ -4027,9 +3775,8 @@
     if (typeof crypto.randomUUID === "function") {
       return `terminal-group-${crypto.randomUUID()}`;
     }
-    return `terminal-group-${Date.now().toString(36)}-${Array.from(
-      crypto.getRandomValues(new Uint32Array(2)),
-      (word) => word.toString(16).padStart(8, "0"),
+    return `terminal-group-${Date.now().toString(36)}-${Array.from(crypto.getRandomValues(new Uint32Array(2)), (word) =>
+      word.toString(16).padStart(8, "0"),
     ).join("")}`;
   }
 
@@ -4062,11 +3809,7 @@
       ...terminalLayout,
       tree,
       terminalGroups: activeGroupID
-        ? updateTerminalGroupTree(
-            terminalLayout.terminalGroups,
-            activeGroupID,
-            (group) => ({ ...group, tree }),
-          )
+        ? updateTerminalGroupTree(terminalLayout.terminalGroups, activeGroupID, (group) => ({ ...group, tree }))
         : terminalLayout.terminalGroups,
     };
   }
@@ -4076,17 +3819,11 @@
     if (runtimeSessionKey !== null) return runtimeSessionKey;
     if (surfaceLayout === null) return null;
     const paneKey = readTabbedPanelTabDrag(event, surfaceLayout.dragScope);
-    if (
-      paneKey === null ||
-      !sessionPaneKeyMatchesWorkspace(paneKey, workspaceId, workspaceHostKey)
-    ) {
+    if (paneKey === null || !sessionPaneKeyMatchesWorkspace(paneKey, workspaceId, workspaceHostKey)) {
       return null;
     }
     const sessionKey = parseSessionPaneKey(paneKey)?.sessionKey ?? null;
-    return sessionKey !== null &&
-      runtimeSessions.some((session) => session.key === sessionKey)
-      ? sessionKey
-      : null;
+    return sessionKey !== null && runtimeSessions.some((session) => session.key === sessionKey) ? sessionKey : null;
   }
 
   function handleWorkflowDragOver(event: DragEvent): void {
@@ -4119,9 +3856,7 @@
     const execution = appRuntime.runCommand(
       pollWhileVisible(
         Effect.suspend(() =>
-          isCurrentWorkspace(id, hostKey)
-            ? fetchWorkspaceProgram(id, hostKey).pipe(Effect.asVoid)
-            : Effect.void,
+          isCurrentWorkspace(id, hostKey) ? fetchWorkspaceProgram(id, hostKey).pipe(Effect.asVoid) : Effect.void,
         ),
         "3 seconds",
       ),
@@ -4186,13 +3921,13 @@
     return failure instanceof WorkspaceRuntimeMutationOutcomeUnknown
       ? `Could not confirm whether the ${failure.operation.toLowerCase()} completed. Retry will check workspace state before sending anything.`
       : failure._tag === "ApiProblemError"
-      ? apiErrorMessage(
-          failure.problem,
-          failure.problem.status === undefined ? fallback : `${fallback} (${failure.problem.status})`,
-        )
-      : failure.cause instanceof Error
-        ? failure.cause.message
-        : fallback;
+        ? apiErrorMessage(
+            failure.problem,
+            failure.problem.status === undefined ? fallback : `${fallback} (${failure.problem.status})`,
+          )
+        : failure.cause instanceof Error
+          ? failure.cause.message
+          : fallback;
   }
 
   function handleRetrySetup(): void {
@@ -4201,16 +3936,13 @@
     const id = workspaceId;
     const hostKey = workspaceHostKey;
     retryingSetup = true;
-    appRuntime.runCommand(
-      retryWorkspaceSetupMutationProgram(id, hostKey),
-      {
-        operation: "workspace.setup.retry",
-        safeContext: { surface: "workspace" },
-        onFailure: () => {
-          if (isCurrentWorkspace(id, hostKey)) retryingSetup = false;
-        },
+    appRuntime.runCommand(retryWorkspaceSetupMutationProgram(id, hostKey), {
+      operation: "workspace.setup.retry",
+      safeContext: { surface: "workspace" },
+      onFailure: () => {
+        if (isCurrentWorkspace(id, hostKey)) retryingSetup = false;
       },
-    );
+    });
   }
 
   function handleRefreshWorkspace(): void {
@@ -4219,16 +3951,13 @@
     const id = workspace.id;
     const hostKey = workspaceHostKey;
     refreshingWorkspace = true;
-    appRuntime.runCommand(
-      refreshWorkspaceMutationProgram(id, hostKey),
-      {
-        operation: "workspace.refresh",
-        safeContext: { surface: "workspace" },
-        onFailure: () => {
-          if (isCurrentWorkspace(id, hostKey)) refreshingWorkspace = false;
-        },
+    appRuntime.runCommand(refreshWorkspaceMutationProgram(id, hostKey), {
+      operation: "workspace.refresh",
+      safeContext: { surface: "workspace" },
+      onFailure: () => {
+        if (isCurrentWorkspace(id, hostKey)) refreshingWorkspace = false;
       },
-    );
+    });
   }
 
   // Provider-aware identity of the loaded envelope, but only while it still
@@ -4252,19 +3981,10 @@
   }
 
   function openForceDeleteRecovery(triggerEl: HTMLElement | null = null): void {
-    if (
-      !workspaceLive ||
-      !workspace ||
-      workspace.status !== "deletion_failed" ||
-      deletingSelectedWorkspace
-    ) {
+    if (!workspaceLive || !workspace || workspace.status !== "deletion_failed" || deletingSelectedWorkspace) {
       return;
     }
-    previouslyFocusedEl =
-      triggerEl ??
-      (document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null);
+    previouslyFocusedEl = triggerEl ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     forcePromptForId = workspace.id;
     forcePromptHostKey = workspaceHostKey;
     forcePromptIdentity = workspaceIdentitySnapshot(workspace.id);
@@ -4282,9 +4002,7 @@
    */
   function handleDelete(triggerEl: HTMLElement | null = null): void {
     if (actionsBlocked) return;
-    previouslyFocusedEl =
-      triggerEl ??
-      (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    previouslyFocusedEl = triggerEl ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     deletePromptOpen = true;
   }
 
@@ -4312,9 +4030,7 @@
     );
   }
 
-  function performDelete(
-    triggerEl: HTMLElement | null = null,
-  ): void {
+  function performDelete(triggerEl: HTMLElement | null = null): void {
     if (actionsBlocked) return;
     const targetId = workspaceId;
     const targetHostKey = workspaceHostKey;
@@ -4324,10 +4040,7 @@
     // last point we can read the originating focused element. By
     // the time the post-await effect runs, the browser has cleared
     // focus to document.body.
-    triggerEl ??=
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
+    triggerEl ??= document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const target = runtimeTarget(targetId, targetHostKey);
     const lease = { target, presenterID: makeWorkspaceRuntimePresenterID() };
     const presentationGeneration = workspacePresentationGeneration;
@@ -4363,24 +4076,14 @@
     return target.id === id && target.hostKey === hostKey;
   }
 
-  function addDeletingWorkspaceTarget(
-    id: string,
-    hostKey: string | undefined,
-  ): void {
-    if (
-      deletingWorkspaceTargets.some((target) =>
-        isDeletingWorkspaceTarget(target, id, hostKey),
-      )
-    ) {
+  function addDeletingWorkspaceTarget(id: string, hostKey: string | undefined): void {
+    if (deletingWorkspaceTargets.some((target) => isDeletingWorkspaceTarget(target, id, hostKey))) {
       return;
     }
     deletingWorkspaceTargets = [...deletingWorkspaceTargets, { id, hostKey }];
   }
 
-  function removeDeletingWorkspaceTarget(
-    id: string,
-    hostKey: string | undefined,
-  ): void {
+  function removeDeletingWorkspaceTarget(id: string, hostKey: string | undefined): void {
     deletingWorkspaceTargets = deletingWorkspaceTargets.filter(
       (target) => !isDeletingWorkspaceTarget(target, id, hostKey),
     );
@@ -4492,10 +4195,7 @@
     lastTabSave = null;
     runtimeSnapshotAuthoritative = false;
     restoredSessionKeys = null;
-    if (
-      appliedRuntimeState?.workspaceId !== id ||
-      appliedRuntimeState.hostKey !== hostKey
-    ) {
+    if (appliedRuntimeState?.workspaceId !== id || appliedRuntimeState.hostKey !== hostKey) {
       appliedRuntimeState = null;
     }
     // Route selection is the zero point for workspace-switch timing:
@@ -4525,14 +4225,11 @@
     const restoredTab = restoreWorkspaceTab(storageId);
     restoredTabKey = restoredTab;
     const restoredActiveTab =
-      restoredTab === "terminal" &&
-      !(restoredLayout.open && restoredLayout.dock === "top")
+      restoredTab === "terminal" && !(restoredLayout.open && restoredLayout.dock === "top")
         ? "home"
         : (restoredTab ?? "home");
     const layoutForActiveTab =
-      restoredActiveTab === "home"
-        ? restoredLayout
-        : { ...restoredLayout, workflowMode: "tabs" as const };
+      restoredActiveTab === "home" ? restoredLayout : { ...restoredLayout, workflowMode: "tabs" as const };
 
     // Tab state from the previous workspace can't be valid for a
     // different workspace's runtime, so reset these even though
@@ -4568,9 +4265,7 @@
     attributionOpen = false;
     renameInputValue = "";
     renameSaving = false;
-    mountedSessionKeys = restoredActiveTab.startsWith("session:")
-      ? [restoredActiveTab.slice("session:".length)]
-      : [];
+    mountedSessionKeys = restoredActiveTab.startsWith("session:") ? [restoredActiveTab.slice("session:".length)] : [];
 
     if (!id) {
       // /workspaces route: drop workspace data so the empty-state
@@ -4591,10 +4286,8 @@
           const target = runtimeTarget(id, hostKey);
           const context = yield* Effect.context<AppServices>();
           yield* Effect.acquireRelease(
-            workflow.claimPresenter(
-              target,
-              runtimePresenterID,
-              (state) => presentRuntimeMutation(state, runtimePresenterID).pipe(Effect.provide(context)),
+            workflow.claimPresenter(target, runtimePresenterID, (state) =>
+              presentRuntimeMutation(state, runtimePresenterID).pipe(Effect.provide(context)),
             ),
             () => workflow.releasePresenter(target, runtimePresenterID),
           );
@@ -4611,101 +4304,98 @@
     const workspaceLifecycle = appRuntime.runCommand(
       Effect.gen(function* () {
         const initialWorkspace = yield* Deferred.make<Workspace | null>();
-        const events = Stream.runForEach(
-          workspaceEventStream(
-            eventsStore.subscribeWorkspaceEvents,
-          ),
-          (signal) => {
-            switch (signal._tag) {
-              case "Open":
-                return Deferred.await(initialWorkspace).pipe(
-                  Effect.flatMap((loaded) =>
-                    isCurrentWorkspace(id, hostKey) &&
-                    loaded?.id === id &&
-                    selectedWorkspaceHostKey(loaded) === hostKey &&
-                    loaded.enrichment_status === "pending"
-                      ? fetchWorkspaceProgram(id, hostKey).pipe(Effect.asVoid)
-                      : Effect.void,
-                  ),
-                );
-              case "Status":
-                if (signal.workspaceId !== undefined && signal.workspaceId !== id) return Effect.void;
-                return Effect.sync(() => {
-                  // Browser workspace events are local authority, never a Fleet
-                  // peer's. Only advance the live setup, not a deletion or cache.
-                  if (
-                    hostKey === undefined && signal.workspaceId === id && signal.status === "ready" &&
-                    isCurrentWorkspace(id, hostKey) && workspaceLive && workspace?.status === "creating" &&
-                    !actionsBlocked && !isWorkspaceIdDeleted(id)
-                  ) {
-                    workspaceReadinessGeneration += 1;
-                    workspace = { ...workspace, status: "ready" };
-                    stopPolling();
-                    startRuntimePolling();
-                    if (pendingWorkspaceLaunch(id, hostKey)?.phase !== "queued") requestRuntime({ force: true });
-                  } else if (
-                    hostKey === undefined &&
-                    isCurrentWorkspace(id, hostKey) &&
-                    workspaceLive &&
-                    workspace?.status === "ready" &&
-                    !actionsBlocked &&
-                    !isWorkspaceIdDeleted(id) &&
-                    pendingWorkspaceLaunch(id, hostKey)?.phase !== "queued"
-                  ) {
-                    requestRuntime({ force: true });
-                  }
-                }).pipe(Effect.andThen(fetchWorkspaceProgram(id, hostKey)), Effect.asVoid);
-              case "Associated":
-                return signal.workspaceId === id
-                  ? fetchWorkspaceProgram(id, hostKey).pipe(Effect.asVoid)
-                  : Effect.void;
-              case "ItemDataChanged":
-                return Effect.void;
-              case "ReconnectStale":
-                return Effect.sync(() => {
-                  diffRefreshToken += 1;
-                }).pipe(
-                  Effect.andThen(
-                    Effect.all([fetchWorkspaceProgram(id, hostKey), fetchRuntimeProgram({ viewing: viewingNow() })], {
-                      concurrency: "unbounded",
-                      discard: true,
-                    }),
-                  ),
-                );
-              case "DiffReady":
-                return Effect.sync(() => {
-                  if (
-                    signal.workspaceId !== id ||
-                    signal.version === undefined ||
-                    signal.version === ""
-                  ) {
-                    return;
-                  }
-                  if (signal.version === lastDiffSnapshotVersion) return;
-                  lastDiffSnapshotVersion = signal.version;
-                  if (hiddenSinceDiffReady) diffRefreshToken += 1;
-                  hiddenSinceDiffReady = false;
-                });
-              case "DiffChanged":
-                return Effect.sync(() => {
-                  if (
-                    signal.workspaceId !== id ||
-                    signal.version === undefined ||
-                    signal.version === "" ||
-                    signal.version === lastDiffSnapshotVersion
-                  ) {
-                    return;
-                  }
-                  lastDiffSnapshotVersion = signal.version;
-                  diffRefreshToken += 1;
-                });
-            }
-          },
-        ).pipe(Effect.retry({ schedule: reconnectSchedule }));
+        const events = Stream.runForEach(workspaceEventStream(eventsStore.subscribeWorkspaceEvents), (signal) => {
+          switch (signal._tag) {
+            case "Open":
+              return Deferred.await(initialWorkspace).pipe(
+                Effect.flatMap((loaded) =>
+                  isCurrentWorkspace(id, hostKey) &&
+                  loaded?.id === id &&
+                  selectedWorkspaceHostKey(loaded) === hostKey &&
+                  loaded.enrichment_status === "pending"
+                    ? fetchWorkspaceProgram(id, hostKey).pipe(Effect.asVoid)
+                    : Effect.void,
+                ),
+              );
+            case "Status":
+              if (signal.workspaceId !== undefined && signal.workspaceId !== id) return Effect.void;
+              return Effect.sync(() => {
+                // Browser workspace events are local authority, never a Fleet
+                // peer's. Only advance the live setup, not a deletion or cache.
+                if (
+                  hostKey === undefined &&
+                  signal.workspaceId === id &&
+                  signal.status === "ready" &&
+                  isCurrentWorkspace(id, hostKey) &&
+                  workspaceLive &&
+                  workspace?.status === "creating" &&
+                  !actionsBlocked &&
+                  !isWorkspaceIdDeleted(id)
+                ) {
+                  workspaceReadinessGeneration += 1;
+                  workspace = { ...workspace, status: "ready" };
+                  stopPolling();
+                  startRuntimePolling();
+                  if (pendingWorkspaceLaunch(id, hostKey)?.phase !== "queued") requestRuntime({ force: true });
+                } else if (
+                  hostKey === undefined &&
+                  isCurrentWorkspace(id, hostKey) &&
+                  workspaceLive &&
+                  workspace?.status === "ready" &&
+                  !actionsBlocked &&
+                  !isWorkspaceIdDeleted(id) &&
+                  pendingWorkspaceLaunch(id, hostKey)?.phase !== "queued"
+                ) {
+                  requestRuntime({ force: true });
+                }
+              }).pipe(Effect.andThen(fetchWorkspaceProgram(id, hostKey)), Effect.asVoid);
+            case "Associated":
+              return signal.workspaceId === id ? fetchWorkspaceProgram(id, hostKey).pipe(Effect.asVoid) : Effect.void;
+            case "ItemDataChanged":
+              return Effect.void;
+            case "ReconnectStale":
+              return Effect.sync(() => {
+                diffRefreshToken += 1;
+              }).pipe(
+                Effect.andThen(
+                  Effect.all([fetchWorkspaceProgram(id, hostKey), fetchRuntimeProgram({ viewing: viewingNow() })], {
+                    concurrency: "unbounded",
+                    discard: true,
+                  }),
+                ),
+              );
+            case "DiffReady":
+              return Effect.sync(() => {
+                if (signal.workspaceId !== id || signal.version === undefined || signal.version === "") {
+                  return;
+                }
+                if (signal.version === lastDiffSnapshotVersion) return;
+                lastDiffSnapshotVersion = signal.version;
+                if (hiddenSinceDiffReady) diffRefreshToken += 1;
+                hiddenSinceDiffReady = false;
+              });
+            case "DiffChanged":
+              return Effect.sync(() => {
+                if (
+                  signal.workspaceId !== id ||
+                  signal.version === undefined ||
+                  signal.version === "" ||
+                  signal.version === lastDiffSnapshotVersion
+                ) {
+                  return;
+                }
+                lastDiffSnapshotVersion = signal.version;
+                diffRefreshToken += 1;
+              });
+          }
+        }).pipe(Effect.retry({ schedule: reconnectSchedule }));
         const eventFiber = yield* Effect.forkChild(events, { startImmediately: true });
         yield* Effect.forkChild(loadWorkspaceTabProgram(id, hostKey), { startImmediately: true });
         if (untrack(() => pendingWorkspaceLaunch(id, hostKey)?.phase) !== "queued") {
-          yield* Effect.forkChild(untrack(() => fetchRuntimeProgram({ viewing: viewingNow() })), { startImmediately: true });
+          yield* Effect.forkChild(
+            untrack(() => fetchRuntimeProgram({ viewing: viewingNow() })),
+            { startImmediately: true },
+          );
         }
         const loaded = yield* fetchWorkspaceProgram(id, hostKey);
         yield* Deferred.succeed(initialWorkspace, loaded);
@@ -4773,11 +4463,7 @@
   });
 
   $effect(() => {
-    if (
-      workspaceId ||
-      workspaceListState.status !== "loaded" ||
-      workspaceListState.total !== 0
-    ) {
+    if (workspaceId || workspaceListState.status !== "loaded" || workspaceListState.total !== 0) {
       return;
     }
     void loadEmptyLaunchTargets();
@@ -4787,9 +4473,10 @@
   // states have no runtime poll or local deletion event, so check the workspace
   // directly while the pane or its controls are visible.
   const shouldPollWorkspace = $derived(
-    workspaceLive && (workspaceHostKey === undefined
-      ? workspace?.status === "creating"
-      : interactionVisible && workspace?.status !== "ready"),
+    workspaceLive &&
+      (workspaceHostKey === undefined
+        ? workspace?.status === "creating"
+        : interactionVisible && workspace?.status !== "ready"),
   );
   $effect(() => {
     if (!shouldPollWorkspace) return;
@@ -4825,17 +4512,20 @@
       quickActionLaunches.delete(workspaceKey);
       const tabKey = workflowTabKeyForSession(session.key);
       const savedGroup = terminalGroupForSession(terminalLayout.terminalGroups, session.key);
-      const hasPlacement = runtimeSessions.some((candidate) => candidate.key === session.key) ||
+      const hasPlacement =
+        runtimeSessions.some((candidate) => candidate.key === session.key) ||
         terminalLayout.sessionRegions[session.key] !== undefined ||
-        findWorkflowLeafByTab(terminalLayout.workflowTree, tabKey) !== null || savedGroup !== null;
-      const userPlaced = launch.explicitlyMovedSessionKeys?.has(session.key) ||
-        surfaceLayout?.hasTab(sessionPaneKeyFor(session));
+        findWorkflowLeafByTab(terminalLayout.workflowTree, tabKey) !== null ||
+        savedGroup !== null;
+      const userPlaced =
+        launch.explicitlyMovedSessionKeys?.has(session.key) || surfaceLayout?.hasTab(sessionPaneKeyFor(session));
       clearClosedSession(session);
       upsertRuntimeSession(session);
       if (!userPlaced && (launch.leaf !== undefined || !hasPlacement)) {
         // A handoff confirms this session, not the absence of the other saved sessions.
         let tree = normalizeWorkflowTree(terminalLayout.workflowTree, [
-          ...collectWorkflowTabKeys(terminalLayout.workflowTree), tabKey,
+          ...collectWorkflowTabKeys(terminalLayout.workflowTree),
+          tabKey,
         ]);
         if (launch.leaf?.surface === "workflow") {
           const placed = appendWorkflowTabToLeaf(tree, tabKey, launch.leaf.id);
@@ -4861,8 +4551,9 @@
           const group = terminalGroupForSession(terminalLayout.terminalGroups, session.key);
           terminalLayout = layoutWithTerminalGroups(
             { ...terminalLayout, open: true },
-            terminalLayout.terminalGroups.map((candidate) => candidate.id === group?.id
-              ? { ...candidate, activeSessionKey: session.key } : candidate),
+            terminalLayout.terminalGroups.map((candidate) =>
+              candidate.id === group?.id ? { ...candidate, activeSessionKey: session.key } : candidate,
+            ),
             group?.id ?? terminalLayout.activeTerminalGroupID,
           );
           if (terminalLayout.dock === "top") activeKey = "terminal";
@@ -4884,8 +4575,14 @@
   function reconcileQueuedWorkspaceLaunch(admissionRuntime: WorkspaceRuntimeState): void {
     // handleLaunch ignores a claim while another launch is starting, which would leave
     // it stuck in "launching". Left queued, it is read again once that launch settles.
-    if (!workspaceLive || workspace?.status !== "ready" || actionsBlocked || launchingKey !== null ||
-      (workspaceHostKey === undefined && isWorkspaceIdDeleted(workspaceId))) return;
+    if (
+      !workspaceLive ||
+      workspace?.status !== "ready" ||
+      actionsBlocked ||
+      launchingKey !== null ||
+      (workspaceHostKey === undefined && isWorkspaceIdDeleted(workspaceId))
+    )
+      return;
     const pending = pendingWorkspaceLaunch(workspaceId, workspaceHostKey);
     if (pending?.phase !== "queued") return;
     if (pending.origin === "create" && admissionRuntime.sessions.length > 0) {
@@ -4893,9 +4590,16 @@
       return;
     }
     const target = admissionRuntime.launch_targets.find((candidate) => candidate.key === pending.targetKey);
-    if (!target || (target.kind !== "agent" && target.kind !== "acp" && target.kind !== "t3code") || !target.available) {
+    if (
+      !target ||
+      (target.kind !== "agent" && target.kind !== "acp" && target.kind !== "t3code") ||
+      !target.available
+    ) {
       if (discardWorkspaceLaunch(workspaceId, workspaceHostKey) === null) return;
-      showFlash(`Agent "${pending.targetKey}" could not launch: ${target?.disabled_reason ?? "is not available in this workspace"}`, { tone: "danger" });
+      showFlash(
+        `Agent "${pending.targetKey}" could not launch: ${target?.disabled_reason ?? "is not available in this workspace"}`,
+        { tone: "danger" },
+      );
       reportWorkspaceOpenError(appRuntime);
       return;
     }
@@ -4929,9 +4633,7 @@
          the dock permanently open short of deleting the workspace or
          navigating away. -->
     {#if inlineDock && inlineDockMode !== null}
-      <button class="retry-btn" onclick={() => inlineDock?.setMode("collapsed")}>
-        Collapse Terminal
-      </button>
+      <button class="retry-btn" onclick={() => inlineDock?.setMode("collapsed")}>Collapse Terminal</button>
     {/if}
   {/snippet}
   {#snippet terminalMainContent()}
@@ -4943,16 +4645,12 @@
               <p class="workspace-zero-eyebrow">Workspaces</p>
               <h2>Create a workspace to run agents on a branch</h2>
               <p>
-                Workspaces are git worktrees: a PR workspace checks out the PR
-                head, while issue-backed and unplanned work start from the
-                repository's default branch.
+                Workspaces are git worktrees: a PR workspace checks out the PR head, while issue-backed and unplanned
+                work start from the repository's default branch.
               </p>
               <p>
                 From a PR or issue, use the
-                <span
-                  class="workspace-zero-inline-action"
-                  aria-label="Create Workspace example"
-                >
+                <span class="workspace-zero-inline-action" aria-label="Create Workspace example">
                   <Button
                     class="workspace-zero-create-button"
                     disabled
@@ -4963,23 +4661,16 @@
                     label="Create Workspace"
                     shortLabel="Create Workspace"
                   >
-                    <PackagePlusIcon
-                      size="14"
-                      strokeWidth="2.2"
-                      aria-hidden="true"
-                    />
+                    <PackagePlusIcon size="14" strokeWidth="2.2" aria-hidden="true" />
                   </Button>
                 </span>
                 button to launch a workspace.
               </p>
               <p>
-                For unplanned work, use New workspace in the sidebar to pick a
-                tracked repository and branch from its default head.
+                For unplanned work, use New workspace in the sidebar to pick a tracked repository and branch from its
+                default head.
               </p>
-              <p>
-                Once it exists, this pane can start agents, local review
-                sessions, or a shell inside that worktree.
-              </p>
+              <p>Once it exists, this pane can start agents, local review sessions, or a shell inside that worktree.</p>
             </div>
             <div class="workspace-zero-example-card" aria-label="Workspace workflow example">
               <div class="workspace-zero-example" aria-label="Launch surface example">
@@ -4987,47 +4678,31 @@
                   You can then launch configured agents via the buttons provided
                 </span>
                 {#if emptyLaunchTargets.length > 0}
-                  <WorkspaceLauncher
-                    launchTargets={emptyLaunchTargets}
-                    sessions={[]}
-                    readonly
-                  />
+                  <WorkspaceLauncher launchTargets={emptyLaunchTargets} sessions={[]} readonly />
                 {:else if emptyLaunchTargetsState === "error"}
-                  <p class="workspace-zero-example-empty">
-                    Launch targets could not be loaded.
-                  </p>
+                  <p class="workspace-zero-example-empty">Launch targets could not be loaded.</p>
                 {:else if emptyLaunchTargetsState === "loaded"}
                   <p class="workspace-zero-example-empty">
-                    Launch targets appear here after agent tools are configured
-                    or detected.
+                    Launch targets appear here after agent tools are configured or detected.
                   </p>
                 {:else}
-                  <p class="workspace-zero-example-empty">
-                    Loading launch targets...
-                  </p>
+                  <p class="workspace-zero-example-empty">Loading launch targets...</p>
                 {/if}
               </div>
             </div>
           </section>
         {:else}
-          <div class="state-message">
-            Select a workspace from the sidebar
-          </div>
+          <div class="state-message">Select a workspace from the sidebar</div>
         {/if}
       {:else if loadError && !workspaceLive}
-        <ErrorShown kind="workspace_opened" scope={quickActionWorkspaceKey(workspaceId, workspaceHostKey)} shown={workspaceErrorVisible && loadError.report} />
+        <ErrorShown
+          kind="workspace_opened"
+          scope={quickActionWorkspaceKey(workspaceId, workspaceHostKey)}
+          shown={workspaceErrorVisible && loadError.report}
+        />
         <div class="state-message error">
-          <span
-            class="error-icon-badge"
-            role="img"
-            aria-label="Workspace load failed"
-          >
-            <AlertIcon
-              class="error-icon"
-              size="14"
-              strokeWidth="2.4"
-              aria-hidden="true"
-            />
+          <span class="error-icon-badge" role="img" aria-label="Workspace load failed">
+            <AlertIcon class="error-icon" size="14" strokeWidth="2.4" aria-hidden="true" />
           </span>
           <span class="state-message-detail">{loadError.message}</span>
           <button
@@ -5053,36 +4728,27 @@
           {@render inlineCollapseControl()}
         </div>
       {:else if workspace.status === "error"}
-        {#if !retryingSetup}<ErrorShown kind="workspace_opened" scope={quickActionWorkspaceKey(workspaceId, workspaceHostKey)} shown={workspaceErrorVisible} />{/if}
+        {#if !retryingSetup}
+          <ErrorShown
+            kind="workspace_opened"
+            scope={quickActionWorkspaceKey(workspaceId, workspaceHostKey)}
+            shown={workspaceErrorVisible}
+          />
+        {/if}
         <div class="state-message error">
-          <span
-            class="error-icon-badge"
-            role="img"
-            aria-label="Workspace setup failed"
-          >
-            <AlertIcon
-              class="error-icon"
-              size="14"
-              strokeWidth="2.4"
-              aria-hidden="true"
-            />
+          <span class="error-icon-badge" role="img" aria-label="Workspace setup failed">
+            <AlertIcon class="error-icon" size="14" strokeWidth="2.4" aria-hidden="true" />
           </span>
           <span class="state-message-detail">
-            {workspace.error_message ??
-              "Workspace setup failed"}
+            {workspace.error_message ?? "Workspace setup failed"}
           </span>
-          <button
-            class="retry-btn"
-            disabled={actionsBlocked || retryingSetup}
-            onclick={() => void handleRetrySetup()}
-          >
+          <button class="retry-btn" disabled={actionsBlocked || retryingSetup} onclick={() => void handleRetrySetup()}>
             Retry
           </button>
           <button
             class="retry-btn danger"
             disabled={actionsBlocked}
-            onclick={(event) =>
-              void handleDelete(event.currentTarget)}
+            onclick={(event) => void handleDelete(event.currentTarget)}
           >
             Delete
           </button>
@@ -5096,27 +4762,16 @@
         </div>
       {:else if workspace.status === "deletion_failed"}
         <div class="state-message error">
-          <span
-            class="error-icon-badge"
-            role="img"
-            aria-label="Workspace deletion failed"
-          >
-            <AlertIcon
-              class="error-icon"
-              size="14"
-              strokeWidth="2.4"
-              aria-hidden="true"
-            />
+          <span class="error-icon-badge" role="img" aria-label="Workspace deletion failed">
+            <AlertIcon class="error-icon" size="14" strokeWidth="2.4" aria-hidden="true" />
           </span>
           <span class="state-message-detail">
-            {workspace.error_message ??
-              "Workspace deletion failed."}
+            {workspace.error_message ?? "Workspace deletion failed."}
           </span>
           <button
             class="retry-btn danger"
             disabled={deletingSelectedWorkspace}
-            onclick={(event) =>
-              openForceDeleteRecovery(event.currentTarget)}
+            onclick={(event) => openForceDeleteRecovery(event.currentTarget)}
           >
             Force delete workspace
           </button>
@@ -5130,7 +4785,10 @@
              has always been: no per-leaf strip exists there, so the chrome is the
              only thing left to carry these. -->
         {#if !controlsInPane}
-          {@const headerName = workspace.project_id && workspace.project_path ? `${displayName(workspace)} · ${workspace.project_path}` : displayName(workspace)}
+          {@const headerName =
+            workspace.project_id && workspace.project_path
+              ? `${displayName(workspace)} · ${workspace.project_path}`
+              : displayName(workspace)}
           <div class="header-bar" class:header-bar--compact={compactHeader}>
             <div class="header-start">
               <span class="header-name" title={headerName}>
@@ -5143,7 +4801,9 @@
             {#snippet headerActions()}
               {#if workspace}
                 <div class="header-end">
-                  <div class="workspace-actions">{@render workspaceControls((embeddedWorkspace || !compactHeader) && renderedWorkflowTree === null)}</div>
+                  <div class="workspace-actions">
+                    {@render workspaceControls((embeddedWorkspace || !compactHeader) && renderedWorkflowTree === null)}
+                  </div>
                   {#if !hideRightSidebar}
                     <div class="panel-toggle-group">
                       <button
@@ -5202,7 +4862,7 @@
                       ariaHaspopup="dialog"
                       ariaExpanded={itemSearchAnchor !== null}
                       onclick={(event) => {
-                        itemSearchAnchor = itemSearchAnchor ? null : event.currentTarget as HTMLElement;
+                        itemSearchAnchor = itemSearchAnchor ? null : (event.currentTarget as HTMLElement);
                       }}
                     >
                       <SearchIcon size={14} strokeWidth={2.2} aria-hidden="true" />
@@ -5217,7 +4877,9 @@
                         searchAnchor={itemSearchAnchor}
                         disabled={actionsBlocked}
                         onselect={selectWorkspaceItem}
-                        onSearchClose={() => { itemSearchAnchor = null; }}
+                        onSearchClose={() => {
+                          itemSearchAnchor = null;
+                        }}
                       />
                     {/if}
                     <IconButton
@@ -5230,12 +4892,7 @@
                       {#if refreshingWorkspace}
                         <Spinner size={14} label="Refreshing workspace" />
                       {:else}
-                        <RefreshIcon
-                          class="header-icon"
-                          size="14"
-                          strokeWidth="2.2"
-                          aria-hidden="true"
-                        />
+                        <RefreshIcon class="header-icon" size="14" strokeWidth="2.2" aria-hidden="true" />
                       {/if}
                     </IconButton>
                   {/if}
@@ -5253,8 +4910,7 @@
                           ? "Close the open dialog first."
                           : undefined
                       }
-                      onclick={() =>
-                        inlineDock?.setMode(inlineDockMode === "expanded" ? "split" : "expanded")}
+                      onclick={() => inlineDock?.setMode(inlineDockMode === "expanded" ? "split" : "expanded")}
                     >
                       {#if inlineDockMode === "expanded"}
                         <ChevronsDownIcon size="14" strokeWidth="2.2" aria-hidden="true" />
@@ -5264,10 +4920,7 @@
                         Expand Terminal
                       {/if}
                     </button>
-                    <button
-                      class="header-btn"
-                      onclick={() => inlineDock?.setMode("collapsed")}
-                    >
+                    <button class="header-btn" onclick={() => inlineDock?.setMode("collapsed")}>
                       <PanelBottomCloseIcon size="14" strokeWidth="2.2" aria-hidden="true" />
                       Collapse Terminal
                     </button>
@@ -5275,8 +4928,7 @@
                   <button
                     class="header-btn danger"
                     disabled={actionsBlocked}
-                    onclick={(event) =>
-                      void handleDelete(event.currentTarget)}
+                    onclick={(event) => void handleDelete(event.currentTarget)}
                   >
                     Delete
                   </button>
@@ -5296,7 +4948,9 @@
                     {quickActionBusy}
                     onQuickAction={handleQuickAction}
                     currentSession={currentQuickActionSession}
-                    onQuickActionInSession={(action) => { if (currentQuickActionSession) sendQuickActionToSession(action, currentQuickActionSession); }}
+                    onQuickActionInSession={(action) => {
+                      if (currentQuickActionSession) sendQuickActionToSession(action, currentQuickActionSession);
+                    }}
                     onQuickActionDraftInSession={quickActionDraftHandler(currentQuickActionSession)}
                     onLaunch={(key) => handleLaunch(key)}
                   />
@@ -5311,15 +4965,18 @@
             {/if}
           </div>
         {/if}
-        <div
-          class="terminal-and-sidebar"
-          bind:this={containerEl}
-          bind:clientWidth={containerWidth}
-        >
+        <div class="terminal-and-sidebar" bind:this={containerEl} bind:clientWidth={containerWidth}>
           <div class="terminal-area">
             <div class="workspace-surface">
               {#if runtimeError}
-                <ErrorShown kind="workspace_opened" scope={quickActionWorkspaceKey(workspaceId, workspaceHostKey)} shown={interactionVisible && (!embeddedWorkspace || pendingWorkspaceLaunch(workspaceId, workspaceHostKey) !== null)} />
+                <ErrorShown
+                  kind="workspace_opened"
+                  scope={quickActionWorkspaceKey(workspaceId, workspaceHostKey)}
+                  shown={
+                    interactionVisible &&
+                    (!embeddedWorkspace || pendingWorkspaceLaunch(workspaceId, workspaceHostKey) !== null)
+                  }
+                />
                 <div class="runtime-error">{runtimeError}</div>
               {/if}
               <div
@@ -5328,8 +4985,7 @@
                 aria-label="Workflow panes"
                 onfocusin={(event) => {
                   activateWorkspaceInputRegion("workflow");
-                  focusedWorkflowInputElement =
-                    event.target instanceof HTMLElement ? event.target : null;
+                  focusedWorkflowInputElement = event.target instanceof HTMLElement ? event.target : null;
                 }}
                 onfocusout={(event) => deactivateWorkspaceInputRegion("workflow", event)}
                 ondragover={handleWorkflowDragOver}
@@ -5355,10 +5011,7 @@
                       onpointerdowncapture={rememberSoleSessionSelection}
                       onkeydowncapture={rememberSoleSessionSelection}
                     >
-                      <SessionTerminalSlot
-                        hostKey={soleEmbeddedSessionHostKey}
-                        visible={hostVisible}
-                      />
+                      <SessionTerminalSlot hostKey={soleEmbeddedSessionHostKey} visible={hostVisible} />
                     </div>
                   {:else if renderedWorkflowTree}
                     <WorkflowSplitTree
@@ -5381,17 +5034,20 @@
                       onRatioChange={(splitId, ratio) => {
                         terminalLayout = {
                           ...terminalLayout,
-                          workflowTree: updateWorkflowSplitRatio(
-                            terminalLayout.workflowTree,
-                            splitId,
-                            ratio,
-                          ),
+                          workflowTree: updateWorkflowSplitRatio(terminalLayout.workflowTree, splitId, ratio),
                         };
                       }}
                     >
                       {#snippet leafActions(leaf)}
                         {@const leafSession = workflowLeafSession(leaf)}
-                        <div class="workflow-actions" style:margin-right={leaf.id === topRightWorkflowLeafID ? "var(--tabbed-panel-solo-actions-width, 0px)" : undefined}>
+                        <div
+                          class="workflow-actions"
+                          style:margin-right={
+                            leaf.id === topRightWorkflowLeafID
+                              ? "var(--tabbed-panel-solo-actions-width, 0px)"
+                              : undefined
+                          }
+                        >
                           {#if !controlsInPane}{@render workspaceInfo()}{/if}
                           <LaunchMenu
                             {launchTargets}
@@ -5402,7 +5058,9 @@
                             {quickActionBusy}
                             onQuickAction={(action) => handleQuickAction(action, { surface: "workflow", id: leaf.id })}
                             currentSession={leafSession}
-                            onQuickActionInSession={(action) => { if (leafSession) sendQuickActionToSession(action, leafSession); }}
+                            onQuickActionInSession={(action) => {
+                              if (leafSession) sendQuickActionToSession(action, leafSession);
+                            }}
                             onQuickActionDraftInSession={quickActionDraftHandler(leafSession)}
                             onLaunch={(key) => handleLaunch(key, undefined, { surface: "workflow", id: leaf.id })}
                           />
@@ -5441,25 +5099,14 @@
                             onDropSession={moveSessionToTerminal}
                             onSplitSession={splitTerminalSessionIntoPane}
                             onRatioChange={(splitId, ratio) => {
-                              updateActiveTerminalTree(
-                                updateSplitRatio(
-                                  terminalLayout.tree,
-                                  splitId,
-                                  ratio,
-                                ),
-                              );
+                              updateActiveTerminalTree(updateSplitRatio(terminalLayout.tree, splitId, ratio));
                             }}
                           />
                         {:else}
                           {@const sessionKey = sessionKeyFromWorkflowTab(tabKey)}
-                          {@const session = runtimeSessions.find(
-                            (candidate) => candidate.key === sessionKey,
-                          )}
+                          {@const session = runtimeSessions.find((candidate) => candidate.key === sessionKey)}
                           {#if session && isSessionTerminalMounted(session.key)}
-                            <SessionTerminalSlot
-                              hostKey={sessionHostKeyFor(session)}
-                              visible={active && hostVisible}
-                            />
+                            <SessionTerminalSlot hostKey={sessionHostKeyFor(session)} visible={active && hostVisible} />
                           {/if}
                         {/if}
                       {/snippet}
@@ -5475,10 +5122,12 @@
                    already said, but the dock is a surface: it is the only route to a
                    second session, and a workspace running one agent with no way to
                    open a shell beside it is a dead end, not a simplification. -->
-              {#if terminalLayout.dock === "bottom" &&
+              {#if
+                terminalLayout.dock === "bottom" &&
                 !soleEmbeddedSessionIsDocked &&
                 !workspacePaneEmpty &&
-                !workspacePaneRowOnly}
+                !workspacePaneRowOnly
+              }
                 {@render workspaceDockRowBody(hostVisible, false)}
               {/if}
             </div>
@@ -5576,9 +5225,8 @@
         onOpenItemSidebar={openItemSidebar}
         onWorkspaceListStateChange={updateWorkspaceListState}
         isWorkspaceActionDisabled={(id, hostKey) =>
-          deletingWorkspaceTargets.some((target) =>
-            isDeletingWorkspaceTarget(target, id, hostKey),
-          )}
+          deletingWorkspaceTargets.some((target) => isDeletingWorkspaceTarget(target, id, hostKey))
+        }
         onWorkspaceDeletePendingChange={(id, hostKey, pending) => {
           if (pending) {
             addDeletingWorkspaceTarget(id, hostKey);
@@ -5605,7 +5253,9 @@
       open
       title="Last push"
       showClose
-      onClose={() => { attributionOpen = false; }}
+      onClose={() => {
+        attributionOpen = false;
+      }}
     >
       <div class="push-details">
         <p>{attribution.message}</p>
@@ -5620,9 +5270,12 @@
             {attribution.committer_name || "Not verified"}
             {#if attribution.committer_email}<span>{attribution.committer_email}</span>{/if}
           </dd>
-          <dt>Commit</dt><dd><code>{attribution.oid.slice(0, 12)}</code></dd>
-          <dt>Branch</dt><dd>{attribution.branch}</dd>
-          <dt>Repository</dt><dd>{attribution.repository}</dd>
+          <dt>Commit</dt>
+          <dd><code>{attribution.oid.slice(0, 12)}</code></dd>
+          <dt>Branch</dt>
+          <dd>{attribution.branch}</dd>
+          <dt>Repository</dt>
+          <dd>{attribution.repository}</dd>
         </dl>
       </div>
     </Modal>
@@ -5644,24 +5297,15 @@
           void saveRenamePrompt();
         }}
       >
-        <p class="rename-message">
-          Choose the label shown in the workflow and terminal panes.
-        </p>
+        <p class="rename-message">Choose the label shown in the workflow and terminal panes.</p>
         <label class="rename-field">
           <span>Name</span>
-          <input
-            bind:this={renameInputEl}
-            bind:value={renameInputValue}
-            autocomplete="off"
-            spellcheck="false"
-          />
+          <input bind:this={renameInputEl} bind:value={renameInputValue} autocomplete="off" spellcheck="false" />
         </label>
       </form>
 
       {#snippet footer()}
-        <DialogButton disabled={renameSaving} onclick={cancelRenamePrompt}>
-          Cancel
-        </DialogButton>
+        <DialogButton disabled={renameSaving} onclick={cancelRenamePrompt}>Cancel</DialogButton>
         <DialogButton
           type="submit"
           form="rename-session-form"
@@ -5676,9 +5320,7 @@
 
   <ConfirmDialog
     open={stopPromptSession !== null && interactionVisible}
-    title={stopPromptSession
-      ? `Stop ${stopPromptSession.label}?`
-      : "Stop session?"}
+    title={stopPromptSession ? `Stop ${stopPromptSession.label}?` : "Stop session?"}
     message="This will stop the running session and close its pane."
     hint="Any foreground command running inside this session may be interrupted."
     confirmLabel="Stop session"
@@ -5694,12 +5336,16 @@
     workspaceIds={workspaceHostKey === undefined ? [workspaceId] : []}
     open={deletePromptOpen && interactionVisible}
     title="Delete workspace?"
-    message={workspace
-      ? `This removes the worktree and tmux session for ${workspace.git_head_ref}.`
-      : "This removes the worktree and tmux session."}
-    hint={workspaceHostKey === undefined
-      ? "Uncommitted changes are refused and prompt again."
-      : "Commits that exist nowhere but this worktree are lost with it. Uncommitted changes are refused and prompt again."}
+    message={
+      workspace
+        ? `This removes the worktree and tmux session for ${workspace.git_head_ref}.`
+        : "This removes the worktree and tmux session."
+    }
+    hint={
+      workspaceHostKey === undefined
+        ? "Uncommitted changes are refused and prompt again."
+        : "Commits that exist nowhere but this worktree are lost with it. Uncommitted changes are refused and prompt again."
+    }
     confirmLabel="Delete workspace"
     tone="danger"
     frameId="workspace-delete"
@@ -5726,56 +5372,52 @@
      visible even while that host is parked because the container pane retired. -->
 {#snippet workspaceDockRowBody(dockHostVisible: boolean, external: boolean)}
   <DockedTerminalPanel
-                {workspaceId}
-                {workspaceHostKey}
-                dragScope={surfaceLayout?.dragScope}
-                paneKeyForSession={detailPaneKeyForSession}
-                headerActions={external ? workspaceDockHeaderActions : undefined}
-                sessions={terminalSessions}
-                displayLabels={sessionDisplayLabels}
-                tree={dockTree}
-                activeSessionKey={terminalLayout.activeSessionKey}
-                open={terminalLayout.open}
-                dock={terminalLayout.dock}
-                height={terminalLayout.height}
-                loading={terminalLaunching}
-                disabled={actionsBlocked || !runtimeLive}
-                hostVisible={dockHostVisible}
-                inputActive={external
-                  ? (surfaceLayout?.externalInputActive() ?? false)
-                  : workspaceContainerInputActive && renderedWorkspaceInputRegion === "terminal"}
-                onInputActivate={() => {
-                  activateWorkspaceInputRegion("terminal");
-                  selectedSessionKey = terminalLayout.activeSessionKey;
-                  if (external) surfaceLayout?.setExternalInputActive(true);
-                }}
-                onInputDeactivate={() => {
-                  if (workspaceInputRegion === "terminal") workspaceInputRegion = null;
-                  if (external) surfaceLayout?.setExternalInputActive(false);
-                }}
-                onToggle={() => void toggleTerminalPanel()}
-                onNewTerminal={() => void launchTerminalSession()}
-                onSplit={(direction) => void splitTerminal(direction)}
-                onSelect={selectTerminalSession}
-                onClose={(session) => void closeSession(session)}
-                onRename={renameSession}
-                onMoveToWorkflow={moveSessionToWorkflow}
-                readSessionDrag={readDroppedSession}
-                onPromoteSession={promoteSessionToPane}
-                onDock={dockTerminalPanel}
-                onResize={resizeTerminalPanel}
-                onDropSession={moveSessionToTerminal}
-                onSplitSession={splitTerminalSessionIntoPane}
-                onRatioChange={(splitId, ratio) => {
-                  updateActiveTerminalTree(
-                    updateSplitRatio(
-                      terminalLayout.tree,
-                      splitId,
-                      ratio,
-                    ),
-                  );
-                }}
-              />
+    {workspaceId}
+    {workspaceHostKey}
+    dragScope={surfaceLayout?.dragScope}
+    paneKeyForSession={detailPaneKeyForSession}
+    headerActions={external ? workspaceDockHeaderActions : undefined}
+    sessions={terminalSessions}
+    displayLabels={sessionDisplayLabels}
+    tree={dockTree}
+    activeSessionKey={terminalLayout.activeSessionKey}
+    open={terminalLayout.open}
+    dock={terminalLayout.dock}
+    height={terminalLayout.height}
+    loading={terminalLaunching}
+    disabled={actionsBlocked || !runtimeLive}
+    hostVisible={dockHostVisible}
+    inputActive={
+      external
+        ? (surfaceLayout?.externalInputActive() ?? false)
+        : workspaceContainerInputActive && renderedWorkspaceInputRegion === "terminal"
+    }
+    onInputActivate={() => {
+      activateWorkspaceInputRegion("terminal");
+      selectedSessionKey = terminalLayout.activeSessionKey;
+      if (external) surfaceLayout?.setExternalInputActive(true);
+    }}
+    onInputDeactivate={() => {
+      if (workspaceInputRegion === "terminal") workspaceInputRegion = null;
+      if (external) surfaceLayout?.setExternalInputActive(false);
+    }}
+    onToggle={() => void toggleTerminalPanel()}
+    onNewTerminal={() => void launchTerminalSession()}
+    onSplit={(direction) => void splitTerminal(direction)}
+    onSelect={selectTerminalSession}
+    onClose={(session) => void closeSession(session)}
+    onRename={renameSession}
+    onMoveToWorkflow={moveSessionToWorkflow}
+    readSessionDrag={readDroppedSession}
+    onPromoteSession={promoteSessionToPane}
+    onDock={dockTerminalPanel}
+    onResize={resizeTerminalPanel}
+    onDropSession={moveSessionToTerminal}
+    onSplitSession={splitTerminalSessionIntoPane}
+    onRatioChange={(splitId, ratio) => {
+      updateActiveTerminalTree(updateSplitRatio(terminalLayout.tree, splitId, ratio));
+    }}
+  />
 {/snippet}
 
 <!-- Registered with the surface, which only renders it while the container pane is
@@ -5792,7 +5434,7 @@
   {#if workspace !== null && launcherOverlayAllowed}
     <WorkspaceLauncherOverlay
       open={launcherOpen && interactionVisible}
-      launchTargets={launchTargets}
+      {launchTargets}
       sessions={runtimeSessions}
       displayLabels={sessionDisplayLabels}
       launchingKey={launcherCardLaunchKey}
@@ -5844,7 +5486,9 @@
       size="sm"
       surface="soft"
       tone={status === "mismatch" ? "danger" : status === "unverified" ? "info" : "neutral"}
-      label={status === "mismatch" ? "Check push identity" : status === "unverified" ? "Verify push identity" : "Last push"}
+      label={
+        status === "mismatch" ? "Check push identity" : status === "unverified" ? "Verify push identity" : "Last push"
+      }
       disabled={actionsBlocked}
       onclick={(event) => {
         previouslyFocusedEl = event.currentTarget as HTMLElement;
@@ -5865,11 +5509,7 @@
       tone="neutral"
       label={inlineDockMode === "expanded" ? "Show Details" : "Expand Terminal"}
       disabled={inlineDockMode !== "expanded" && inlineDockExpandBlocked}
-      title={
-        inlineDockMode !== "expanded" && inlineDockExpandBlocked
-          ? "Close the open dialog first."
-          : undefined
-      }
+      title={inlineDockMode !== "expanded" && inlineDockExpandBlocked ? "Close the open dialog first." : undefined}
       onclick={() => inlineDock?.setMode(inlineDockMode === "expanded" ? "split" : "expanded")}
     >
       {#if inlineDockMode === "expanded"}
@@ -5909,9 +5549,9 @@
     target={acpZoomActive ? "ACP" : "terminal"}
     fontSize={acpZoomActive ? acpFontSize : terminalFontSize}
     disabled={actionsBlocked || !terminalSettingsReady || (acpZoomActive ? acpZoomSaving : terminalOptionsSaving)}
-    onDecrease={() => acpZoomActive ? setACPFontSize(acpFontSize - 1) : terminalZoom.decrease()}
-    onIncrease={() => acpZoomActive ? setACPFontSize(acpFontSize + 1) : terminalZoom.increase()}
-    onReset={() => acpZoomActive ? setACPFontSize(DEFAULT_ACP_SETTINGS.font_size) : terminalZoom.reset()}
+    onDecrease={() => (acpZoomActive ? setACPFontSize(acpFontSize - 1) : terminalZoom.decrease())}
+    onIncrease={() => (acpZoomActive ? setACPFontSize(acpFontSize + 1) : terminalZoom.increase())}
+    onReset={() => (acpZoomActive ? setACPFontSize(DEFAULT_ACP_SETTINGS.font_size) : terminalZoom.reset())}
   />
   <TerminalOptionsMenu
     disabled={actionsBlocked || !terminalSettingsReady || terminalZoomSaving}
@@ -5957,7 +5597,7 @@
     {/if}
   {:else if showLaunch}
     <LaunchMenu
-      launchTargets={launchTargets}
+      {launchTargets}
       {launchingKey}
       disabled={actionsBlocked}
       hostVisible={interactionVisible}
@@ -5965,7 +5605,9 @@
       {quickActionBusy}
       onQuickAction={handleQuickAction}
       currentSession={currentQuickActionSession}
-      onQuickActionInSession={(action) => { if (currentQuickActionSession) sendQuickActionToSession(action, currentQuickActionSession); }}
+      onQuickActionInSession={(action) => {
+        if (currentQuickActionSession) sendQuickActionToSession(action, currentQuickActionSession);
+      }}
       onQuickActionDraftInSession={quickActionDraftHandler(currentQuickActionSession)}
       onLaunch={(key) => void handleLaunch(key)}
     />
@@ -5975,17 +5617,23 @@
 <!-- Sits in every related pane's tab strip, so each pane of the workspace can launch,
      run a quick action, and delete without opening the controls popover. -->
 {#snippet workspacePaneActions(leaf: TabbedPanelLeaf | undefined)}
-  {@const launchLeaf = leaf === undefined || leaf.activeTabKey === "workspace"
-    ? undefined
-    : { surface: "detail" as const, id: leaf.id }}
-  {@const paneSession = launchLeaf === undefined
-    ? currentQuickActionSession
-    : quickActionSession(runtimeSessions.find((session) => sessionPaneKeyFor(session) === leaf?.activeTabKey)?.key ?? null)}
+  {@const launchLeaf =
+    leaf === undefined || leaf.activeTabKey === "workspace" ? undefined : { surface: "detail" as const, id: leaf.id }}
+  {@const paneSession =
+    launchLeaf === undefined
+      ? currentQuickActionSession
+      : quickActionSession(
+          runtimeSessions.find((session) => sessionPaneKeyFor(session) === leaf?.activeTabKey)?.key ?? null,
+        )}
   {@render workspaceInfo()}
   <!-- Ready only. A workspace whose setup failed renders its own actions beside the
        Retry in the error panel, which is where the user is already looking, and one
        still being created cannot launch yet. -->
-  {#if workspaceLive && workspace?.status === "ready" && (leaf?.activeTabKey !== "workspace" || soleEmbeddedSessionHostKey !== null || renderedWorkflowTree === null)}
+  {#if
+    workspaceLive &&
+    workspace?.status === "ready" &&
+    (leaf?.activeTabKey !== "workspace" || soleEmbeddedSessionHostKey !== null || renderedWorkflowTree === null)
+  }
     <IconButton
       size="sm"
       tone="neutral"
@@ -6006,7 +5654,9 @@
       {quickActionBusy}
       onQuickAction={(action) => handleQuickAction(action, launchLeaf)}
       currentSession={paneSession}
-      onQuickActionInSession={(action) => { if (paneSession) sendQuickActionToSession(action, paneSession); }}
+      onQuickActionInSession={(action) => {
+        if (paneSession) sendQuickActionToSession(action, paneSession);
+      }}
       onQuickActionDraftInSession={quickActionDraftHandler(paneSession)}
     />
   {/if}
@@ -6340,7 +5990,9 @@
     font-size: var(--font-size-sm);
     font-weight: 500;
     cursor: pointer;
-    transition: background-color 80ms ease, color 80ms ease,
+    transition:
+      background-color 80ms ease,
+      color 80ms ease,
       border-color 80ms ease;
   }
 
@@ -6387,7 +6039,9 @@
     overflow-wrap: anywhere;
   }
 
-  .push-details p { margin: 0 0 var(--space-5); }
+  .push-details p {
+    margin: 0 0 var(--space-5);
+  }
 
   .push-details dl {
     display: grid;
@@ -6396,9 +6050,16 @@
     margin: 0;
   }
 
-  .push-details dt, .push-details dd span { color: var(--text-secondary); }
-  .push-details dd { margin: 0; }
-  .push-details dd span { display: block; }
+  .push-details dt,
+  .push-details dd span {
+    color: var(--text-secondary);
+  }
+  .push-details dd {
+    margin: 0;
+  }
+  .push-details dd span {
+    display: block;
+  }
 
   .workspace-actions {
     display: flex;
@@ -6476,7 +6137,9 @@
     letter-spacing: 0.01em;
     cursor: pointer;
     font-family: inherit;
-    transition: background-color 80ms ease, color 80ms ease;
+    transition:
+      background-color 80ms ease,
+      color 80ms ease;
   }
 
   .panel-toggle-btn + .panel-toggle-btn {
@@ -6504,8 +6167,7 @@
   .panel-toggle-group .panel-toggle-btn.active:disabled {
     background: color-mix(in srgb, var(--text-muted) 28%, var(--bg-surface)) !important;
     color: color-mix(in srgb, var(--text-muted) 80%, var(--text-primary)) !important;
-    box-shadow: inset 0 0 0 1px
-      color-mix(in srgb, var(--text-muted) 35%, var(--border-muted));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-muted) 35%, var(--border-muted));
   }
 
   .terminal-and-sidebar {
@@ -6528,11 +6190,9 @@
     position: absolute;
     inset: 0;
     z-index: 90;
-    border: var(--chrome-border-width) solid
-      color-mix(in srgb, var(--accent-blue) 48%, var(--border-default));
+    border: var(--chrome-border-width) solid color-mix(in srgb, var(--accent-blue) 48%, var(--border-default));
     pointer-events: none;
   }
-
 
   .rename-form {
     display: grid;
@@ -6572,5 +6232,4 @@
     border-color: var(--accent-blue);
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-blue) 22%, transparent);
   }
-
 </style>

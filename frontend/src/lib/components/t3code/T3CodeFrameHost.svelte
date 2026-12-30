@@ -36,7 +36,9 @@
   );
   const ownerKey = $derived(t3CodeFrameOwner());
   const owner = $derived(sessions.find((session) => session.hostKey === ownerKey) ?? null);
-  const slot = $derived(owner !== null && isSessionSlotVisible(owner.hostKey) ? getSessionSlotElement(owner.hostKey) : null);
+  const slot = $derived(
+    owner !== null && isSessionSlotVisible(owner.hostKey) ? getSessionSlotElement(owner.hostKey) : null,
+  );
   const status = $derived(t3CodeFrameStatus());
   const proxyPrefix = $derived(configuredT3CodeBasePath());
 
@@ -208,7 +210,10 @@
     const src = embedSrc();
     if (!recovering && iframeEl && src) {
       recovering = true;
-      console.warn("T3 Code panel failed", "Reopening the chat through /api/t3code/ after an unreadable or unexpected page.");
+      console.warn(
+        "T3 Code panel failed",
+        "Reopening the chat through /api/t3code/ after an unreadable or unexpected page.",
+      );
       setT3CodeFrameStatus("loading");
       iframeEl.src = src;
       return;
@@ -317,12 +322,17 @@
   // in the record, and the user's system clipboard is never touched.
   function insertComment(text: string, source: CommentSource): void {
     const doc = iframeEl?.contentDocument;
-    const form = doc?.querySelector('[data-chat-composer-form]:not([data-side-chat-pane] *)');
-    const input = form?.querySelector<TiptapEditorHTMLElement>('[data-chat-composer-body] [data-testid="composer-editor"]');
+    const form = doc?.querySelector("[data-chat-composer-form]:not([data-side-chat-pane] *)");
+    const input = form?.querySelector<TiptapEditorHTMLElement>(
+      '[data-chat-composer-body] [data-testid="composer-editor"]',
+    );
     const editor = input?.editor;
     if (
-      !owner || doc?.location.pathname !== threadPath(owner) ||
-      !input || !editor?.isEditable || form?.querySelector("[data-pending-user-input-toggle]")
+      !owner ||
+      doc?.location.pathname !== threadPath(owner) ||
+      !input ||
+      !editor?.isEditable ||
+      form?.querySelector("[data-pending-user-input-toggle]")
     ) {
       showFlash("Open the T3 Code message box to add this comment.", { tone: "danger" });
       return;
@@ -352,11 +362,14 @@
     };
     const clipboardData = new DataTransfer();
     clipboardData.setData("text/plain", ` [Comment](t3-context://v1/review-comment/${contextId}) `);
-    clipboardData.setData("web application/x-t3-context-fragment+json", JSON.stringify({
-      version: 1,
-      source: { environmentId: owner.t3codeEnvironmentId, threadId: owner.t3codeThreadId },
-      records: [record],
-    }));
+    clipboardData.setData(
+      "web application/x-t3-context-fragment+json",
+      JSON.stringify({
+        version: 1,
+        source: { environmentId: owner.t3codeEnvironmentId, threadId: owner.t3codeThreadId },
+        records: [record],
+      }),
+    );
 
     // Move Tiptap's own selection so a paste cannot replace selected draft text.
     if (!editor.commands.focus("end") || editor.isActive("codeBlock") || editor.isActive("code")) {
@@ -390,11 +403,14 @@
   let relayedTo: Element | null = null;
 
   function relayFrameFocus(owningSlot: HTMLElement | null = slot): void {
-    const next = iframeEl !== null && document.activeElement === iframeEl ? (owningSlot?.firstElementChild ?? null) : null;
+    const next =
+      iframeEl !== null && document.activeElement === iframeEl ? (owningSlot?.firstElementChild ?? null) : null;
     if (next === relayedTo) return;
     const previous = relayedTo;
     relayedTo = next;
-    previous?.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: next ?? document.activeElement }));
+    previous?.dispatchEvent(
+      new FocusEvent("focusout", { bubbles: true, relatedTarget: next ?? document.activeElement }),
+    );
     next?.dispatchEvent(new FocusEvent("focusin", { bubbles: true, relatedTarget: previous }));
   }
 
@@ -436,7 +452,12 @@
     <iframe
       bind:this={iframeEl}
       {@attach frameAttachment}
-      class={["t3code-shared-frame", shown && "shown", owner?.disabled && "disabled", forgeDragging && "forge-dragging"]}
+      class={[
+        "t3code-shared-frame",
+        shown && "shown",
+        owner?.disabled && "disabled",
+        forgeDragging && "forge-dragging",
+      ]}
       style:left={rect ? `${rect.left}px` : undefined}
       style:top={rect ? `${rect.top}px` : undefined}
       style:width={rect ? `${rect.width}px` : undefined}

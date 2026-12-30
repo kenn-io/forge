@@ -3,17 +3,10 @@
   import { Button, Checkbox, CodeBlock, NumberInput } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import { untrack } from "svelte";
-  import type {
-    MCPSettings as MCPSettingsType,
-    MCPSettingsUpdate,
-    Settings,
-  } from "../../api/types.js";
+  import type { MCPSettings as MCPSettingsType, MCPSettingsUpdate, Settings } from "../../api/types.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { showFlash } from "../../stores/flash.svelte.js";
-  import {
-    SettingsWorkflow,
-    settingsErrorMessage,
-  } from "../../stores/settings-workflow.js";
+  import { SettingsWorkflow, settingsErrorMessage } from "../../stores/settings-workflow.js";
   import RestartSetting from "./RestartSetting.svelte";
 
   interface Props {
@@ -42,7 +35,8 @@
     untrack(() => {
       if (enabledDraft === currentMCP.enabled) enabledDraft = updated.enabled;
       if (portValid && (portDraft ?? 0) === (currentMCP.port ?? 0)) portDraft = updated.port || null;
-      if (diffCacheValid && (diffCacheDraft ?? 0) === (currentMCP.diff_cache_mb ?? 0)) diffCacheDraft = updated.diff_cache_mb || null;
+      if (diffCacheValid && (diffCacheDraft ?? 0) === (currentMCP.diff_cache_mb ?? 0))
+        diffCacheDraft = updated.diff_cache_mb || null;
       currentMCP = updated;
     });
   });
@@ -59,9 +53,7 @@
       parsedPort !== (currentMCP.port ?? 0) ||
       parsedDiffCache !== (currentMCP.diff_cache_mb ?? 0),
   );
-  const canSave = $derived(
-    !saving && !restarting && isDirty && portValid && diffCacheValid,
-  );
+  const canSave = $derived(!saving && !restarting && isDirty && portValid && diffCacheValid);
   const clientConfiguration = $derived.by(() => {
     if (!currentMCP.active_url) return "";
     const server: Record<string, unknown> = {
@@ -117,7 +109,6 @@
       },
     );
   }
-
 </script>
 
 <div class="mcp-settings">
@@ -129,9 +120,7 @@
   >
     <span>
       <span class="field-label">Enable MCP companion</span>
-      <span class="field-help">
-        Expose Forge workflows to local MCP clients over Streamable HTTP.
-      </span>
+      <span class="field-help">Expose Forge workflows to local MCP clients over Streamable HTTP.</span>
     </span>
   </Checkbox>
 
@@ -152,8 +141,7 @@
         ariaLabel="Port"
       />
       <span class="field-help">
-        Leave blank to serve MCP on Forge's own port. Set a port only for a
-        separate loopback listener.
+        Leave blank to serve MCP on Forge's own port. Set a port only for a separate loopback listener.
       </span>
     </label>
 
@@ -179,22 +167,10 @@
   </div>
 
   <div class="settings-actions">
-    <Button
-      size="sm"
-      type="button"
-      onclick={resetDraft}
-      disabled={!isDirty || saving || restarting}
-      label="Reset"
-    >
+    <Button size="sm" type="button" onclick={resetDraft} disabled={!isDirty || saving || restarting} label="Reset">
       <RotateCcwIcon size="14" strokeWidth="2.2" aria-hidden="true" />
     </Button>
-    <Button
-      tone="info"
-      surface="solid"
-      type="button"
-      onclick={save}
-      disabled={!canSave}
-    >
+    <Button tone="info" surface="solid" type="button" onclick={save} disabled={!canSave}>
       {saving ? "Saving..." : "Save MCP companion"}
     </Button>
   </div>
@@ -241,19 +217,15 @@
       />
       {#if currentMCP.active_requires_auth}
         <p class="auth-note">
-          Authentication is required. Set <code>KENN_FORGE_API_TOKEN</code> from
-          the <code>token_path</code> reported by
-          <code>kenn-forge daemon status --json</code>. Forge never displays the
-          bearer token here.
+          Authentication is required. Set <code>KENN_FORGE_API_TOKEN</code> from the <code>token_path</code> reported by
+          <code>kenn-forge daemon status --json</code>. Forge never displays the bearer token here.
         </p>
       {:else}
         <p class="auth-note">This active endpoint does not require authentication.</p>
       {/if}
     </section>
   {:else if currentMCP.enabled && !currentMCP.restart_required}
-    <p class="inactive-note">
-      No active MCP endpoint is reported by this daemon. Restart it and check its logs.
-    </p>
+    <p class="inactive-note">No active MCP endpoint is reported by this daemon. Restart it and check its logs.</p>
   {/if}
 </div>
 
@@ -305,7 +277,6 @@
     gap: 4px;
     min-width: 0;
   }
-
 
   .settings-actions {
     display: flex;

@@ -226,14 +226,11 @@
         emitVisiblePaths(nextTree, activeHost, isVirtualized);
       });
       observerExecution = untrack(() =>
-        runtime.runCommand(
-          Effect.scoped(observeVisiblePaths(nextTree, activeHost, isVirtualized)),
-          {
-            operation: "observe visible file tree rows",
-            safeContext: {},
-            onFailure: () => {},
-          },
-        ),
+        runtime.runCommand(Effect.scoped(observeVisiblePaths(nextTree, activeHost, isVirtualized)), {
+          operation: "observe visible file tree rows",
+          safeContext: {},
+          onFailure: () => {},
+        }),
       );
     }
 

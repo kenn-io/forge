@@ -7,7 +7,14 @@
   import type { DiffReviewDraftComment } from "../../stores/diff-review-draft.svelte.js";
   import { getStores } from "../../context.js";
   import type { AppExecution, AppRuntime } from "../../app/runtime.js";
-  import { followPRDraft, isSendingPRDraft, readPRDraft, sendPRDraft, takePRDraft, writePRDraft } from "../../stores/pr-drafts.svelte.js";
+  import {
+    followPRDraft,
+    isSendingPRDraft,
+    readPRDraft,
+    sendPRDraft,
+    takePRDraft,
+    writePRDraft,
+  } from "../../stores/pr-drafts.svelte.js";
 
   interface Props {
     runtime: AppRuntime;
@@ -41,9 +48,7 @@
     editing = true;
     reportEditState(true);
     focusExecution = runtime.runCommand(
-      Effect.promise(() => tick()).pipe(
-        Effect.andThen(Effect.sync(() => editorElement?.focus())),
-      ),
+      Effect.promise(() => tick()).pipe(Effect.andThen(Effect.sync(() => editorElement?.focus()))),
       {
         operation: "focus inline draft comment",
         safeContext: { commentId: comment.id },
@@ -90,18 +95,22 @@
     }
     const body = draftBody;
     saving = true;
-    void sendPRDraft(draftKey, () => new Promise<void>((resolve, reject) => {
-      diffReviewDraft.editComment(comment, body, {
-        onSuccess: () => {
-          resolve();
-          closeEdit();
-        },
-        onSettled: () => {
-          saving = false;
-          reject(new Error("pending comment save failed"));
-        },
-      });
-    }));
+    void sendPRDraft(
+      draftKey,
+      () =>
+        new Promise<void>((resolve, reject) => {
+          diffReviewDraft.editComment(comment, body, {
+            onSuccess: () => {
+              resolve();
+              closeEdit();
+            },
+            onSettled: () => {
+              saving = false;
+              reject(new Error("pending comment save failed"));
+            },
+          });
+        }),
+    );
   }
 
   function deleteComment(): void {
@@ -124,11 +133,7 @@
   });
 </script>
 
-<div
-  class="inline-draft-comment"
-  data-draft-comment-id={comment.id}
-  tabindex="-1"
->
+<div class="inline-draft-comment" data-draft-comment-id={comment.id} tabindex="-1">
   <div class="draft-comment-header">
     <span class="draft-comment-state">Draft</span>
     <span class="draft-comment-location">{lineLabel(comment)}</span>

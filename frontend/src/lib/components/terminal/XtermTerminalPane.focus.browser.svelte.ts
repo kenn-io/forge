@@ -1,9 +1,12 @@
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 import { Effect } from "effect";
 import { makeAppRuntime, type OwnedAppRuntime } from "../../app/runtime.js";
 import { createSettingsStore } from "../../stores/settings.svelte.js";
 import { STORES_KEY } from "../../context.js";
+import type { WorkspaceDetail } from "./workspace-detail.js";
+import WorkspaceInfo from "./WorkspaceInfo.svelte";
 import XtermTerminalPaneTestHarness from "./XtermTerminalPaneTestHarness.svelte";
 
 const controlledSockets: ControlledWebSocket[] = [];
@@ -63,6 +66,117 @@ describe("XtermTerminalPane focus", () => {
   afterEach(async () => {
     await Effect.runPromise(runtime.disposeEffect);
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    { name: "composing", composing: true, keyCode: 13, authorized: false },
+    { name: "Safari composition confirmation", composing: false, keyCode: 229, authorized: false },
+    { name: "ordinary", composing: false, keyCode: 13, authorized: true },
+  ])(
+    "handles a trusted $name key without granting composition gestures",
+    async ({ composing, keyCode, authorized }) => {
+      vi.stubGlobal("WebSocket", ControlledWebSocket);
+      // Playwright supplies a trusted keydown; vary only the browser's IME fields.
+      vi.spyOn(KeyboardEvent.prototype, "isComposing", "get").mockReturnValue(composing);
+      vi.spyOn(KeyboardEvent.prototype, "keyCode", "get").mockReturnValue(keyCode);
+      const write = vi.spyOn(navigator.clipboard, "write").mockResolvedValue(undefined);
+      const target = document.createElement("div");
+      target.style.width = "600px";
+      target.style.height = "400px";
+      document.body.appendChild(target);
+      const component = mount(XtermTerminalPaneTestHarness, {
+        target,
+        props: { runtime, websocketPath: "/ws/v1/workspaces/ws-1/runtime/sessions/s1/terminal", active: true },
+        context: new Map([[STORES_KEY, { settings: createSettingsStore() }]]),
+      });
+      try {
+        await vi.waitFor(() => {
+          expect(controlledSockets).toHaveLength(1);
+          expect(target.querySelector(".xterm-helper-textarea")).not.toBeNull();
+        });
+        const socket = controlledSockets[0]!;
+        socket.receiveControl(JSON.stringify({ type: "replay_ready" }));
+        // Flush xterm's parser before clearing startup messages.
+        socket.receive("\x1b[?u");
+        await vi.waitFor(() => expect(socket.sentText()).toContain("\x1b[?0u"));
+        target.querySelector<HTMLTextAreaElement>(".xterm-helper-textarea")!.focus();
+        socket.sent.length = 0;
+        const events: boolean[] = [];
+        target.addEventListener("keydown", (event) => events.push(event.isTrusted), { once: true, capture: true });
+        await userEvent.keyboard("{Enter}");
+        expect(events).toEqual([true]);
+        const claims = socket
+          .sentText()
+          .filter((frame) => frame.startsWith("{") && JSON.parse(frame).type === "claim_resize");
+        expect(claims).toHaveLength(authorized ? 1 : 0);
+        expect(write).toHaveBeenCalledTimes(authorized ? 1 : 0);
+        if (authorized) {
+          socket.receive("\x1b]52;c;Y29waWVk\x07");
+          const item = write.mock.calls[0]![0][0]!;
+          const blob = await item.getType("text/plain");
+          expect(await blob.text()).toBe("copied");
+        }
+      } finally {
+        await unmount(component);
+        target.remove();
+      }
+    },
+  );
+
+  it("keeps Escape in a focused terminal while Workspace info is open", async () => {
+    vi.stubGlobal("WebSocket", ControlledWebSocket);
+    const target = document.createElement("div");
+    target.style.cssText = "width: 600px; height: 400px";
+    document.body.appendChild(target);
+    const terminal = mount(XtermTerminalPaneTestHarness, {
+      target,
+      props: { runtime, websocketPath: "/ws/v1/workspaces/ws-1/runtime/sessions/s1/terminal", active: true },
+      context: new Map([[STORES_KEY, { settings: createSettingsStore() }]]),
+    });
+    const info = mount(WorkspaceInfo, {
+      target,
+      props: {
+        workspace: {
+          repo_name: "widgets",
+          item_number: 7,
+          git_head_ref: "topic",
+          worktree_path: "/tmp/worktree",
+        } as WorkspaceDetail,
+      },
+    });
+    try {
+      await vi.waitFor(() => {
+        expect(controlledSockets).toHaveLength(1);
+        expect(target.querySelector(".xterm-helper-textarea")).not.toBeNull();
+      });
+      const socket = controlledSockets[0]!;
+      socket.receiveControl(JSON.stringify({ type: "replay_ready" }));
+      socket.receive("\x1b[?u");
+      await vi.waitFor(() => expect(socket.sentText()).toContain("\x1b[?0u"));
+      const trigger = page.getByRole("button", { name: "Workspace info" });
+      const dialog = page.getByRole("dialog", { name: "Workspace info" });
+      await trigger.click();
+      await expect.element(dialog).toBeVisible();
+
+      // Focus moves without a press, which would close the popover.
+      const input = target.querySelector<HTMLTextAreaElement>(".xterm-helper-textarea")!;
+      input.focus();
+      socket.sent.length = 0;
+      await userEvent.keyboard("{Escape}");
+      await vi.waitFor(() => expect(socket.sentText()).toContain("\x1b"));
+      expect(document.activeElement).toBe(input);
+      await expect.element(dialog).toBeVisible();
+
+      (dialog.element() as HTMLElement).focus();
+      await userEvent.keyboard("{Escape}");
+      await expect.element(dialog).not.toBeInTheDocument();
+      expect(document.activeElement).toBe(trigger.element());
+    } finally {
+      await unmount(info);
+      await unmount(terminal);
+      target.remove();
+    }
   });
 
   it("claims resize authority and uses active terminal keyboard modes for semantic keys", async () => {

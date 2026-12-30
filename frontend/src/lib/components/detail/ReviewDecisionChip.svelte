@@ -3,7 +3,7 @@
   import type { PREvent } from "../../api/types.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import type { AppExecution } from "../../app/runtime.js";
-  import { Chip, type ChipTone } from "@kenn-io/kit-ui";
+  import { Chip, dismissable, type ChipTone } from "@kenn-io/kit-ui";
   import { onDestroy } from "svelte";
 
   const runtime = getAppRuntime();
@@ -20,15 +20,11 @@
   let wrapEl = $state<HTMLDivElement>();
   let focusoutExecution: AppExecution<void, never> | undefined;
 
-  const approvers = $derived.by(() =>
-    approversFromReviewEvents(events ?? []),
-  );
+  const approvers = $derived.by(() => approversFromReviewEvents(events ?? []));
   const normalizedDecision = $derived(normalizeReviewDecision(decision));
   const label = $derived(reviewLabel(normalizedDecision, approvers.length));
   const chipTone = $derived(reviewTone(normalizedDecision));
-  const canExpand = $derived(
-    normalizedDecision === "APPROVED" && approvers.length > 0,
-  );
+  const canExpand = $derived(normalizedDecision === "APPROVED" && approvers.length > 0);
 
   function normalizeReviewDecision(reviewDecision: string): string {
     return reviewDecision.trim().toUpperCase();
@@ -50,19 +46,12 @@
   }
 
   function approversFromReviewEvents(reviewEvents: PREvent[]) {
-    const latestByAuthor = new Map<
-      string,
-      { state: string; createdMs: number; name: string }
-    >();
+    const latestByAuthor = new Map<string, { state: string; createdMs: number; name: string }>();
     for (const event of reviewEvents) {
       const reset = event.EventType === "approval_reset";
       if ((event.EventType !== "review" && !reset) || !event.Author) continue;
       const state = reset ? "DISMISSED" : event.Summary.toUpperCase();
-      if (
-        state !== "APPROVED" &&
-        state !== "CHANGES_REQUESTED" &&
-        state !== "DISMISSED"
-      ) {
+      if (state !== "APPROVED" && state !== "CHANGES_REQUESTED" && state !== "DISMISSED") {
         continue;
       }
       const createdMs = Date.parse(event.CreatedAt);
@@ -86,18 +75,14 @@
     popupOpen = !popupOpen;
   }
 
-  function onKeydown(e: KeyboardEvent): void {
-    if (popupOpen && e.key === "Escape") {
-      closePopup();
-    }
-  }
-
-  function onDocumentMousedown(e: MouseEvent): void {
-    if (!popupOpen) return;
-    const target = e.target;
-    if (!(target instanceof Node)) return;
-    if (!wrapEl?.contains(target)) closePopup();
-  }
+  $effect(() => {
+    if (!popupOpen || !canExpand) return;
+    return dismissable({
+      owners: () => [wrapEl],
+      dismiss: closePopup,
+      escapeFocus: () => wrapEl?.querySelector("button"),
+    });
+  });
 
   function onFocusout(): void {
     focusoutExecution?.interrupt();
@@ -115,16 +100,10 @@
   onDestroy(() => focusoutExecution?.interrupt());
 </script>
 
-<svelte:window onkeydown={onKeydown} />
-<svelte:document onmousedown={onDocumentMousedown} />
-
 {#if canExpand}
-  <div
-    class="approval-chip-wrap"
-    bind:this={wrapEl}
-    onfocusout={onFocusout}
-  >
-    <Chip size="sm"
+  <div class="approval-chip-wrap" bind:this={wrapEl} onfocusout={onFocusout}>
+    <Chip
+      size="sm"
       tone={chipTone}
       interactive
       expanded={popupOpen}

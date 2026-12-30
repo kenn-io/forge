@@ -7,18 +7,37 @@
   import { preserveContentScroll, type ContentScrollPositions } from "./chat-content-scroll.js";
   import type { ChatMessage } from "./chat-types.js";
 
-  let { message, id, contentScroll, rawInputOpen, rawOutputOpen, onRawToggle, fullPaths = false }: {
-    message: ChatMessage; id: string; contentScroll: ContentScrollPositions; rawInputOpen: boolean; rawOutputOpen: boolean;
+  let {
+    message,
+    id,
+    contentScroll,
+    rawInputOpen,
+    rawOutputOpen,
+    onRawToggle,
+    fullPaths = false,
+  }: {
+    message: ChatMessage;
+    id: string;
+    contentScroll: ContentScrollPositions;
+    rawInputOpen: boolean;
+    rawOutputOpen: boolean;
     onRawToggle: (field: "input" | "output", open: boolean) => void;
     fullPaths?: boolean;
   } = $props();
 
   // Image and app outputs are already visible below the tool group.
-  const content = $derived((message.toolContent ?? []).filter((item) => !item.content || (!isInlineMediaContent(item.content) && !decodeAppDescriptor(item.content))));
-  const diffPaths = $derived(new Set(content.flatMap((item) => (item.type === "diff" && item.path ? [item.path] : []))));
+  const content = $derived(
+    (message.toolContent ?? []).filter(
+      (item) => !item.content || (!isInlineMediaContent(item.content) && !decodeAppDescriptor(item.content)),
+    ),
+  );
+  const diffPaths = $derived(
+    new Set(content.flatMap((item) => (item.type === "diff" && item.path ? [item.path] : []))),
+  );
   // A location a diff already names adds nothing; its line number moves into the diff caption.
   const locations = $derived((message.locations ?? []).filter((location) => !diffPaths.has(location.path)));
-  const diffLine = (path: string | null | undefined) => message.locations?.find((location) => location.path === path)?.line;
+  const diffLine = (path: string | null | undefined) =>
+    message.locations?.find((location) => location.path === path)?.line;
 
   // Agents report absolute paths; the last segments identify the file and the
   // full path stays available on hover. Windows agents use backslashes.
@@ -40,7 +59,11 @@
   {#if locations.length}
     <ul class="locations" aria-label="Locations">
       {#each locations as location, index (index)}
-        <li><code title={location.path}>{shortPath(location.path)}{location.line != null ? `:${location.line}` : ""}</code></li>
+        <li>
+          <code title={location.path}>
+            {shortPath(location.path)}{location.line != null ? `:${location.line}` : ""}
+          </code>
+        </li>
       {/each}
     </ul>
   {/if}
@@ -48,13 +71,27 @@
     {#if item.type === "diff"}
       {@const line = diffLine(item.path)}
       <figure class="diff">
-        <figcaption><code title={item.path ?? undefined}>{shortPath(item.path)}{line != null ? `:${line}` : ""}</code>{item.kind === "delete" ? " · deleted" : item.oldText == null ? " · new file" : ""}</figcaption>
-        <ol aria-label={`Changes to ${item.path ?? "file"}`} {@attach preserveContentScroll(contentScroll, message.id, ["diff", item.path ?? "", index])} {@attach overlayScrollbars({ axis: "both" })}>
+        <figcaption>
+          <code title={item.path ?? undefined}>
+            {shortPath(item.path)}{line != null ? `:${line}` : ""}
+          </code>{item.kind === "delete" ? " · deleted" : item.oldText == null ? " · new file" : ""}
+        </figcaption>
+        <ol
+          aria-label={`Changes to ${item.path ?? "file"}`}
+          {@attach preserveContentScroll(contentScroll, message.id, ["diff", item.path ?? "", index])}
+          {@attach overlayScrollbars({ axis: "both" })}
+        >
           {#each lineDiff(item.oldText, item.newText) as line, lineIndex (lineIndex)}
             {#if line.kind === "gap"}
               <li class="gap" aria-label="Unchanged lines hidden">…</li>
             {:else}
-              <li class={line.kind}><span class="sign" aria-hidden="true">{line.kind === "added" ? "+" : line.kind === "removed" ? "-" : " "}</span><span class="kit-sr-only">{line.kind === "added" ? "Added: " : line.kind === "removed" ? "Removed: " : ""}</span>{line.text}</li>
+              <li class={line.kind}>
+                <span class="sign" aria-hidden="true">
+                  {line.kind === "added" ? "+" : line.kind === "removed" ? "-" : " "}
+                </span><span class="kit-sr-only">
+                  {line.kind === "added" ? "Added: " : line.kind === "removed" ? "Removed: " : ""}
+                </span>{line.text}
+              </li>
             {/if}
           {/each}
         </ol>
@@ -68,22 +105,52 @@
       {#if item.output}
         <figure class="terminal-output">
           <figcaption><Terminal size={12} aria-hidden="true" />Output{@render exit(item.exitCode)}</figcaption>
-          <pre aria-label="Command output" {@attach preserveContentScroll(contentScroll, message.id, ["terminal", item.terminalId ?? "", index])} {@attach overlayScrollbars({ axis: "both" })}>{stripAnsi(item.output)}</pre>
+          <pre
+            aria-label="Command output"
+            {@attach preserveContentScroll(contentScroll, message.id, ["terminal", item.terminalId ?? "", index])}
+            {@attach overlayScrollbars({ axis: "both" })}
+            >{stripAnsi(item.output)}</pre>
         </figure>
       {:else if item.exitCode != null}
         <span class="terminal"><Terminal size={12} aria-hidden="true" />No output{@render exit(item.exitCode)}</span>
       {/if}
     {:else if item.content?.type === "text"}
-      <pre class="output" {@attach preserveContentScroll(contentScroll, message.id, ["content", index])} {@attach overlayScrollbars({ axis: "both" })}>{item.content.text ?? ""}</pre>
+      <pre
+        class="output"
+        {@attach preserveContentScroll(contentScroll, message.id, ["content", index])}
+        {@attach overlayScrollbars({ axis: "both" })}
+        >{item.content.text ?? ""}</pre>
     {:else if item.content}
       <ChatContentBlock content={item.content} />
     {/if}
   {/each}
   {#if message.rawInput}
-    <Disclosure variant="plain" class="raw" title="Raw input" open={rawInputOpen} ontoggle={(open) => onRawToggle("input", open)}><pre {@attach preserveContentScroll(contentScroll, message.id, ["raw-input"])} {@attach overlayScrollbars({ axis: "both" })}>{message.rawInput}</pre></Disclosure>
+    <Disclosure
+      variant="plain"
+      class="raw"
+      title="Raw input"
+      open={rawInputOpen}
+      ontoggle={(open) => onRawToggle("input", open)}
+    >
+      <pre
+        {@attach preserveContentScroll(contentScroll, message.id, ["raw-input"])}
+        {@attach overlayScrollbars({ axis: "both" })}
+        >{message.rawInput}</pre>
+    </Disclosure>
   {/if}
   {#if message.rawOutput}
-    <Disclosure variant="plain" class="raw" title="Raw output" open={rawOutputOpen} ontoggle={(open) => onRawToggle("output", open)}><pre {@attach preserveContentScroll(contentScroll, message.id, ["raw-output"])} {@attach overlayScrollbars({ axis: "both" })}>{message.rawOutput}</pre></Disclosure>
+    <Disclosure
+      variant="plain"
+      class="raw"
+      title="Raw output"
+      open={rawOutputOpen}
+      ontoggle={(open) => onRawToggle("output", open)}
+    >
+      <pre
+        {@attach preserveContentScroll(contentScroll, message.id, ["raw-output"])}
+        {@attach overlayScrollbars({ axis: "both" })}
+        >{message.rawOutput}</pre>
+    </Disclosure>
   {/if}
 </div>
 

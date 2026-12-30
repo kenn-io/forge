@@ -5,7 +5,11 @@
   import { setMobileNavMenuContext } from "../mobile/mobile-nav-menu.js";
   import UserListEditor from "./UserListEditor.svelte";
 
-  const { runtime, editorProps, phoneShell = false }: {
+  const {
+    runtime,
+    editorProps,
+    phoneShell = false,
+  }: {
     runtime: AppRuntime;
     editorProps: ComponentProps<typeof UserListEditor>;
     phoneShell?: boolean;

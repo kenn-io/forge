@@ -1,5 +1,6 @@
 <script lang="ts">
   import { mountTerminalPopover } from "./terminal-popover.js";
+  import { escapeLayer } from "@kenn-io/kit-ui";
   import type { LaunchTarget, QuickAction } from "../../api/types.js";
   import PlayIcon from "@lucide/svelte/icons/play";
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
@@ -83,49 +84,38 @@
       }
       open = null;
     }
-    function onKeydown(ev: KeyboardEvent): void {
-      if (ev.key === "Escape") {
-        rootEl?.querySelector<HTMLButtonElement>('[aria-expanded="true"]')?.focus();
-        open = null;
-      }
-    }
+    const removeLayer = escapeLayer(() => {
+      rootEl?.querySelector<HTMLButtonElement>('[aria-expanded="true"]')?.focus();
+      open = null;
+    }, panelEl);
+    // Captured on pointerdown: xterm stops some mousedown events, such as a
+    // Shift-press in a terminal that tracks the mouse.
     window.addEventListener("pointerdown", onPointerDown, true);
-    window.addEventListener("keydown", onKeydown);
     return () => {
+      removeLayer();
       window.removeEventListener("pointerdown", onPointerDown, true);
-      window.removeEventListener("keydown", onKeydown);
     };
   });
 </script>
 
 <div class="launch-menu" bind:this={rootEl}>
   {#if showLaunch}
-  <button
-    class="launch-trigger"
-    type="button"
-    title="Launch in this pane"
-    aria-label="Launch"
-    aria-haspopup="true"
-    aria-expanded={open === "launch"}
-    disabled={disabled}
-    onclick={() => {
-      if (disabled) return;
-      open = open === "launch" ? null : "launch";
-    }}
-  >
-    <PlayIcon
-      class="launch-trigger-icon"
-      size="11"
-      strokeWidth="2.5"
-      aria-hidden="true"
-    />
-    <ChevronDownIcon
-      class="launch-trigger-chevron"
-      size="12"
-      strokeWidth="2"
-      aria-hidden="true"
-    />
-  </button>
+    <button
+      class="launch-trigger"
+      type="button"
+      title="Launch in this pane"
+      aria-label="Launch"
+      aria-haspopup="true"
+      aria-expanded={open === "launch"}
+      {disabled}
+      onclick={() => {
+        if (disabled) return;
+        open = open === "launch" ? null : "launch";
+      }}
+    >
+      <PlayIcon class="launch-trigger-icon" size="11" strokeWidth="2.5" aria-hidden="true" />
+      <ChevronDownIcon class="launch-trigger-chevron" size="12" strokeWidth="2" aria-hidden="true" />
+    </button>
   {/if}
   {#if sortedQuickActions.length > 0 && onQuickAction}
     <button
@@ -136,7 +126,9 @@
       aria-haspopup="dialog"
       aria-expanded={open === "quick"}
       disabled={disabled || (quickActionBusy && !canSendToSession)}
-      onclick={() => { open = open === "quick" ? null : "quick"; }}
+      onclick={() => {
+        open = open === "quick" ? null : "quick";
+      }}
     >
       <ZapIcon size="13" strokeWidth="2.2" aria-hidden="true" />
     </button>
@@ -163,10 +155,24 @@
             <button
               class="launch-option"
               disabled={disabled || quickActionBusy || !target?.available || launchingKey === action.agent}
-              title={!target ? `Agent "${action.agent}" is not configured` : !target.available ? target.disabled_reason || `Agent "${action.agent}" is not available` : action.prompt}
-              onclick={() => { open = null; onQuickAction?.(action); }}
+              title={
+                !target
+                  ? `Agent "${action.agent}" is not configured`
+                  : !target.available
+                    ? target.disabled_reason || `Agent "${action.agent}" is not available`
+                    : action.prompt
+              }
+              onclick={() => {
+                open = null;
+                onQuickAction?.(action);
+              }}
             >
-              <LaunchTargetName target={{ kind: "agent", key: action.agent }} label={action.label} iconSize={13} fallbackIcon />
+              <LaunchTargetName
+                target={{ kind: "agent", key: action.agent }}
+                label={action.label}
+                iconSize={13}
+                fallbackIcon
+              />
               <span class="quick-action-agent">{agentLabel}</span>
             </button>
             {#if canSendToSession && currentSession && onQuickActionInSession}
@@ -177,12 +183,17 @@
                   <button
                     class="send-to-session draft-in-session"
                     type="button"
-                    disabled={disabled}
-                    aria-label={shared
-                      ? `Edit ${action.label} (${agentLabel}) in ${currentSession.label}`
-                      : `Edit ${action.label} in ${currentSession.label}`}
+                    {disabled}
+                    aria-label={
+                      shared
+                        ? `Edit ${action.label} (${agentLabel}) in ${currentSession.label}`
+                        : `Edit ${action.label} in ${currentSession.label}`
+                    }
                     title={`Put in ${currentSession.label}'s message box to edit before sending`}
-                    onclick={() => { open = null; onQuickActionDraftInSession(action); }}
+                    onclick={() => {
+                      open = null;
+                      onQuickActionDraftInSession(action);
+                    }}
                   >
                     <PencilIcon size="12" strokeWidth="2.2" aria-hidden="true" />
                   </button>
@@ -190,12 +201,17 @@
                 <button
                   class="send-to-session"
                   type="button"
-                  disabled={disabled}
-                  aria-label={shared
-                    ? `Send ${action.label} (${agentLabel}) to ${currentSession.label}`
-                    : `Send ${action.label} to ${currentSession.label}`}
+                  {disabled}
+                  aria-label={
+                    shared
+                      ? `Send ${action.label} (${agentLabel}) to ${currentSession.label}`
+                      : `Send ${action.label} to ${currentSession.label}`
+                  }
                   title={`Send to ${currentSession.label}, open in this pane`}
-                  onclick={() => { open = null; onQuickActionInSession(action); }}
+                  onclick={() => {
+                    open = null;
+                    onQuickActionInSession(action);
+                  }}
                 >
                   <SendIcon size="12" strokeWidth="2.2" aria-hidden="true" />
                 </button>
@@ -247,7 +263,9 @@
     font-weight: 600;
     letter-spacing: 0.01em;
     cursor: pointer;
-    transition: background-color 80ms ease, border-color 80ms ease;
+    transition:
+      background-color 80ms ease,
+      border-color 80ms ease;
   }
 
   .launch-trigger:hover {
@@ -365,7 +383,11 @@
     color: var(--text-muted);
     cursor: pointer;
     opacity: 0;
-    transition: opacity 80ms ease, background-color 80ms ease, border-color 80ms ease, color 80ms ease;
+    transition:
+      opacity 80ms ease,
+      background-color 80ms ease,
+      border-color 80ms ease,
+      color 80ms ease;
   }
 
   /* Not :focus-within: opening the menu focuses its first row, which would
@@ -415,5 +437,4 @@
   .launch-option :global(.launch-target-label) {
     font-weight: 500;
   }
-
 </style>

@@ -43,10 +43,7 @@
           {/if}
         </button>
       {:else}
-        <div
-          class={["repo-metric", `repo-metric--${metric.tone ?? "neutral"}`]}
-          title={metric.title}
-        >
+        <div class={["repo-metric", `repo-metric--${metric.tone ?? "neutral"}`]} title={metric.title}>
           <span class="repo-metric__value">{metric.value}</span>
           <span class="repo-metric__label">{metric.label}</span>
           {#if metric.detail}

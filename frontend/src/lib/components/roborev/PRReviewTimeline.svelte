@@ -1,7 +1,16 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
-  import { Button, Chip, EmptyState, IconButton, overlayScrollbars, Spinner, formatRelativeTime, type ChipTone } from "@kenn-io/kit-ui";
+  import {
+    Button,
+    Chip,
+    EmptyState,
+    IconButton,
+    overlayScrollbars,
+    Spinner,
+    formatRelativeTime,
+    type ChipTone,
+  } from "@kenn-io/kit-ui";
   import type { PREvent } from "../../api/types.js";
   import type { PRRoborevTimeline } from "../../stores/roborev/pr-timeline.svelte.js";
   import { localDateTimeLabel } from "../../utils/time.js";
@@ -91,7 +100,9 @@
 
   {#if entries.length === 0}
     {#if loading}
-      <div class="roborev-timeline__loading"><Spinner size={14} label="Loading Roborev reviews" /> Loading reviews...</div>
+      <div class="roborev-timeline__loading">
+        <Spinner size={14} label="Loading Roborev reviews" /> Loading reviews...
+      </div>
     {:else if loadError}
       <EmptyState title={loadError} role="status">
         <Button size="sm" onclick={() => timeline.reload()}>Retry</Button>
@@ -103,7 +114,11 @@
         <Button size="sm" onclick={() => timeline.reload()}>Retry</Button>
       </EmptyState>
     {:else if unavailable === "untracked"}
-      <EmptyState title="No Roborev reviews" description="Roborev does not track this workspace's repository." role="status" />
+      <EmptyState
+        title="No Roborev reviews"
+        description="Roborev does not track this workspace's repository."
+        role="status"
+      />
     {:else}
       <EmptyState title="No Roborev reviews" role="status" />
     {/if}

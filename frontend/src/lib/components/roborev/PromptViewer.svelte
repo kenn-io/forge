@@ -8,14 +8,9 @@
   {#if stores.roborevReview?.getPrompt()}
     <pre class="prompt-text">{stores.roborevReview.getPrompt()}</pre>
   {:else if stores.roborevReview?.getError()}
-    <LoadError
-      {...stores.roborevReview.getError()!}
-      onretry={() => stores.roborevReview?.retryLoad()}
-    />
+    <LoadError {...stores.roborevReview.getError()!} onretry={() => stores.roborevReview?.retryLoad()} />
   {:else}
-    <div class="prompt-empty">
-      No prompt available.
-    </div>
+    <div class="prompt-empty">No prompt available.</div>
   {/if}
 </div>
 

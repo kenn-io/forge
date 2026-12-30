@@ -4,7 +4,10 @@
   import { setAppRuntime } from "../../app/runtime-context.js";
   import StackStatus from "./StackStatus.svelte";
 
-  const { runtime, stackProps }: {
+  const {
+    runtime,
+    stackProps,
+  }: {
     runtime: AppRuntime;
     stackProps: ComponentProps<typeof StackStatus>;
   } = $props();

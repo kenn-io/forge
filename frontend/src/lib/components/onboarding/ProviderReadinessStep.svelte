@@ -27,11 +27,24 @@
     /** The step's own next action, placed before the coding-agent prompt. */
     children?: Snippet;
   }
-  let { tooling, retrying, retryError, onCheckAgain, onContinueGitHub, onChooseRepositories, hub, hubResolved, busy, children }: Props = $props();
+  let {
+    tooling,
+    retrying,
+    retryError,
+    onCheckAgain,
+    onContinueGitHub,
+    onChooseRepositories,
+    hub,
+    hubResolved,
+    busy,
+    children,
+  }: Props = $props();
   let expanded = $state("");
   let showOther = $state<boolean | null>(null);
   let accountsLoaded = $state(false);
-  let connected = $state<Record<string, { kind: string; host: string; login: string; ready: boolean; credential: boolean; reason?: string }>>({});
+  let connected = $state<
+    Record<string, { kind: string; host: string; login: string; ready: boolean; credential: boolean; reason?: string }>
+  >({});
   let restartRequired = $state(false);
   let restartGitHub = $state(false);
   let accountsVersion = 0;
@@ -40,14 +53,23 @@
   const githubReady = $derived(
     !tokenFailed && (ghReady || Object.values(connected).some((account) => account.kind === "github" && account.ready)),
   );
-  const enterpriseHost = $derived(tooling?.gh?.host && tooling.gh.host.toLowerCase() !== "github.com" ? tooling.gh.host : "");
+  const enterpriseHost = $derived(
+    tooling?.gh?.host && tooling.gh.host.toLowerCase() !== "github.com" ? tooling.gh.host : "",
+  );
   const providers = repoImportProviders.filter((provider) => provider.id !== "bitbucket");
   const otherReady = $derived(Object.values(connected).some((account) => account.kind !== "github" && account.ready));
   // A selected GitHub token decides readiness, so gh state says nothing then.
   // A spoke's hub owns its accounts, so this node's CLIs cannot connect them.
   function cliStatus(provider: string): string {
     if (hub) return "";
-    const cli = provider === "github" ? (tooling?.github_token?.source ? undefined : tooling?.gh) : provider === "gitlab" ? tooling?.glab : undefined;
+    const cli =
+      provider === "github"
+        ? tooling?.github_token?.source
+          ? undefined
+          : tooling?.gh
+        : provider === "gitlab"
+          ? tooling?.glab
+          : undefined;
     if (!cli) return "";
     const name = provider === "github" ? "GitHub CLI (gh)" : "GitLab CLI (glab)";
     if (!cli.available) return `${name} not installed`;
@@ -55,13 +77,18 @@
   }
   function refreshAccounts(): void {
     const version = ++accountsVersion;
-    void listAccounts().then(({ accounts }) => {
-      if (version !== accountsVersion) return;
-      for (const account of accounts) {
-        const key = `${account.kind}/${account.host}`;
-        connected[key] = { ...account, login: connected[key]?.login || "" };
-      }
-    }).catch(() => {}).finally(() => { accountsLoaded = true; });
+    void listAccounts()
+      .then(({ accounts }) => {
+        if (version !== accountsVersion) return;
+        for (const account of accounts) {
+          const key = `${account.kind}/${account.host}`;
+          connected[key] = { ...account, login: connected[key]?.login || "" };
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        accountsLoaded = true;
+      });
   }
   onMount(refreshAccounts);
 </script>
@@ -71,7 +98,15 @@
     {#each providers as provider (provider.id)}
       {#if provider.id === "gitlab"}
         <div role="listitem">
-          <button class="other-row" type="button" disabled={busy} aria-expanded={showOther ?? otherReady} onclick={() => { showOther = !(showOther ?? otherReady); }}>
+          <button
+            class="other-row"
+            type="button"
+            disabled={busy}
+            aria-expanded={showOther ?? otherReady}
+            onclick={() => {
+              showOther = !(showOther ?? otherReady);
+            }}
+          >
             <GlobeIcon size={20} /><strong>GitLab, Forgejo, or Gitea</strong><ChevronRightIcon size={16} />
           </button>
         </div>
@@ -85,42 +120,136 @@
           <ProviderIcon provider={provider.id} size={20} />
           <div class="provider-copy">
             <div class="provider-text">
-              <div class="provider-title"><strong>{provider.label}</strong>{#if ready}<span class="provider-status provider-status--ready">Ready</span>{/if}</div>
+              <div class="provider-title">
+                <strong>{provider.label}</strong>{#if ready}
+                  <span class="provider-status provider-status--ready">Ready</span>
+                {/if}
+              </div>
               {#if provider.id === "github"}<span>Adds pull requests and reviews for these repositories</span>{/if}
               {#if !ready && cliStatus(provider.id)}<span>{cliStatus(provider.id)}</span>{/if}
             </div>
-            {#if provider.id === "github" && ghReady}<Button disabled={busy} onclick={onContinueGitHub}>Continue with GitHub</Button>{/if}
+            {#if provider.id === "github" && ghReady}
+              <Button disabled={busy} onclick={onContinueGitHub}>Continue with GitHub</Button>
+            {/if}
             {#each accounts.filter((account) => account.ready) as account (account.host)}
-              <div class="account-actions"><span>{account.host}{account.login ? ` · @${account.login}` : ""}</span><Button disabled={busy} onclick={() => onChooseRepositories(provider.id, account.host)}>Choose repositories</Button></div>
+              <div class="account-actions">
+                <span>{account.host}{account.login ? ` · @${account.login}` : ""}</span><Button
+                  disabled={busy}
+                  onclick={() => onChooseRepositories(provider.id, account.host)}
+                >
+                  Choose repositories
+                </Button>
+              </div>
             {/each}
             {#if expanded === provider.id}
-              {#if provider.id === "github" && tokenFailed}<span class="enterprise-hint">The configured GitHub token could not be verified. Check connectivity and try again. If GitHub rejects the token, correct or remove it and restart Forge.</span>
-              {:else if provider.id === "github" && enterpriseHost && !tooling?.gh?.authenticated && !accounts.some((account) => account.ready && account.host.toLowerCase() === enterpriseHost.toLowerCase())}
-                <span class="enterprise-hint">For {enterpriseHost}, {tooling?.gh?.available ? "run this command, then check again" : "install GitHub CLI, run this command, then check again"}:</span>
-                <CopyCommand command={`gh auth login --hostname ${enterpriseHost}`} label="GitHub CLI sign-in command" />
+              {#if provider.id === "github" && tokenFailed}
+                <span class="enterprise-hint">
+                  The configured GitHub token could not be verified. Check connectivity and try again. If GitHub rejects
+                  the token, correct or remove it and restart Forge.
+                </span>
+              {:else if
+                provider.id === "github" &&
+                enterpriseHost &&
+                !tooling?.gh?.authenticated &&
+                !accounts.some(
+                  (account) => account.ready && account.host.toLowerCase() === enterpriseHost.toLowerCase(),
+                )
+              }
+                <span class="enterprise-hint">
+                  For {enterpriseHost},
+                  {tooling?.gh?.available
+                    ? "run this command, then check again"
+                    : "install GitHub CLI, run this command, then check again"}:
+                </span>
+                <CopyCommand
+                  command={`gh auth login --hostname ${enterpriseHost}`}
+                  label="GitHub CLI sign-in command"
+                />
               {/if}
-              {#each accounts.filter((account) => !account.ready && (account.reason || account.credential)) as account (account.host)}<span class="enterprise-hint">{account.host} is unavailable{account.reason ? `: ${account.reason}` : ""}.</span>{/each}
-              {#if canConnect}<ProviderConnect provider={provider.id} {...(hasCredential ? { initialHost: "" } : {})} existingHosts={accounts.map((account) => account.host)} onCancel={() => { expanded = ""; }} onConnected={(host, login, restart) => {
-                accountsVersion++;
-                connected[`${provider.id}/${host}`] = { kind: provider.id, host, login, ready: restart ? (connected[`${provider.id}/${host}`]?.ready ?? false) : true, credential: true };
-                restartRequired ||= restart;
-                restartGitHub ||= restart && provider.id === "github";
-                if (!restart && provider.id !== "github") expanded = "";
-                if (provider.id === "github" && !restart) onCheckAgain();
-              }} />{/if}
+              {#each
+                accounts.filter(
+                  (account) => !account.ready && (account.reason || account.credential),
+                ) as account (account.host)
+              }
+                <span class="enterprise-hint">
+                  {account.host} is unavailable{account.reason ? `: ${account.reason}` : ""}.
+                </span>
+              {/each}
+              {#if canConnect}
+                <ProviderConnect
+                  provider={provider.id}
+                  {...hasCredential ? { initialHost: "" } : {}}
+                  existingHosts={accounts.map((account) => account.host)}
+                  onCancel={() => {
+                    expanded = "";
+                  }}
+                  onConnected={(host, login, restart) => {
+                    accountsVersion++;
+                    connected[`${provider.id}/${host}`] = {
+                      kind: provider.id,
+                      host,
+                      login,
+                      ready: restart ? (connected[`${provider.id}/${host}`]?.ready ?? false) : true,
+                      credential: true,
+                    };
+                    restartRequired ||= restart;
+                    restartGitHub ||= restart && provider.id === "github";
+                    if (!restart && provider.id !== "github") expanded = "";
+                    if (provider.id === "github" && !restart) onCheckAgain();
+                  }}
+                />
+              {/if}
               {#if retryError}<p role="alert">{retryError}</p>{/if}
-              <div class="readiness-actions"><Button disabled={busy || retrying} onclick={() => { refreshAccounts(); onCheckAgain(); }}>Check again</Button>{#if hub}<HubAccountsLink {hub} />{/if}</div>
+              <div class="readiness-actions">
+                <Button
+                  disabled={busy || retrying}
+                  onclick={() => {
+                    refreshAccounts();
+                    onCheckAgain();
+                  }}
+                >
+                  Check again
+                </Button>{#if hub}<HubAccountsLink {hub} />{/if}
+              </div>
             {:else if canConnect}
-              <div class="connect-action"><Button disabled={busy} onclick={() => { expanded = provider.id; }}>{hasCredential && ready ? "Add host" : provider.id === "github" ? "Connect with a token" : "Connect"}</Button></div>
+              <div class="connect-action">
+                <Button
+                  disabled={busy}
+                  onclick={() => {
+                    expanded = provider.id;
+                  }}
+                >
+                  {hasCredential && ready ? "Add host" : provider.id === "github" ? "Connect with a token" : "Connect"}
+                </Button>
+              </div>
             {:else if !ready || hub || (provider.id === "github" && enterpriseHost)}
-              <Button disabled={busy} onclick={() => { expanded = provider.id; }}>Details</Button>
+              <Button
+                disabled={busy}
+                onclick={() => {
+                  expanded = provider.id;
+                }}
+              >
+                Details
+              </Button>
             {/if}
           </div>
         </div>
       {/if}
     {/each}
   </div>
-  {#if restartRequired}<RestartSetting onRestarted={() => { const github = restartGitHub; restartRequired = false; restartGitHub = false; refreshAccounts(); if (github) onCheckAgain(); }}>Restart Forge to use this token.</RestartSetting>{/if}
+  {#if restartRequired}
+    <RestartSetting
+      onRestarted={() => {
+        const github = restartGitHub;
+        restartRequired = false;
+        restartGitHub = false;
+        refreshAccounts();
+        if (github) onCheckAgain();
+      }}
+    >
+      Restart Forge to use this token.
+    </RestartSetting>
+  {/if}
   {@render children?.()}
   {#if tooling && accountsLoaded && hubResolved && !hub && !githubReady && !otherReady}<AgentSetupHelp />{/if}
 </div>
@@ -153,11 +282,33 @@
     border-bottom: 0;
   }
 
-  .other-row { width: 100%; display: flex; align-items: center; gap: var(--space-4); padding: var(--space-5); border: 0; border-top: 1px solid var(--border-muted); background: transparent; color: var(--text-primary); font: inherit; text-align: left; cursor: pointer; }
-  .other-row :global(svg) { color: var(--text-muted); }
-  .other-row :global(svg:last-child) { margin-left: auto; }
-  .other-row[aria-expanded="true"] :global(svg:last-child) { transform: rotate(90deg); }
-  .other-row:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+  .other-row {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+    padding: var(--space-5);
+    border: 0;
+    border-top: 1px solid var(--border-muted);
+    background: transparent;
+    color: var(--text-primary);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .other-row :global(svg) {
+    color: var(--text-muted);
+  }
+  .other-row :global(svg:last-child) {
+    margin-left: auto;
+  }
+  .other-row[aria-expanded="true"] :global(svg:last-child) {
+    transform: rotate(90deg);
+  }
+  .other-row:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: -2px;
+  }
 
   .provider-copy {
     min-width: 0;
@@ -165,8 +316,13 @@
     justify-items: start;
     gap: var(--space-2);
   }
-  .provider-copy > span { color: var(--text-muted); font-size: var(--font-size-sm); }
-  .provider-copy > :global(.kit-copy-command) { font-size: var(--font-size-sm); }
+  .provider-copy > span {
+    color: var(--text-muted);
+    font-size: var(--font-size-sm);
+  }
+  .provider-copy > :global(.kit-copy-command) {
+    font-size: var(--font-size-sm);
+  }
 
   .provider-text {
     min-width: 0;
@@ -174,11 +330,23 @@
     display: grid;
     gap: var(--space-2);
   }
-  .provider-text > span { color: var(--text-muted); font-size: var(--font-size-sm); }
+  .provider-text > span {
+    color: var(--text-muted);
+    font-size: var(--font-size-sm);
+  }
 
-  .provider-copy:has(> .connect-action) { grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-4); }
-  .provider-copy:has(> .connect-action) > * { grid-column: 1; }
-  .provider-copy > .connect-action { grid-column: 2; grid-row: 1; align-self: center; }
+  .provider-copy:has(> .connect-action) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: var(--space-4);
+  }
+  .provider-copy:has(> .connect-action) > * {
+    grid-column: 1;
+  }
+  .provider-copy > .connect-action {
+    grid-column: 2;
+    grid-row: 1;
+    align-self: center;
+  }
 
   .provider-title {
     min-width: 0;
@@ -250,7 +418,12 @@
       flex-direction: column;
     }
 
-    .provider-copy:has(> .connect-action) { grid-template-columns: minmax(0, 1fr); }
-    .provider-copy > .connect-action { grid-column: 1; grid-row: auto; }
+    .provider-copy:has(> .connect-action) {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .provider-copy > .connect-action {
+      grid-column: 1;
+      grid-row: auto;
+    }
   }
 </style>

@@ -89,9 +89,11 @@
         appRuntime.runCommand(
           Effect.promise(() => tick()).pipe(
             Effect.andThen(nextAnimationFrame),
-            Effect.andThen(Effect.sync(() => {
-              ownsFocus = false;
-            })),
+            Effect.andThen(
+              Effect.sync(() => {
+                ownsFocus = false;
+              }),
+            ),
           ),
           {
             operation: "park pooled terminal session",
@@ -102,17 +104,17 @@
       );
       return execution.interrupt;
     }
-    const retainedPaintTimer = wasRetained && !retained
-      ? createWorkspaceSwitchPaneTimer()
-      : null;
+    const retainedPaintTimer = wasRetained && !retained ? createWorkspaceSwitchPaneTimer() : null;
     const execution = untrack(() =>
       appRuntime.runCommand(
         Effect.promise(() => tick()).pipe(
           Effect.andThen(Effect.sync(() => destination.appendChild(node))),
           Effect.andThen(nextAnimationFrame),
-          Effect.andThen(Effect.sync(() => {
-            attached = true;
-          })),
+          Effect.andThen(
+            Effect.sync(() => {
+              attached = true;
+            }),
+          ),
           Effect.andThen(
             retainedPaintTimer
               ? nextAnimationFrame.pipe(
@@ -245,26 +247,47 @@
   inert={!active || !attached}
 >
   {#if session.kind === "acp"}
-    <ACPWorkspace bind:this={chat} websocketPath={session.websocketPath} sessionKey={session.hostKey} label={session.label ?? "Agent"} status={session.status} active={active && attached} disabled={session.disabled ?? false} {onConnectionChange} {onHoldingChange} {onExit} />
+    <ACPWorkspace
+      bind:this={chat}
+      websocketPath={session.websocketPath}
+      sessionKey={session.hostKey}
+      label={session.label ?? "Agent"}
+      status={session.status}
+      active={active && attached}
+      disabled={session.disabled ?? false}
+      {onConnectionChange}
+      {onHoldingChange}
+      {onExit}
+    />
   {:else if session.kind === "t3code"}
-    <T3CodeWorkspace bind:this={t3codePane} hostKey={session.hostKey} environmentId={session.t3codeEnvironmentId} threadId={session.t3codeThreadId} fleetHostKey={session.fleetHostKey} label={session.label ?? "T3 Code"} active={active && attached} disabled={session.disabled ?? false} {onConnectionChange} />
+    <T3CodeWorkspace
+      bind:this={t3codePane}
+      hostKey={session.hostKey}
+      environmentId={session.t3codeEnvironmentId}
+      threadId={session.t3codeThreadId}
+      fleetHostKey={session.fleetHostKey}
+      label={session.label ?? "T3 Code"}
+      active={active && attached}
+      disabled={session.disabled ?? false}
+      {onConnectionChange}
+    />
   {:else if showTerminal}
-  {#key stoppedShell}
-  <TerminalPane
-    bind:this={terminalPane}
-    websocketPath={session.websocketPath}
-    fleetHostKey={session.fleetHostKey}
-    reconnectOnExit={session.reconnectOnExit ?? false}
-    disabled={session.disabled ?? false}
-    active={active && attached}
-    renderingEnabled={!retained}
-    autoFocus={false}
-    cursorWheelInput={session.cursorWheelInput ?? false}
-    initialStatus={stoppedShell ? undefined : session.status}
-    onExit={session.reconnectOnExit ? undefined : onExit}
-    onConnectionChange={(connected) => onConnectionChange(connected)}
-  />
-  {/key}
+    {#key stoppedShell}
+      <TerminalPane
+        bind:this={terminalPane}
+        websocketPath={session.websocketPath}
+        fleetHostKey={session.fleetHostKey}
+        reconnectOnExit={session.reconnectOnExit ?? false}
+        disabled={session.disabled ?? false}
+        active={active && attached}
+        renderingEnabled={!retained}
+        autoFocus={false}
+        cursorWheelInput={session.cursorWheelInput ?? false}
+        initialStatus={stoppedShell ? undefined : session.status}
+        onExit={session.reconnectOnExit ? undefined : onExit}
+        onConnectionChange={(connected) => onConnectionChange(connected)}
+      />
+    {/key}
   {/if}
 </div>
 

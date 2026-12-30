@@ -107,15 +107,24 @@
     users.join("\0");
     if (!loader) return;
     return untrack(() => {
-      const execution = runtime.runCommand(loader().pipe(Effect.tap((directory) => Effect.sync(() => {
-        accountDirectory = directory;
-        candidates = directory.accounts.map((account) => account.id);
-        candidatesError = directory.candidate_error || null;
-      }))), {
-        operation: "load reviewer accounts",
-        safeContext: { label },
-        onFailure: (failure) => { candidatesError = failure.message; },
-      });
+      const execution = runtime.runCommand(
+        loader().pipe(
+          Effect.tap((directory) =>
+            Effect.sync(() => {
+              accountDirectory = directory;
+              candidates = directory.accounts.map((account) => account.id);
+              candidatesError = directory.candidate_error || null;
+            }),
+          ),
+        ),
+        {
+          operation: "load reviewer accounts",
+          safeContext: { label },
+          onFailure: (failure) => {
+            candidatesError = failure.message;
+          },
+        },
+      );
       return () => execution.interrupt();
     });
   });
@@ -129,10 +138,12 @@
     candidateExecution?.interrupt();
     candidatesLoading = true;
     const source = loadAccounts
-      ? loadAccounts().pipe(Effect.map((directory) => {
-          accountDirectory = directory;
-          return directory.accounts.map((account) => account.id);
-        }))
+      ? loadAccounts().pipe(
+          Effect.map((directory) => {
+            accountDirectory = directory;
+            return directory.accounts.map((account) => account.id);
+          }),
+        )
       : loadCandidates(query);
     const program = source.pipe(
       Effect.flatMap((next) =>
@@ -144,9 +155,11 @@
         }),
       ),
       Effect.flatMap(() => Effect.promise(() => tick())),
-      Effect.flatMap(() => Effect.sync(() => {
-        if (open) positionPicker();
-      })),
+      Effect.flatMap(() =>
+        Effect.sync(() => {
+          if (open) positionPicker();
+        }),
+      ),
     );
     candidateExecution = runtime.runCommand(program, {
       operation: "load user candidates",
@@ -318,13 +331,7 @@
         {/if}
       </Chip>
     {:else}
-      <Chip
-        size="sm"
-        tone="neutral"
-        uppercase={false}
-        title={chipTitle}
-        class="user-list-editor__chip"
-      >
+      <Chip size="sm" tone="neutral" uppercase={false} title={chipTitle} class="user-list-editor__chip">
         {#if icon}{@render icon()}{/if}
         <span class="user-list-editor__names">{visibleNames}</span>
       </Chip>
@@ -342,9 +349,11 @@
         error={candidatesError}
         onretry={loadAccounts ? () => fetchCandidates(candidatesQuery, true) : undefined}
         {autofocusFilter}
-        avatarUrlForUser={loadAccounts
-          ? (id) => accountDirectory?.accounts.find((account) => account.id === id)?.avatar_url ?? ""
-          : avatarUrlForUser}
+        avatarUrlForUser={
+          loadAccounts
+            ? (id) => accountDirectory?.accounts.find((account) => account.id === id)?.avatar_url ?? ""
+            : avatarUrlForUser
+        }
         {labelForUser}
         allowFreeEntry={!loadAccounts}
         onquery={onPickerQuery}

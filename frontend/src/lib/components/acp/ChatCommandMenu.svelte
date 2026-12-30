@@ -2,7 +2,12 @@
   import { overlayScrollbars } from "@kenn-io/kit-ui";
   import type { AgentCommand } from "./chat-types.js";
 
-  let { id, commands, active, onpick }: {
+  let {
+    id,
+    commands,
+    active,
+    onpick,
+  }: {
     id: string;
     commands: AgentCommand[];
     active: number;
@@ -17,8 +22,14 @@
 
 <!-- Focus stays in the composer: it owns the keyboard and points at the
      highlighted row with aria-activedescendant. -->
-<!-- kit-ui-check-ignore: slash commands apply only to the draft's first token and stay hidden when nothing matches; kit MentionTextarea opens on any word-boundary trigger (paths like " /tmp") and shows an empty state -->
-<ul class="command-menu kit-popover-card" {id} role="listbox" aria-label="Slash commands" {@attach overlayScrollbars({ axis: "y" })}>
+<ul
+  class="command-menu kit-popover-card"
+  {id}
+  /* kit-ui-check-ignore: slash commands apply only to the draft's first token and stay hidden when nothing matches; kit MentionTextarea opens on any word-boundary trigger (paths like " /tmp") and shows an empty state */
+  role="listbox"
+  aria-label="Slash commands"
+  {@attach overlayScrollbars({ axis: "y" })}
+>
   {#each commands as command, index (command.name)}
     <li
       id={`${id}-${index}`}
@@ -29,7 +40,9 @@
       title={command.description || undefined}
       onpointerdown={(event) => event.preventDefault()}
       onclick={() => onpick(command)}
-      onkeydown={(event) => { if (event.key === "Enter") onpick(command); }}
+      onkeydown={(event) => {
+        if (event.key === "Enter") onpick(command);
+      }}
     >
       <span class="command__name">/{command.name}</span>
       {#if command.description}<span class="command__description">{command.description}</span>{/if}
@@ -66,9 +79,13 @@
     line-height: 1.25;
     cursor: pointer;
   }
-  .command:hover { background: var(--bg-surface-hover); }
+  .command:hover {
+    background: var(--bg-surface-hover);
+  }
   .command--active,
-  .command--active:hover { background: color-mix(in srgb, var(--accent-blue) 12%, transparent); }
+  .command--active:hover {
+    background: color-mix(in srgb, var(--accent-blue) 12%, transparent);
+  }
   .command__name {
     flex: none;
     font-weight: 500;
@@ -82,7 +99,12 @@
     color: var(--text-muted);
   }
   @media (pointer: coarse) {
-    .command { align-items: center; min-height: var(--mobile-chrome-hit-target); }
-    .command__name { font-size: var(--font-size-touch-field); }
+    .command {
+      align-items: center;
+      min-height: var(--mobile-chrome-hit-target);
+    }
+    .command__name {
+      font-size: var(--font-size-touch-field);
+    }
   }
 </style>

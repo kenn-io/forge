@@ -61,13 +61,7 @@
     </button>
     <DiffScopeLabel {scope} />
     {#if scope.kind !== "head"}
-      <button
-        class="commit-section__clear"
-        type="button"
-        onclick={diffStore.resetToHead}
-      >
-        Clear
-      </button>
+      <button class="commit-section__clear" type="button" onclick={diffStore.resetToHead}>Clear</button>
     {/if}
   </div>
 
@@ -84,11 +78,7 @@
         </div>
       {:else if commits && commits.length > 0}
         {#each commits as commit (commit.sha)}
-          <CommitListItem
-            {commit}
-            active={isActive(commit.sha)}
-            onclick={handleCommitClick}
-          />
+          <CommitListItem {commit} active={isActive(commit.sha)} onclick={handleCommitClick} />
         {/each}
       {:else if commits}
         <div class="commit-section__state">No commits</div>

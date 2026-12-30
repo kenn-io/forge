@@ -29,10 +29,7 @@
   let limitDraft = $state<{ from: number; value: number | null } | null>(null);
 
   function wholeLimit(value: number | null): value is number {
-    return value !== null
-      && Number.isInteger(value)
-      && value >= limitBounds.minimum
-      && value <= limitBounds.maximum;
+    return value !== null && Number.isInteger(value) && value >= limitBounds.minimum && value <= limitBounds.maximum;
   }
 
   const limitValue = $derived(
@@ -61,16 +58,22 @@
   function saveLimit(value: number | null): void {
     if (!wholeLimit(value)) return;
     const limit = value;
-    persist((current) => (limit === current.initial_timeline_entry_limit ? null : { ...current, initial_timeline_entry_limit: limit }));
+    persist((current) =>
+      limit === current.initial_timeline_entry_limit ? null : { ...current, initial_timeline_entry_limit: limit },
+    );
   }
 
   function toggleCollapseSingleLineBreaks(checked: boolean): void {
-    persist((current) => (checked === current.collapse_single_line_breaks ? null : { ...current, collapse_single_line_breaks: checked }));
+    persist((current) =>
+      checked === current.collapse_single_line_breaks ? null : { ...current, collapse_single_line_breaks: checked },
+    );
   }
 
   function toggleCommitMarkdown(checked: boolean): void {
     persist((current) =>
-      checked === current.render_commit_messages_as_markdown ? null : { ...current, render_commit_messages_as_markdown: checked },
+      checked === current.render_commit_messages_as_markdown
+        ? null
+        : { ...current, render_commit_messages_as_markdown: checked },
     );
   }
 
@@ -123,9 +126,7 @@
 <div class="setting-row">
   <div class="setting-copy">
     <label class="setting-label" for="initial-timeline-entry-limit">Initial timeline entries</label>
-    <span class="setting-description">
-      Additional entries remain available from the detail view.
-    </span>
+    <span class="setting-description">Additional entries remain available from the detail view.</span>
   </div>
   <div class="setting-control">
     <div class="number-field">
@@ -135,7 +136,7 @@
         step={10}
         value={limitValue}
         invalid={!limitValid}
-        {...(limitValid ? {} : { ariaDescribedby: "initial-timeline-entry-limit-error" })}
+        {...limitValid ? {} : { ariaDescribedby: "initial-timeline-entry-limit-error" }}
         oninput={onLimitInput}
         onchange={saveLimit}
       />
@@ -151,15 +152,13 @@
 <Checkbox
   class="toggle-row"
   bind:checked={collapseSingleLineBreaks}
-
   onchange={toggleCollapseSingleLineBreaks}
   ariaLabel="Collapse single line breaks"
 >
   <span class="setting-copy">
     <span class="setting-label">Collapse single line breaks</span>
     <span class="setting-description">
-      Applies to comments and markdown commit bodies. Descriptions always reflow
-      paragraphs to fit the pane.
+      Applies to comments and markdown commit bodies. Descriptions always reflow paragraphs to fit the pane.
     </span>
   </span>
 </Checkbox>
@@ -167,27 +166,61 @@
 <Checkbox
   class="toggle-row"
   bind:checked={renderCommitMessagesAsMarkdown}
-
   onchange={toggleCommitMarkdown}
   ariaLabel="Render commit messages as markdown"
 >
   <span class="setting-copy">
     <span class="setting-label">Render commit messages as markdown</span>
     <span class="setting-description">
-      Show commit bodies in the timeline with the same markdown rendering as comments
-      instead of plain text.
+      Show commit bodies in the timeline with the same markdown rendering as comments instead of plain text.
     </span>
   </span>
 </Checkbox>
 
 <style>
-  :global(.toggle-row) { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-5); }
-  :global(.toggle-row .kit-checkbox__box) { order: 2; margin-top: 2px; }
-  .setting-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-5); min-height: 44px; }
-  .setting-copy { display: flex; flex-direction: column; gap: 4px; }
-  .setting-label { color: var(--text-secondary); font-size: var(--font-size-md); }
-  .setting-description { max-width: 64ch; color: var(--text-muted); font-size: var(--font-size-sm); line-height: 1.4; }
-  .setting-control { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
-  .setting-error { color: var(--accent-red); font-size: var(--font-size-sm); }
-  .number-field { width: 5.5rem; }
+  :global(.toggle-row) {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-5);
+  }
+  :global(.toggle-row .kit-checkbox__box) {
+    order: 2;
+    margin-top: 2px;
+  }
+  .setting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-5);
+    min-height: 44px;
+  }
+  .setting-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .setting-label {
+    color: var(--text-secondary);
+    font-size: var(--font-size-md);
+  }
+  .setting-description {
+    max-width: 64ch;
+    color: var(--text-muted);
+    font-size: var(--font-size-sm);
+    line-height: 1.4;
+  }
+  .setting-control {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
+  }
+  .setting-error {
+    color: var(--accent-red);
+    font-size: var(--font-size-sm);
+  }
+  .number-field {
+    width: 5.5rem;
+  }
 </style>

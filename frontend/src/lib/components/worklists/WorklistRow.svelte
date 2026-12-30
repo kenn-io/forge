@@ -29,7 +29,15 @@
     oncontextmenu: (event: MouseEvent) => void;
   }
 
-  let { item, repoLabel = undefined, opened, multiSelected, showAgentContext = true, onclick, oncontextmenu }: Props = $props();
+  let {
+    item,
+    repoLabel = undefined,
+    opened,
+    multiSelected,
+    showAgentContext = true,
+    onclick,
+    oncontextmenu,
+  }: Props = $props();
 
   const id = $props.id();
   const markers = $derived(worklistChangeMarkers(item));
@@ -91,43 +99,57 @@
     <span class="worklist-row-title-line">
       <span class={["worklist-row-kind", `tone-${kindTone}`]} aria-hidden="true">
         {#if item.item_type === "pr"}
-          {#if kindTone === "merged"}<GitMergeIcon size={13} />
-          {:else if kindTone === "closed"}<GitPullRequestClosedIcon size={13} />
-          {:else}<GitPullRequestIcon size={13} />{/if}
-        {:else if kindTone === "merged"}<CircleCheckIcon size={13} />
-        {:else}<CircleDotIcon size={13} />{/if}
+          {#if kindTone === "merged"}
+            <GitMergeIcon size={13} />
+          {:else if kindTone === "closed"}
+            <GitPullRequestClosedIcon size={13} />
+          {:else}
+            <GitPullRequestIcon size={13} />
+          {/if}
+        {:else if kindTone === "merged"}
+          <CircleCheckIcon size={13} />
+        {:else}
+          <CircleDotIcon size={13} />
+        {/if}
       </span>
       <span class="worklist-row-title" id={`${id}-title`}>{item.title}</span>
       <LabelRow {labels} compact />
     </span>
     <span class="worklist-row-details" id={`${id}-details`}>
-    <span class="worklist-row-meta">
-      <span class="worklist-row-ref">{repoLabel ?? `${item.repo.owner}/${item.repo.name}`}#{item.number}</span>
-      <RepoPrivateIcon isPrivate={item.repo.private} />
-      {#if pullSize}
-        <span class="worklist-row-size"><DiffStats additions={pullSize.additions} deletions={pullSize.deletions} dimZeros /></span>
-      {/if}
-      {#if item.pull}
-        <PRSizeSparkline history={item.pull.diff_size_history} currentHead={item.pull.platform_head_sha} currentBase={item.pull.platform_base_sha ?? ""} compact />
-      {/if}
-      {#if showAgentContext && item.note}
-        <span class="worklist-row-sep" aria-hidden="true">·</span>
-        <span class="worklist-row-note">{item.note}</span>
-      {/if}
-    </span>
-    {#if showAgentContext && item.caveat}
-      <span class={["worklist-row-caveat", `level-${item.caveat_level}`]} title={item.caveat}>
-        <WorklistCaveatIcon level={item.caveat_level} size={11} />
-        <span class="worklist-row-caveat-text">{item.caveat}</span>
+      <span class="worklist-row-meta">
+        <span class="worklist-row-ref">{repoLabel ?? `${item.repo.owner}/${item.repo.name}`}#{item.number}</span>
+        <RepoPrivateIcon isPrivate={item.repo.private} />
+        {#if pullSize}
+          <span class="worklist-row-size">
+            <DiffStats additions={pullSize.additions} deletions={pullSize.deletions} dimZeros />
+          </span>
+        {/if}
+        {#if item.pull}
+          <PRSizeSparkline
+            history={item.pull.diff_size_history}
+            currentHead={item.pull.platform_head_sha}
+            currentBase={item.pull.platform_base_sha ?? ""}
+            compact
+          />
+        {/if}
+        {#if showAgentContext && item.note}
+          <span class="worklist-row-sep" aria-hidden="true">·</span>
+          <span class="worklist-row-note">{item.note}</span>
+        {/if}
       </span>
-    {/if}
-    {#if markers.length > 0}
-      <span class="worklist-row-since">
-        {#each markers as marker (marker.label)}
-          <Chip size="xs" tone={marker.tone} uppercase={false}>{marker.label}</Chip>
-        {/each}
-      </span>
-    {/if}
+      {#if showAgentContext && item.caveat}
+        <span class={["worklist-row-caveat", `level-${item.caveat_level}`]} title={item.caveat}>
+          <WorklistCaveatIcon level={item.caveat_level} size={11} />
+          <span class="worklist-row-caveat-text">{item.caveat}</span>
+        </span>
+      {/if}
+      {#if markers.length > 0}
+        <span class="worklist-row-since">
+          {#each markers as marker (marker.label)}
+            <Chip size="xs" tone={marker.tone} uppercase={false}>{marker.label}</Chip>
+          {/each}
+        </span>
+      {/if}
     </span>
   </span>
   <span class="worklist-row-status" id={`${id}-status`}>

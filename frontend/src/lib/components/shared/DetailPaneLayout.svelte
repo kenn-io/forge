@@ -142,15 +142,15 @@
     flattened
       ? []
       : renderedLeaves
-          .filter((leaf) => leaf.tabs.length === 1 && (SOLO_CHROME_TAB_KEYS as readonly string[]).includes(leaf.tabs[0]!))
+          .filter(
+            (leaf) => leaf.tabs.length === 1 && (SOLO_CHROME_TAB_KEYS as readonly string[]).includes(leaf.tabs[0]!),
+          )
           .map((leaf) => leaf.tabs[0]!),
   );
   // One per rendered leaf. A tab sitting behind a sibling tab is a click away,
   // which is enough to be a command target, but it is not on screen.
   const onScreenTabs = $derived(
-    renderedLeaves
-      .map((leaf) => leaf.activeTabKey)
-      .filter((key): key is string => key !== null && key !== undefined),
+    renderedLeaves.map((leaf) => leaf.activeTabKey).filter((key): key is string => key !== null && key !== undefined),
   );
   const activeInputTabKey = $derived.by(() => {
     if (layout.externalInputActive()) return "";
@@ -206,9 +206,7 @@
   // change the tab list, and drive the publishing effect around forever.
   $effect(() => () => untrack(() => layout.notePaneRender(null)));
 
-  const hiddenButAvailable = $derived(
-    tabs.filter((tab) => tab.available && layout.hiddenTabKeys().includes(tab.key)),
-  );
+  const hiddenButAvailable = $derived(tabs.filter((tab) => tab.available && layout.hiddenTabKeys().includes(tab.key)));
 
   function selectTab(tabKey: string): void {
     layout.activateTab(tabKey);
@@ -230,15 +228,17 @@
     focusExecution?.interrupt();
     focusExecution = runtime.runCommand(
       Effect.promise(() => tick()).pipe(
-        Effect.andThen(Effect.sync(() => {
-          const focused = document.activeElement;
-          if (focused !== null && focused !== document.body) return;
-          if (preferredTarget?.isConnected) {
-            if (host?.contains(preferredTarget)) preferredTarget.focus();
-            return;
-          }
-          host?.focus();
-        })),
+        Effect.andThen(
+          Effect.sync(() => {
+            const focused = document.activeElement;
+            if (focused !== null && focused !== document.body) return;
+            if (preferredTarget?.isConnected) {
+              if (host?.contains(preferredTarget)) preferredTarget.focus();
+              return;
+            }
+            host?.focus();
+          }),
+        ),
       ),
       {
         operation: "restore detail pane focus",
@@ -255,7 +255,7 @@
   let lastFocusedLeafSelection: { leafID: string; tabKey: string } | null = null;
   $effect(() => {
     const leafID = focusedInputLeafID;
-    const tabKey = leafID === null ? null : renderedLeaves.find((leaf) => leaf.id === leafID)?.activeTabKey ?? null;
+    const tabKey = leafID === null ? null : (renderedLeaves.find((leaf) => leaf.id === leafID)?.activeTabKey ?? null);
     const previous = lastFocusedLeafSelection;
     lastFocusedLeafSelection = leafID !== null && tabKey !== null ? { leafID, tabKey } : null;
     if (previous?.leafID === leafID && tabKey !== null && previous.tabKey !== tabKey) reclaimFocus();
@@ -337,12 +337,14 @@
     focusRecordExecution?.interrupt();
     focusRecordExecution = runtime.runCommand(
       nextAnimationFrameOrDocumentHidden.pipe(
-        Effect.andThen(Effect.sync(() => {
-          if (focusedInputElement === blurred && blurred?.isConnected) {
-            focusedInputElement = null;
-          }
-          focusRecordExecution = null;
-        })),
+        Effect.andThen(
+          Effect.sync(() => {
+            if (focusedInputElement === blurred && blurred?.isConnected) {
+              focusedInputElement = null;
+            }
+            focusRecordExecution = null;
+          }),
+        ),
       ),
       {
         operation: "release detail pane focus record",
@@ -474,24 +476,30 @@
         onSelectTab={selectTab}
         onFocusPane={focusPane}
         onRatioChange={flattened ? undefined : (splitID, ratio) => layout.setRatio(splitID, ratio)}
-        onMoveTabBefore={flattened
-          ? undefined
-          : (source, target) =>
-              layout.hasTab(source)
-                ? layout.moveTabBefore(source, target)
-                : layout.promoteTab(source, { kind: "before", tabKey: target })}
-        onAppendTabToLeaf={flattened
-          ? undefined
-          : (source, leafID) =>
-              layout.hasTab(source)
-                ? layout.appendTabToLeaf(source, leafID)
-                : layout.promoteTab(source, { kind: "tab", leafID })}
-        onSplitTab={flattened
-          ? undefined
-          : (source, leafID, direction, placement) =>
-              layout.hasTab(source)
-                ? layout.splitTab(source, leafID, direction, placement)
-                : layout.promoteTab(source, { kind: "split", leafID, direction, placement })}
+        onMoveTabBefore={
+          flattened
+            ? undefined
+            : (source, target) =>
+                layout.hasTab(source)
+                  ? layout.moveTabBefore(source, target)
+                  : layout.promoteTab(source, { kind: "before", tabKey: target })
+        }
+        onAppendTabToLeaf={
+          flattened
+            ? undefined
+            : (source, leafID) =>
+                layout.hasTab(source)
+                  ? layout.appendTabToLeaf(source, leafID)
+                  : layout.promoteTab(source, { kind: "tab", leafID })
+        }
+        onSplitTab={
+          flattened
+            ? undefined
+            : (source, leafID, direction, placement) =>
+                layout.hasTab(source)
+                  ? layout.splitTab(source, leafID, direction, placement)
+                  : layout.promoteTab(source, { kind: "split", leafID, direction, placement })
+        }
         leafActions={flattened ? undefined : leafActions}
         soloChromeTabKeys={flattened ? [] : SOLO_CHROME_TAB_KEYS}
       >
@@ -539,11 +547,7 @@
 
 {#snippet leafActions(leaf: TabbedPanelLeaf)}
   {@render paneLeafExtras?.(leaf)}
-  <PaneLeafActions
-    {leaf}
-    zoomed={zoomedLeafID === leaf.id}
-    onToggleZoom={(leafID) => layout.toggleZoom(leafID)}
-  />
+  <PaneLeafActions {leaf} zoomed={zoomedLeafID === leaf.id} onToggleZoom={(leafID) => layout.toggleZoom(leafID)} />
 {/snippet}
 
 <style>

@@ -16,13 +16,14 @@
     type TypeaheadOption,
   } from "@kenn-io/kit-ui";
   import GitBranchIcon from "@lucide/svelte/icons/git-branch";
-  import { canonicalProvider, providerHostRouteParams, providerRouteParams, providerUsesHostRoute } from "../../api/provider-routes.js";
-  import type { RepoCatalog } from "../../api/types.js";
   import {
-    ApiProblemError,
-    InvalidExternalPayload,
-    type TransientTransportError,
-  } from "../../api/effect-errors.js";
+    canonicalProvider,
+    providerHostRouteParams,
+    providerRouteParams,
+    providerUsesHostRoute,
+  } from "../../api/provider-routes.js";
+  import type { RepoCatalog } from "../../api/types.js";
+  import { ApiProblemError, InvalidExternalPayload, type TransientTransportError } from "../../api/effect-errors.js";
   import { executeGeneratedApiRequest } from "../../api/generated-api.js";
   import { listProjects, createProjectWorkspace } from "../../api/project-intake.js";
   import { RepositoryReads } from "../../api/repository-reads.js";
@@ -81,13 +82,7 @@
     onCreated?: ((workspaceId: string, hostKey?: string) => void) | undefined;
   }
 
-  const {
-    open,
-    onClose,
-    seedRepo = null,
-    initialSource = "repository",
-    onCreated = undefined,
-  }: Props = $props();
+  const { open, onClose, seedRepo = null, initialSource = "repository", onCreated = undefined }: Props = $props();
   const { settings } = getStores();
   const runtime = getAppRuntime();
 
@@ -160,30 +155,32 @@
         if (host) selectedWorkspaceHostKey = workspaceHostKey(host) ?? "";
       }
     }
-    fleetLoadExecution = untrack(() => runtime.runCommand(
-      Effect.gen(function* () {
-        const reads = yield* FleetSnapshotReads;
-        yield* Effect.sync(() => {
-          if (reads.hosts !== undefined) receiveHosts(reads.hosts);
-        });
-        const snapshot = yield* reads.load;
-        yield* Effect.sync(() => {
-          if (activeSession !== session) return;
-          receiveHosts(snapshot.hosts ?? []);
-          workspaceHostsLoaded = true;
-        });
-      }),
-      {
-        operation: "load workspace execution hosts",
-        safeContext: {},
-        onFailure: () => {
-          if (activeSession !== session) return;
-          workspaceHostsError = selectedWorkspaceHostKey.startsWith("devbox:")
-            ? "Preferred devbox — status unavailable"
-            : "Default machine — status unavailable";
+    fleetLoadExecution = untrack(() =>
+      runtime.runCommand(
+        Effect.gen(function* () {
+          const reads = yield* FleetSnapshotReads;
+          yield* Effect.sync(() => {
+            if (reads.hosts !== undefined) receiveHosts(reads.hosts);
+          });
+          const snapshot = yield* reads.load;
+          yield* Effect.sync(() => {
+            if (activeSession !== session) return;
+            receiveHosts(snapshot.hosts ?? []);
+            workspaceHostsLoaded = true;
+          });
+        }),
+        {
+          operation: "load workspace execution hosts",
+          safeContext: {},
+          onFailure: () => {
+            if (activeSession !== session) return;
+            workspaceHostsError = selectedWorkspaceHostKey.startsWith("devbox:")
+              ? "Preferred devbox — status unavailable"
+              : "Default machine — status unavailable";
+          },
         },
-      },
-    ));
+      ),
+    );
   }
 
   function cancelKataSearch(): void {
@@ -257,7 +254,11 @@
     }
     const lastUsed = getLastUsedNewWorkspaceRepoKey();
     if (lastUsed) {
-      return repos.find((repo) => repo.projectId ? repo.key === lastUsed : repo.repositoryKey && repoIdentityKey(repo) === lastUsed)?.key ?? "";
+      return (
+        repos.find((repo) =>
+          repo.projectId ? repo.key === lastUsed : repo.repositoryKey && repoIdentityKey(repo) === lastUsed,
+        )?.key ?? ""
+      );
     }
     return repos[0]?.key || "";
   }
@@ -265,54 +266,81 @@
   function loadRepositories(session: object): void {
     reposLoading = true;
     reposError = null;
-    repoLoadExecution = untrack(() => runtime.runCommand(
-      Effect.gen(function* () {
-        const reads = yield* RepositoryReads;
-        let cachedSelection: string | undefined;
-        yield* Effect.sync(() => {
-          if (activeSession !== session || reads.snapshot === undefined || repos.length > 0) return;
-          repos = reads.snapshot.map(repoOption);
-          selectedKey = defaultRepoSelection();
-          cachedSelection = selectedKey;
-          if (repos.length > 0) reposLoading = false;
-        });
-        const [catalog, projects] = yield* Effect.all([
-          Effect.result(retryIdempotentRead(reads.refresh, isTransientPickerReadFailure)),
-          Effect.result(listProjects()),
-        ], { concurrency: 2 });
-        yield* Effect.sync(() => {
-          if (activeSession !== session) return;
-          reposLoading = false;
-          const previous = repos.find((repo) => repo.key === selectedKey);
-          const catalogRows = Result.isSuccess(catalog) ? catalog.success : reads.snapshot ?? [];
-          const projectRows = Result.isSuccess(projects) ? projects.success.projects ?? [] : [];
-          repos = [
-            ...catalogRows.map(repoOption),
-            ...projectRows.filter((project) => !project.is_stale).map((project) => ({
-              key: `project:${project.id}`, projectId: project.id, localPath: project.local_path, provider: "", platformHost: "This computer",
-              repositoryKey: undefined, owner: "", name: project.display_name, label: project.display_name,
-            })),
-          ];
-          const failure = Result.isFailure(catalog) ? catalog.failure : Result.isFailure(projects) ? projects.failure : null;
-          reposError = failure instanceof ApiProblemError
-            ? apiErrorMessage(failure.problem, "Could not load repositories")
-            : failure ? "Could not load repositories" : null;
-          selectedKey = cachedSelection === "" && selectedKey === cachedSelection ? defaultRepoSelection() : previous
-            ? repos.find((repo) => previous.projectId ? repo.projectId === previous.projectId : repo.repositoryKey && repoIdentityKey(repo) === repoIdentityKey(previous))?.key ?? ""
-            : defaultRepoSelection();
-        });
-      }),
-      {
-        operation: "load repositories for a new workspace",
-        safeContext: {},
-        onFailure: () => {
-          if (activeSession !== session) return;
-          reposLoading = false;
-          reposError = "Could not load repositories";
+    repoLoadExecution = untrack(() =>
+      runtime.runCommand(
+        Effect.gen(function* () {
+          const reads = yield* RepositoryReads;
+          let cachedSelection: string | undefined;
+          yield* Effect.sync(() => {
+            if (activeSession !== session || reads.snapshot === undefined || repos.length > 0) return;
+            repos = reads.snapshot.map(repoOption);
+            selectedKey = defaultRepoSelection();
+            cachedSelection = selectedKey;
+            if (repos.length > 0) reposLoading = false;
+          });
+          const [catalog, projects] = yield* Effect.all(
+            [
+              Effect.result(retryIdempotentRead(reads.refresh, isTransientPickerReadFailure)),
+              Effect.result(listProjects()),
+            ],
+            { concurrency: 2 },
+          );
+          yield* Effect.sync(() => {
+            if (activeSession !== session) return;
+            reposLoading = false;
+            const previous = repos.find((repo) => repo.key === selectedKey);
+            const catalogRows = Result.isSuccess(catalog) ? catalog.success : (reads.snapshot ?? []);
+            const projectRows = Result.isSuccess(projects) ? (projects.success.projects ?? []) : [];
+            repos = [
+              ...catalogRows.map(repoOption),
+              ...projectRows
+                .filter((project) => !project.is_stale)
+                .map((project) => ({
+                  key: `project:${project.id}`,
+                  projectId: project.id,
+                  localPath: project.local_path,
+                  provider: "",
+                  platformHost: "This computer",
+                  repositoryKey: undefined,
+                  owner: "",
+                  name: project.display_name,
+                  label: project.display_name,
+                })),
+            ];
+            const failure = Result.isFailure(catalog)
+              ? catalog.failure
+              : Result.isFailure(projects)
+                ? projects.failure
+                : null;
+            reposError =
+              failure instanceof ApiProblemError
+                ? apiErrorMessage(failure.problem, "Could not load repositories")
+                : failure
+                  ? "Could not load repositories"
+                  : null;
+            selectedKey =
+              cachedSelection === "" && selectedKey === cachedSelection
+                ? defaultRepoSelection()
+                : previous
+                  ? (repos.find((repo) =>
+                      previous.projectId
+                        ? repo.projectId === previous.projectId
+                        : repo.repositoryKey && repoIdentityKey(repo) === repoIdentityKey(previous),
+                    )?.key ?? "")
+                  : defaultRepoSelection();
+          });
+        }),
+        {
+          operation: "load repositories for a new workspace",
+          safeContext: {},
+          onFailure: () => {
+            if (activeSession !== session) return;
+            reposLoading = false;
+            reposError = "Could not load repositories";
+          },
         },
-
-      },
-    ));
+      ),
+    );
   }
 
   // Each open resets form intent, then restores the app's repository snapshot
@@ -392,17 +420,28 @@
 
   const repoRows = $derived<TypeaheadOption[]>(
     repos.map((repo) => {
-      const duplicate = repo.projectId && repos.some((other) => other.projectId && other.projectId !== repo.projectId && other.name === repo.name);
+      const duplicate =
+        repo.projectId &&
+        repos.some((other) => other.projectId && other.projectId !== repo.projectId && other.name === repo.name);
       const label = duplicate ? `${repo.label} · ${repo.localPath}` : repo.label;
-      return { name: repo.key, label, displayLabel: repo.projectId ? `${label} · This computer` : label, meta: repo.platformHost };
+      return {
+        name: repo.key,
+        label,
+        displayLabel: repo.projectId ? `${label} · This computer` : label,
+        meta: repo.platformHost,
+      };
     }),
   );
 
   const selected = $derived(repos.find((repo) => repo.key === selectedKey) ?? null);
   // Only a repository workspace can go to another machine.
-  const remoteHostKey = $derived(source === "repository" && selectedWorkspaceHostKey ? selectedWorkspaceHostKey : undefined);
+  const remoteHostKey = $derived(
+    source === "repository" && selectedWorkspaceHostKey ? selectedWorkspaceHostKey : undefined,
+  );
   const selectedWorkspaceHost = $derived(
-    workspaceHosts.find((host) => selectedWorkspaceHostKey ? host.configKey === selectedWorkspaceHostKey : host.kind === "self") ?? null,
+    workspaceHosts.find((host) =>
+      selectedWorkspaceHostKey ? host.configKey === selectedWorkspaceHostKey : host.kind === "self",
+    ) ?? null,
   );
   const workspaceTargetReason = $derived.by(() => {
     if (!selected) return "";
@@ -411,13 +450,16 @@
       const reason = devboxRepositoryUnavailableReason(selected);
       if (reason) return reason;
     }
-    if (selectedWorkspaceHost) return workspaceTargetUnavailableReason(selectedWorkspaceHost, selected, workspaceHostsLoaded);
+    if (selectedWorkspaceHost)
+      return workspaceTargetUnavailableReason(selectedWorkspaceHost, selected, workspaceHostsLoaded);
     if (!selectedWorkspaceHostKey) return "";
     // An origin is sent only after it resolves to a fleet host.
     if (selectedWorkspaceHostKey.startsWith("https://")) {
       return workspaceHostsLoaded
         ? `Your default machine, ${selectedWorkspaceHostKey}, is not in this fleet. Choose another machine.`
-        : workspaceHostsError ? "Couldn't read your default machine's status." : "Checking your default machine…";
+        : workspaceHostsError
+          ? "Couldn't read your default machine's status."
+          : "Checking your default machine…";
     }
     return workspaceHostsLoaded
       ? "Your selected machine is unavailable. Choose another machine or reconnect it in Settings → Workspaces."
@@ -425,24 +467,31 @@
   });
   // Machine status can change, so a reason that comes from it offers a recheck.
   const workspaceTargetRecheckable = $derived(
-    !!selected
-      && !(selected.projectId && selectedWorkspaceHostKey)
-      && !(selectedWorkspaceHostKey.startsWith("devbox:") && devboxRepositoryUnavailableReason(selected)),
+    !!selected &&
+      !(selected.projectId && selectedWorkspaceHostKey) &&
+      !(selectedWorkspaceHostKey.startsWith("devbox:") && devboxRepositoryUnavailableReason(selected)),
   );
   // The Run on option already says the default is loading.
   const workspaceTargetPending = $derived(
-    !selectedWorkspaceHost && selectedWorkspaceHostKey.startsWith("https://") && !workspaceHostsLoaded && !workspaceHostsError,
+    !selectedWorkspaceHost &&
+      selectedWorkspaceHostKey.startsWith("https://") &&
+      !workspaceHostsLoaded &&
+      !workspaceHostsError,
   );
-  const workspaceHostOptions = $derived<SelectDropdownOption[]>(
-    [
+  const workspaceHostOptions = $derived<SelectDropdownOption[]>([
     ...(selectedWorkspaceHostKey && !selectedWorkspaceHost
-      ? [{
-          value: selectedWorkspaceHostKey,
-          label: workspaceHostsLoaded
-            ? "Unavailable machine — choose another"
-            : workspaceHostsError || (selectedWorkspaceHostKey.startsWith("devbox:") ? "Preferred devbox — checking…" : "Default machine — checking…"),
-          disabled: workspaceTargetReason !== "",
-        }]
+      ? [
+          {
+            value: selectedWorkspaceHostKey,
+            label: workspaceHostsLoaded
+              ? "Unavailable machine — choose another"
+              : workspaceHostsError ||
+                (selectedWorkspaceHostKey.startsWith("devbox:")
+                  ? "Preferred devbox — checking…"
+                  : "Default machine — checking…"),
+            disabled: workspaceTargetReason !== "",
+          },
+        ]
       : []),
     ...(!workspaceHosts.some((host) => host.kind === "self") ? [{ value: "", label: "This Forge machine" }] : []),
     ...workspaceHosts.map((host) => {
@@ -453,16 +502,12 @@
         value: host.kind === "self" ? "" : host.configKey,
         label: workspaceHostLabel(host),
         disabled: unavailableReason !== "",
-        ...(unavailableReason === ""
-          ? {}
-          : { indicator: { tone: "danger" as const, title: unavailableReason } }),
+        ...(unavailableReason === "" ? {} : { indicator: { tone: "danger" as const, title: unavailableReason } }),
       };
-    })],
-  );
+    }),
+  ]);
 
-  const selectedDaemon = $derived(
-    kataDaemons.daemons().find((daemon) => daemon.id === selectedDaemonID) ?? null,
-  );
+  const selectedDaemon = $derived(kataDaemons.daemons().find((daemon) => daemon.id === selectedDaemonID) ?? null);
   const selectedDaemonUsable = $derived(selectedDaemon?.health === "connected");
   const selectedDaemonProblem = $derived.by(() => {
     if (!selectedDaemon || selectedDaemonUsable) return null;
@@ -475,9 +520,7 @@
       : null,
   );
   const kataWorkspaceCreatePending = $derived(
-    selectedKataWorkspaceIdentity
-      ? isKataWorkspaceCreatePending(selectedKataWorkspaceIdentity)
-      : false,
+    selectedKataWorkspaceIdentity ? isKataWorkspaceCreatePending(selectedKataWorkspaceIdentity) : false,
   );
   const daemonOptions = $derived(
     kataDaemons.daemons().map((daemon) => {
@@ -494,7 +537,13 @@
   );
 
   const repoFallbackLabel = $derived(
-    reposLoading ? "Loading repositories…" : reposError ? "Could not load repositories" : repos.length > 0 ? "Select a repository" : "No tracked repositories yet",
+    reposLoading
+      ? "Loading repositories…"
+      : reposError
+        ? "Could not load repositories"
+        : repos.length > 0
+          ? "Select a repository"
+          : "No tracked repositories yet",
   );
 
   const canSubmit = $derived(
@@ -583,14 +632,13 @@
       return;
     }
     const requested = reuseBranch ?? branch.trim();
-    // Escape and backdrop clicks dismiss the dialog even mid-request, and a
-    // reopen starts a new form; either way this create must stop influencing
-    // the UI once its own dialog session is gone.
+    // The owner can close the dialog mid-request, and a reopen starts a new
+    // form; either way this create must stop influencing the UI once its own
+    // dialog session is gone.
     const session = activeSession;
     if (session === null || !open) return;
-    const kataWorkspaceIdentity = requestedSource === "kata_issue" && kataReference
-      ? { daemonID, issueUID: kataReference.uid }
-      : null;
+    const kataWorkspaceIdentity =
+      requestedSource === "kata_issue" && kataReference ? { daemonID, issueUID: kataReference.uid } : null;
     if (kataWorkspaceIdentity) {
       const created = createdKataWorkspaceRef(kataWorkspaceIdentity);
       if (created) {
@@ -605,64 +653,75 @@
     }
     clearError();
     submitting = true;
-    const createProgram = requestedSource === "repository" && repo
-      ? (() => {
-          if (repo.projectId) return createProjectWorkspace(repo.projectId, requested || undefined).pipe(Effect.map(normalizeCreatedWorkspace));
-          const ref = {
-            provider: repo.provider,
-            platformHost: repo.platformHost,
-            owner: repo.owner,
-            name: repo.name,
-            repoPath: `${repo.owner}/${repo.name}`,
-          };
-          const routeParams = providerRouteParams(ref);
-          const body = {
-            ...repositoryKeyToWire(repo.repositoryKey),
-            ...(requested ? { branch: requested } : {}),
-            ...(reuseBranch ? { reuse_existing_branch: true } : {}),
-          };
-          if (remoteWorkspaceHostKey?.startsWith("devbox:")) {
-            return executeGeneratedApiRequest("create devbox workspace", (client, signal) =>
-              client.DevboxesService.createDevboxWorkspace(
-                { connectionId: remoteWorkspaceHostKey.slice(7) },
-                { provider: repo.provider, platform_host: repo.platformHost, owner: repo.owner, name: repo.name, ...body },
-                { signal },
-              ),
-            ).pipe(Effect.map(normalizeCreatedWorkspace));
-          }
-          if (remoteWorkspaceHostKey) {
-            return executeOpaqueGeneratedApiRequest("create fleet workspace", (client, signal) =>
+    const createProgram =
+      requestedSource === "repository" && repo
+        ? (() => {
+            if (repo.projectId)
+              return createProjectWorkspace(repo.projectId, requested || undefined).pipe(
+                Effect.map(normalizeCreatedWorkspace),
+              );
+            const ref = {
+              provider: repo.provider,
+              platformHost: repo.platformHost,
+              owner: repo.owner,
+              name: repo.name,
+              repoPath: `${repo.owner}/${repo.name}`,
+            };
+            const routeParams = providerRouteParams(ref);
+            const body = {
+              ...repositoryKeyToWire(repo.repositoryKey),
+              ...(requested ? { branch: requested } : {}),
+              ...(reuseBranch ? { reuse_existing_branch: true } : {}),
+            };
+            if (remoteWorkspaceHostKey?.startsWith("devbox:")) {
+              return executeGeneratedApiRequest("create devbox workspace", (client, signal) =>
+                client.DevboxesService.createDevboxWorkspace(
+                  { connectionId: remoteWorkspaceHostKey.slice(7) },
+                  {
+                    provider: repo.provider,
+                    platform_host: repo.platformHost,
+                    owner: repo.owner,
+                    name: repo.name,
+                    ...body,
+                  },
+                  { signal },
+                ),
+              ).pipe(Effect.map(normalizeCreatedWorkspace));
+            }
+            if (remoteWorkspaceHostKey) {
+              return executeOpaqueGeneratedApiRequest("create fleet workspace", (client, signal) =>
+                providerUsesHostRoute(ref)
+                  ? client.FleetService.createFleetRepoWorkspaceOnPlatformHost(
+                      { hostKey: remoteWorkspaceHostKey, ...providerHostRouteParams(ref) },
+                      body,
+                      { signal },
+                    )
+                  : client.FleetService.createFleetRepoWorkspace(
+                      { hostKey: remoteWorkspaceHostKey, ...routeParams },
+                      body,
+                      { signal },
+                    ),
+              ).pipe(Effect.map(normalizeCreatedWorkspace));
+            }
+            return executeGeneratedApiRequest("create workspace", (client, signal) =>
               providerUsesHostRoute(ref)
-                ? client.FleetService.createFleetRepoWorkspaceOnPlatformHost(
-                    { hostKey: remoteWorkspaceHostKey, ...providerHostRouteParams(ref) },
-                    body,
-                    { signal },
-                  )
-                : client.FleetService.createFleetRepoWorkspace(
-                    { hostKey: remoteWorkspaceHostKey, ...routeParams },
-                    body,
-                    { signal },
-                  ),
+                ? client.WorkspacesService.createRepoWorkspaceOnHost(providerHostRouteParams(ref), body, { signal })
+                : client.WorkspacesService.createRepoWorkspace(routeParams, body, { signal }),
             ).pipe(Effect.map(normalizeCreatedWorkspace));
-          }
-          return executeGeneratedApiRequest("create workspace", (client, signal) =>
-            providerUsesHostRoute(ref)
-              ? client.WorkspacesService.createRepoWorkspaceOnHost(providerHostRouteParams(ref), body, { signal })
-              : client.WorkspacesService.createRepoWorkspace(routeParams, body, { signal }),
-          ).pipe(Effect.map(normalizeCreatedWorkspace));
-        })()
-      : Effect.tryPromise({
-          try: () => createOrOpenKataWorkspace({
-            daemon_id: daemonID,
-            issue_uid: kataReference!.uid,
-            project_uid: kataReference!.project_uid,
-            ...(kataReference!.project_name ? { project_name: kataReference!.project_name } : {}),
-            ...(kataReference!.short_id ? { short_id: kataReference!.short_id } : {}),
-            ...(kataReference!.qualified_id ? { qualified_id: kataReference!.qualified_id } : {}),
-            ...(kataReference!.title ? { title: kataReference!.title } : {}),
-          }),
-          catch: (cause) => cause,
-        }).pipe(Effect.map(normalizeCreatedWorkspace));
+          })()
+        : Effect.tryPromise({
+            try: () =>
+              createOrOpenKataWorkspace({
+                daemon_id: daemonID,
+                issue_uid: kataReference!.uid,
+                project_uid: kataReference!.project_uid,
+                ...(kataReference!.project_name ? { project_name: kataReference!.project_name } : {}),
+                ...(kataReference!.short_id ? { short_id: kataReference!.short_id } : {}),
+                ...(kataReference!.qualified_id ? { qualified_id: kataReference!.qualified_id } : {}),
+                ...(kataReference!.title ? { title: kataReference!.title } : {}),
+              }),
+            catch: (cause) => cause,
+          }).pipe(Effect.map(normalizeCreatedWorkspace));
     const program = createProgram.pipe(
       Effect.tap((created) =>
         Effect.sync(() => {
@@ -688,7 +747,8 @@
           if (launchTargetKey) queueWorkspaceLaunch(workspaceId, launchTargetKey, remoteWorkspaceHostKey);
           // The workspace exists either way, so it stays the last-used repo; only
           // the navigation is abandoned when the user moved on.
-          if (requestedSource === "repository" && repo) rememberNewWorkspaceRepoKey(repo.projectId ? repo.key : repoIdentityKey(repo));
+          if (requestedSource === "repository" && repo)
+            rememberNewWorkspaceRepoKey(repo.projectId ? repo.key : repoIdentityKey(repo));
         }),
       ),
       Effect.tap((workspaceId) =>
@@ -698,7 +758,9 @@
           onClose();
           if (onCreated) onCreated(workspaceId, remoteWorkspaceHostKey);
           else if (remoteWorkspaceHostKey) {
-            navigate(`/terminal/fleet/${encodeURIComponent(remoteWorkspaceHostKey)}/${encodeURIComponent(workspaceId)}`);
+            navigate(
+              `/terminal/fleet/${encodeURIComponent(remoteWorkspaceHostKey)}/${encodeURIComponent(workspaceId)}`,
+            );
           } else {
             navigate(`/terminal/${encodeURIComponent(workspaceId)}`);
           }
@@ -717,13 +779,15 @@
       operation: "create workspace",
       safeContext: {
         source: requestedSource,
-        ...(repo ? {
-          provider: repo.provider,
-          platformHost: repo.platformHost,
-          owner: repo.owner,
-          name: repo.name,
-          remote: remoteWorkspaceHostKey !== undefined,
-        } : { daemonId: daemonID }),
+        ...(repo
+          ? {
+              provider: repo.provider,
+              platformHost: repo.platformHost,
+              owner: repo.owner,
+              name: repo.name,
+              remote: remoteWorkspaceHostKey !== undefined,
+            }
+          : { daemonId: daemonID }),
       },
       onFailure: (failure) => {
         if (!open || activeSession !== session) return;
@@ -733,15 +797,17 @@
             error = "This branch is checked out in another worktree or clashes with a local branch name.";
             return;
           }
-          pushedBranch = failure.problem.details?.["remote"] === true ? conflictBranch(failure.problem, "branch") : null;
+          pushedBranch =
+            failure.problem.details?.["remote"] === true ? conflictBranch(failure.problem, "branch") : null;
           error = apiErrorMessage(failure.problem, "Could not create workspace");
           return;
         }
-        error = requestedSource === "repository"
-          ? "Could not create workspace"
-          : failure instanceof Error
-            ? failure.message
-            : "Could not create or open Kata workspace";
+        error =
+          requestedSource === "repository"
+            ? "Could not create workspace"
+            : failure instanceof Error
+              ? failure.message
+              : "Could not create or open Kata workspace";
       },
     });
   }
@@ -753,7 +819,15 @@
   }
 </script>
 
-<Modal {open} title="New workspace" width={440} frameId="new-workspace" {onClose}>
+<Modal
+  {open}
+  title="New workspace"
+  width={440}
+  frameId="new-workspace"
+  onClose={() => {
+    if (!submitting) onClose();
+  }}
+>
   <form
     class="new-workspace-form"
     onsubmit={(event) => {
@@ -803,11 +877,26 @@
         />
         {#if reposError}
           <div class="field-hint">
-            <Button size="sm" onclick={() => { if (activeSession) loadRepositories(activeSession); }}>Retry</Button>
+            <Button
+              size="sm"
+              onclick={() => {
+                if (activeSession) loadRepositories(activeSession);
+              }}
+            >
+              Retry
+            </Button>
           </div>
         {:else if !reposLoading && repos.length === 0}
           <div class="field-hint empty-actions">
-            <Button size="sm" onclick={() => { onClose(); navigate("/settings?section=settings-repositories"); }}>Open Settings</Button>
+            <Button
+              size="sm"
+              onclick={() => {
+                onClose();
+                navigate("/settings?section=settings-repositories");
+              }}
+            >
+              Open Settings
+            </Button>
             <AddLocalRepositoryLink onNavigate={onClose} />
           </div>
         {/if}
@@ -825,7 +914,9 @@
         />
         <small class="field-hint">
           <GitBranchIcon size="11" strokeWidth="2" aria-hidden="true" />
-          {selected?.projectId ? "Branches from the current checkout in a new worktree." : "Branches from the repository's default branch in a new worktree."}
+          {selected?.projectId
+            ? "Branches from the current checkout in a new worktree."
+            : "Branches from the repository's default branch in a new worktree."}
         </small>
       </label>
 
@@ -843,20 +934,36 @@
             title="Workspace machine"
             disabled={submitting}
           />
-          <small class="field-hint">Files, agents and tests run on the selected machine. Change the default in Settings → Workspaces.</small>
+          <small class="field-hint">
+            Files, agents and tests run on the selected machine. Change the default in Settings → Workspaces.
+          </small>
           {#if workspaceTargetReason && !workspaceTargetPending}
             <p class="form-error" role="alert">
               {workspaceTargetReason}
               {#if workspaceHostsLoaded && workspaceHostsError}Couldn't check again.{/if}
               {#if workspaceTargetRecheckable}
-                <Button size="sm" onclick={() => { if (activeSession) loadWorkspaceHosts(activeSession); }}>Check again</Button>
+                <Button
+                  size="sm"
+                  onclick={() => {
+                    if (activeSession) loadWorkspaceHosts(activeSession);
+                  }}
+                >
+                  Check again
+                </Button>
               {/if}
             </p>
           {:else if workspaceHostsError}
             <!-- The selected machine accepts work without fresh fleet status, so this recheck does not block Create. -->
             <p class="field-message" role="status">
               Couldn't read its status. You can still create the workspace.
-              <Button size="sm" onclick={() => { if (activeSession) loadWorkspaceHosts(activeSession); }}>Check again</Button>
+              <Button
+                size="sm"
+                onclick={() => {
+                  if (activeSession) loadWorkspaceHosts(activeSession);
+                }}
+              >
+                Check again
+              </Button>
             </p>
           {/if}
         </label>
@@ -877,7 +984,14 @@
         {:else if kataDaemons.error()}
           <p class="form-error" role="alert">
             {kataDaemons.error()}
-            <Button size="sm" onclick={() => { if (activeSession) loadKataRoster(activeSession); }}>Check again</Button>
+            <Button
+              size="sm"
+              onclick={() => {
+                if (activeSession) loadKataRoster(activeSession);
+              }}
+            >
+              Check again
+            </Button>
           </p>
         {:else}
           <span class="field-message">No Kata daemons configured.</span>
@@ -899,7 +1013,14 @@
       {#if selectedDaemonProblem}
         <p class="form-error" role="alert">
           {selectedDaemonProblem}
-          <Button size="sm" onclick={() => { if (activeSession) loadKataRoster(activeSession); }}>Check again</Button>
+          <Button
+            size="sm"
+            onclick={() => {
+              if (activeSession) loadKataRoster(activeSession);
+            }}
+          >
+            Check again
+          </Button>
         </p>
       {/if}
 
@@ -912,12 +1033,18 @@
           {#each kataReferences as reference (`${reference.project_uid}:${reference.uid}`)}
             <button
               type="button"
-              class={["kata-result", {
-                "kata-result--selected": selectedKataReference?.project_uid === reference.project_uid &&
-                  selectedKataReference?.uid === reference.uid,
-              }]}
-              aria-pressed={selectedKataReference?.project_uid === reference.project_uid &&
-                selectedKataReference?.uid === reference.uid}
+              class={[
+                "kata-result",
+                {
+                  "kata-result--selected":
+                    selectedKataReference?.project_uid === reference.project_uid &&
+                    selectedKataReference?.uid === reference.uid,
+                },
+              ]}
+              aria-pressed={
+                selectedKataReference?.project_uid === reference.project_uid &&
+                selectedKataReference?.uid === reference.uid
+              }
               disabled={submitting}
               onclick={() => {
                 clearPendingLaunch();
@@ -941,14 +1068,10 @@
         <UnbrokenFlags text={error} />
         {#if pushedBranch}
           <span>Local commits are kept. If pushed changes have diverged, merge or rebase them before pushing.</span>
-          <Button size="sm" onclick={() => submit(undefined, pushedBranch ?? undefined)}>
-            Use pushed branch
-          </Button>
+          <Button size="sm" onclick={() => submit(undefined, pushedBranch ?? undefined)}>Use pushed branch</Button>
         {/if}
         {#if suggestedBranch}
-          <Button size="sm" onclick={useSuggestedBranch}>
-            Use {suggestedBranch}
-          </Button>
+          <Button size="sm" onclick={useSuggestedBranch}>Use {suggestedBranch}</Button>
         {/if}
       </p>
     {/if}
@@ -1004,7 +1127,9 @@
     cursor: pointer;
   }
 
-  .source-button:hover:not(:disabled) { color: var(--text-primary); }
+  .source-button:hover:not(:disabled) {
+    color: var(--text-primary);
+  }
 
   .source-button--active {
     border-color: var(--border-default);
@@ -1013,7 +1138,10 @@
     font-weight: 600;
   }
 
-  .source-button:disabled { cursor: not-allowed; opacity: var(--opacity-disabled); }
+  .source-button:disabled {
+    cursor: not-allowed;
+    opacity: var(--opacity-disabled);
+  }
 
   /* The picker defaults to a 300px cap, which reads as a misaligned control
      next to the full-width branch input. */
@@ -1052,7 +1180,10 @@
     font-size: var(--font-size-xs);
   }
 
-  .empty-actions { align-items: baseline; gap: 12px; }
+  .empty-actions {
+    align-items: baseline;
+    gap: 12px;
+  }
 
   .field-message {
     display: flex;
@@ -1084,11 +1215,17 @@
     cursor: pointer;
   }
 
-  .kata-result:last-child { border-bottom: 0; }
+  .kata-result:last-child {
+    border-bottom: 0;
+  }
   .kata-result:hover:not(:disabled),
-  .kata-result--selected { background: var(--bg-hover); }
+  .kata-result--selected {
+    background: var(--bg-hover);
+  }
   .kata-result strong,
-  .kata-result small { white-space: nowrap; }
+  .kata-result small {
+    white-space: nowrap;
+  }
   .kata-result span {
     min-width: 0;
     overflow: hidden;

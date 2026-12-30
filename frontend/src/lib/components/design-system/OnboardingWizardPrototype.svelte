@@ -84,21 +84,13 @@
   let workspaceCreated = $state(false);
 
   const visibleRepositories = $derived(
-    repositories.filter((repository) =>
-      repository.name.toLowerCase().includes(filter.trim().toLowerCase()),
-    ),
+    repositories.filter((repository) => repository.name.toLowerCase().includes(filter.trim().toLowerCase())),
   );
-  const availablePulls = $derived(
-    pullRequests.filter((pull) => selected.includes(pull.repo)),
-  );
-  const selectedPull = $derived(
-    availablePulls.find((pull) => pull.number === selectedPullNumber) ?? null,
-  );
+  const availablePulls = $derived(pullRequests.filter((pull) => selected.includes(pull.repo)));
+  const selectedPull = $derived(availablePulls.find((pull) => pull.number === selectedPullNumber) ?? null);
 
   function toggleRepository(name: string): void {
-    selected = selected.includes(name)
-      ? selected.filter((candidate) => candidate !== name)
-      : [...selected, name];
+    selected = selected.includes(name) ? selected.filter((candidate) => candidate !== name) : [...selected, name];
   }
 
   function stepState(id: (typeof steps)[number]["id"]): "done" | "active" | "next" {
@@ -207,7 +199,9 @@
             type="button"
             class="primary-action"
             disabled={selected.length === 0}
-            onclick={() => { phase = "sync"; }}
+            onclick={() => {
+              phase = "sync";
+            }}
           >
             Configure {repositoryCountLabel()}
           </button>
@@ -216,10 +210,7 @@
         <div class="step-heading compact-heading">
           <p class="step-number">STEP 3 OF 5</p>
           <h2>First sync is underway</h2>
-          <p>
-            The app is already useful while history fills in. Open pull
-            requests arrive first.
-          </p>
+          <p>The app is already useful while history fills in. Open pull requests arrive first.</p>
         </div>
 
         <Card level="raised" padding="none" class="sync-board">
@@ -244,10 +235,18 @@
         <div class="first-result">
           <div>
             <span class="result-label">READY NOW</span>
-            <strong>{availablePulls.length} open {availablePulls.length === 1 ? "pull request" : "pull requests"} found</strong>
+            <strong>
+              {availablePulls.length} open {availablePulls.length === 1 ? "pull request" : "pull requests"} found
+            </strong>
             <p>You do not need to wait for the full sync.</p>
           </div>
-          <button type="button" class="primary-action" onclick={() => { phase = "pulls"; }}>
+          <button
+            type="button"
+            class="primary-action"
+            onclick={() => {
+              phase = "pulls";
+            }}
+          >
             Show pull requests
           </button>
         </div>
@@ -259,9 +258,7 @@
         </div>
 
         <Card level="raised" padding="none" class="pulls-shell">
-          <div class="pulls-title-row">
-            <span>Open pull requests</span><span>{availablePulls.length}</span>
-          </div>
+          <div class="pulls-title-row"><span>Open pull requests</span><span>{availablePulls.length}</span></div>
           {#each availablePulls as pull (pull.number)}
             <button class="pull-row" type="button" onclick={() => openPull(pull)}>
               <GitPullRequestIcon size={16} aria-hidden="true" />
@@ -281,8 +278,8 @@
           <p class="step-number">STEP 5 OF 5</p>
           <h2>Start your first workspace</h2>
           <p>
-            Kenn Forge will create an isolated worktree for PR #{selectedPull.number} and keep
-            the terminal beside its review context.
+            Kenn Forge will create an isolated worktree for PR #{selectedPull.number} and keep the terminal beside its
+            review context.
           </p>
         </div>
 
@@ -300,14 +297,26 @@
             <code>~/.kenn/forge/worktrees/{selectedPull.repo}/pr-{selectedPull.number}</code>
           </div>
           <div class="launch-actions">
-            <button type="button" class="primary-action" onclick={() => { workspaceCreated = true; }}>
+            <button
+              type="button"
+              class="primary-action"
+              onclick={() => {
+                workspaceCreated = true;
+              }}
+            >
               <TerminalIcon size={14} aria-hidden="true" /> {workspaceCreated ? "Launch shell" : "Create workspace"}
             </button>
             <button type="button" class="secondary-action">Open PR first</button>
           </div>
         </Card>
 
-        <button type="button" class="restart" onclick={() => { phase = "repos"; }}>
+        <button
+          type="button"
+          class="restart"
+          onclick={() => {
+            phase = "repos";
+          }}
+        >
           Replay prototype
         </button>
       {/if}

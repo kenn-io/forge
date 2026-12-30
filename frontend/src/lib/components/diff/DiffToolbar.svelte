@@ -1,13 +1,10 @@
 <script lang="ts">
-  import { IconButton, SelectDropdown, SidebarToggle, Toggle } from "@kenn-io/kit-ui";
+  import { dismissable, IconButton, SelectDropdown, SidebarToggle, Toggle } from "@kenn-io/kit-ui";
   import ChevronsDownUp from "@lucide/svelte/icons/chevrons-down-up";
   import ChevronsUpDown from "@lucide/svelte/icons/chevrons-up-down";
   import MoreHorizontalIcon from "@lucide/svelte/icons/more-horizontal";
   import { getStores } from "../../context.js";
-  import {
-    diffFileCategoryOptions,
-    type DiffFileCategoryFilter,
-  } from "../../utils/diff-categories.js";
+  import { diffFileCategoryOptions, type DiffFileCategoryFilter } from "../../utils/diff-categories.js";
   import DiffScopePicker from "./DiffScopePicker.svelte";
   import FileJumpPicker from "./FileJumpPicker.svelte";
 
@@ -40,12 +37,9 @@
   const categoryCounts = $derived(diff.getFileCategoryCounts());
   const activeCategory = $derived(diff.getFileCategoryFilter());
   const activeCategoryLabel = $derived(
-    diffFileCategoryOptions.find((option) => option.value === activeCategory)?.label ??
-      "All",
+    diffFileCategoryOptions.find((option) => option.value === activeCategory)?.label ?? "All",
   );
-  const visibleFileCount = $derived(
-    diff.getVisibleFileList()?.files.length ?? diff.getVisibleDiffFiles().length,
-  );
+  const visibleFileCount = $derived(diff.getVisibleFileList()?.files.length ?? diff.getVisibleDiffFiles().length);
   const categorySelectOptions = $derived(
     diffFileCategoryOptions.map((option) => ({
       value: option.value,
@@ -54,9 +48,7 @@
   );
   const shouldShowFileJump = $derived(phone || showFileJump || visibleFileCount >= 10);
   const allVisibleFilesCollapsed = $derived(diff.areAllVisibleFilesCollapsed());
-  const collapseAllLabel = $derived(
-    allVisibleFilesCollapsed ? "Expand all diffs" : "Collapse all diffs",
-  );
+  const collapseAllLabel = $derived(allVisibleFilesCollapsed ? "Expand all diffs" : "Collapse all diffs");
   let menuOpen = $state(false);
   let compactMenuRef = $state<HTMLDivElement>();
 
@@ -73,16 +65,14 @@
     menuOpen = false;
   }
 
-  function handleDocumentClick(event: MouseEvent): void {
+  $effect(() => {
     if (!menuOpen) return;
-    const target = event.target;
-    if (target instanceof Node && compactMenuRef?.contains(target)) return;
-    closeCompactMenu();
-  }
-
-  function handleDocumentKeydown(event: KeyboardEvent): void {
-    if (event.key === "Escape") closeCompactMenu();
-  }
+    return dismissable({
+      owners: () => [compactMenuRef],
+      dismiss: closeCompactMenu,
+      escapeFocus: () => compactMenuRef?.querySelector("button"),
+    });
+  });
 </script>
 
 {#snippet menuContent(showFileFilters: boolean)}
@@ -116,7 +106,7 @@
             class:compact-menu-item--active={activeCategory === option.value}
             aria-pressed={activeCategory === option.value}
             type="button"
-            disabled={disabled}
+            {disabled}
             onclick={() => setFileCategoryFilter(option.value)}
           >
             <span>{option.label}</span>
@@ -135,7 +125,7 @@
           class:compact-menu-item--active={diff.getTabWidth() === opt}
           aria-pressed={diff.getTabWidth() === opt}
           type="button"
-          disabled={disabled}
+          {disabled}
           onclick={() => diff.setTabWidth(opt)}
         >
           {opt}
@@ -148,7 +138,7 @@
       <Toggle
         class="compact-switch-row"
         checked={!fileListHidden}
-        disabled={disabled}
+        {disabled}
         ariaLabel="File list"
         onchange={() => onToggleFileList()}
       >
@@ -158,7 +148,7 @@
     <Toggle
       class="compact-switch-row"
       checked={diff.getHideWhitespace()}
-      disabled={disabled}
+      {disabled}
       ariaLabel="Hide whitespace changes"
       onchange={diff.setHideWhitespace}
     >
@@ -167,7 +157,7 @@
     <Toggle
       class="compact-switch-row"
       checked={diff.getViewMode() === "split"}
-      disabled={disabled}
+      {disabled}
       ariaLabel="Side-by-side diffs"
       onchange={(checked) => diff.setViewMode(checked ? "split" : "unified")}
     >
@@ -176,7 +166,7 @@
     <Toggle
       class="compact-switch-row"
       checked={diff.getWordWrap()}
-      disabled={disabled}
+      {disabled}
       ariaLabel="Word wrap"
       onchange={diff.setWordWrap}
     >
@@ -186,7 +176,7 @@
       <Toggle
         class="compact-switch-row"
         checked={diff.getRichPreview()}
-        disabled={disabled}
+        {disabled}
         ariaLabel="Rich preview"
         onchange={diff.setRichPreview}
       >
@@ -196,22 +186,9 @@
   </div>
 {/snippet}
 
-<svelte:document onclick={handleDocumentClick} onkeydown={handleDocumentKeydown} />
-
-<div
-  class={[
-    "diff-toolbar",
-    compact && "diff-toolbar--compact",
-    phone && "diff-toolbar--phone",
-  ]}
->
+<div class={["diff-toolbar", compact && "diff-toolbar--compact", phone && "diff-toolbar--phone"]}>
   {#if fileListHidden && onToggleFileList && !phone}
-    <SidebarToggle
-      state="collapsed"
-      label="file tree"
-      onclick={onToggleFileList}
-      class="kit-sidebar-toggle--compact"
-    />
+    <SidebarToggle state="collapsed" label="file tree" onclick={onToggleFileList} class="kit-sidebar-toggle--compact" />
   {/if}
   {#if phone}
     <SelectDropdown
@@ -240,7 +217,7 @@
             class="category-btn"
             class:category-btn--active={activeCategory === option.value}
             aria-pressed={activeCategory === option.value}
-            disabled={disabled}
+            {disabled}
             onclick={() => setFileCategoryFilter(option.value)}
           >
             <span>{option.label}</span> <span class="category-count">({categoryCounts[option.value]})</span>
@@ -279,7 +256,7 @@
         aria-label="More diff filters"
         aria-expanded={menuOpen}
         title="More diff filters"
-        disabled={disabled}
+        {disabled}
         onclick={() => {
           if (disabled) return;
           menuOpen = !menuOpen;

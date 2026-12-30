@@ -131,18 +131,14 @@
 
   const diff = $derived(diffStore.getDiff());
   const visibleFiles = $derived(diffStore.getVisibleDiffFiles());
-  const navigationFiles = $derived(
-    diffStore.getVisibleFileList()?.files ?? visibleFiles,
-  );
+  const navigationFiles = $derived(diffStore.getVisibleFileList()?.files ?? visibleFiles);
   const loading = $derived(diffStore.isDiffLoading());
   const error = $derived(diffStore.getDiffError());
   const reviewWarning = $derived(diffReviewDraft?.getWarning() ?? null);
   const tabWidth = $derived(diffStore.getTabWidth());
   const wordWrap = $derived(diffStore.getWordWrap());
   const filePreviewGeneration = $derived(diffStore.getFilePreviewGeneration());
-  const scopeKind = $derived(
-    "getScope" in diffStore ? diffStore.getScope().kind : "head",
-  );
+  const scopeKind = $derived("getScope" in diffStore ? diffStore.getScope().kind : "head");
   // A pull request can move on while its diff is on screen. The review stays
   // bound to the shown head, so that unsent text and the scroll position
   // survive, and publishing names the code that the reviewer saw.
@@ -151,10 +147,7 @@
   // never load a diff for a head that only the provider has moved.
   const loadableHeadSHA = $derived(currentHeadSHA || diffHeadSHA);
   const behindHead = $derived(
-    scopeKind === "head" &&
-      !!loadableHeadSHA &&
-      !!diff?.diff_head_sha &&
-      diff.diff_head_sha !== loadableHeadSHA,
+    scopeKind === "head" && !!loadableHeadSHA && !!diff?.diff_head_sha && diff.diff_head_sha !== loadableHeadSHA,
   );
   const reloadBlockedReason = $derived.by(() => {
     if (diffReviewDraft?.hasPendingCommentEdits()) return "Save or cancel draft comment edits before reloading";
@@ -198,12 +191,7 @@
     const nextReviewEnabled = reviewEnabled;
     const nextDiffHeadSHA = reviewHeadSHA;
     untrack(() => {
-      diffReviewDraft?.setContext(
-        nextRef,
-        nextNumber,
-        nextReviewEnabled,
-        nextDiffHeadSHA,
-      );
+      diffReviewDraft?.setContext(nextRef, nextNumber, nextReviewEnabled, nextDiffHeadSHA);
     });
   });
 
@@ -214,28 +202,27 @@
     if (!area || !diff || loading || restoredScrollScope === restoreKey) return;
     restoredScrollScope = restoreKey;
     scrollRestoreExecution?.interrupt();
-    scrollRestoreExecution = untrack(() => runtime.runCommand(
-      nextAnimationFrame.pipe(
-        Effect.andThen(Effect.sync(() => {
-          if (diffArea !== area) return;
-          area.scrollTop = Math.max(0, restoreTop);
-          wakeDiffVirtualizer();
-        })),
-        Effect.asVoid,
+    scrollRestoreExecution = untrack(() =>
+      runtime.runCommand(
+        nextAnimationFrame.pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              if (diffArea !== area) return;
+              area.scrollTop = Math.max(0, restoreTop);
+              wakeDiffVirtualizer();
+            }),
+          ),
+          Effect.asVoid,
+        ),
+        { operation: "restore diff scroll position", safeContext: {}, onFailure: () => {} },
       ),
-      { operation: "restore diff scroll position", safeContext: {}, onFailure: () => {} },
-    ));
+    );
   });
 
   $effect(() => {
     const area = diffArea;
     const content = diffContent;
-    if (
-      !area ||
-      !content ||
-      typeof ResizeObserver === "undefined" ||
-      typeof IntersectionObserver === "undefined"
-    ) {
+    if (!area || !content || typeof ResizeObserver === "undefined" || typeof IntersectionObserver === "undefined") {
       diffVirtualizer = undefined;
       return;
     }
@@ -316,11 +303,7 @@
   }
 
   function cancelProgrammaticScrollIfUserOverrides(): void {
-    if (
-      scrollingToTarget ||
-      normalizeScrollTarget(diffStore.getScrollTarget()) ||
-      diffStore.isScrolling()
-    ) {
+    if (scrollingToTarget || normalizeScrollTarget(diffStore.getScrollTarget()) || diffStore.isScrolling()) {
       cancelPendingProgrammaticScroll();
     }
   }
@@ -368,11 +351,13 @@
     }
 
     scrollWithinDiffArea(targetEl, 72);
-    targetEl.dispatchEvent(new CustomEvent("diff-line-reached", {
-      bubbles: true,
-      composed: true,
-      detail: { line: target.line, side: target.side ?? "right" },
-    }));
+    targetEl.dispatchEvent(
+      new CustomEvent("diff-line-reached", {
+        bubbles: true,
+        composed: true,
+        detail: { line: target.line, side: target.side ?? "right" },
+      }),
+    );
     // Its line is on screen, but the draft comment itself is still to come.
     if (target.draftCommentID !== undefined && !commentEl) return false;
     targetEl.focus({ preventScroll: true });
@@ -392,7 +377,11 @@
     const hunks = visibleFiles.find((file) => file.path === path)?.hunks ?? [];
     const starts = hunks.map((hunk) => (side === "left" ? hunk.old_start : hunk.new_start));
     // A line inside a change section is under no bar, only not drawn yet.
-    if (hunks.some((hunk, i) => line >= starts[i]! && line < starts[i]! + (side === "left" ? hunk.old_count : hunk.new_count))) {
+    if (
+      hunks.some(
+        (hunk, i) => line >= starts[i]! && line < starts[i]! + (side === "left" ? hunk.old_count : hunk.new_count),
+      )
+    ) {
       return null;
     }
     const next = starts.findIndex((start) => line < start);
@@ -402,14 +391,17 @@
     const root = file?.querySelector<HTMLElement>(
       '.kit-pierre-diff__shell[aria-busy="false"] .kit-pierre-diff__container',
     )?.shadowRoot;
-    const buttons = [...(root?.querySelectorAll<HTMLElement>("[data-separator][data-expand-index] [data-expand-button]") ?? [])];
+    const buttons = [
+      ...(root?.querySelectorAll<HTMLElement>("[data-separator][data-expand-index] [data-expand-button]") ?? []),
+    ];
     const barIndex = (button: HTMLElement) => button.closest<HTMLElement>("[data-expand-index]")?.dataset.expandIndex;
     let button = buttons.find((candidate) => barIndex(candidate) === String(bar));
     const opensLine = button !== undefined;
     // Another click would restart the load, so ask for the file only once. A line the virtualizer
     // can place is already loaded, and the bar above it now holds unrelated lines.
     const placed = file && diffVirtualizer?.lineTop(file, line, side) !== undefined;
-    if (!opensLine && bar === hunks.length && !fileRequested && !placed) button = buttons.findLast((candidate) => !candidate.hasAttribute("data-expand-all-button"));
+    if (!opensLine && bar === hunks.length && !fileRequested && !placed)
+      button = buttons.findLast((candidate) => !candidate.hasAttribute("data-expand-all-button"));
     const waiting = fileRequested ? "file" : null;
     if (!button) return waiting;
     button.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true, shiftKey: opensLine }));
@@ -420,17 +412,13 @@
     if (!diffArea) return false;
     if (target.line == null) return isFileVisible(target.path);
 
-    const targetEl = target.draftCommentID === undefined
-      ? lineTargetElement(target)
-      : draftCommentElement(target.draftCommentID);
+    const targetEl =
+      target.draftCommentID === undefined ? lineTargetElement(target) : draftCommentElement(target.draftCommentID);
     if (!targetEl) return false;
 
     const areaRect = diffArea.getBoundingClientRect();
     const elRect = targetEl.getBoundingClientRect();
-    return areaRect.height > 0 &&
-      elRect.height > 0 &&
-      elRect.bottom > areaRect.top &&
-      elRect.top < areaRect.bottom;
+    return areaRect.height > 0 && elRect.height > 0 && elRect.bottom > areaRect.top && elRect.top < areaRect.bottom;
   }
 
   function isScrollTargetReady(target: DiffScrollTarget): boolean {
@@ -447,7 +435,8 @@
   // Where no text diff is drawn, the jump ends at the file.
   function jumpToDraftComment(comment: DiffReviewDraftComment): void {
     const side = reviewSideFromValue(comment.side);
-    const drawable = draftCommentElement(comment.id) !== null ||
+    const drawable =
+      draftCommentElement(comment.id) !== null ||
       diffStore.isFileCollapsed(owner, name, number, comment.path) ||
       diffFileElement(comment.path)?.querySelector(".text-diff") != null;
     if (drawable) diffStore.requestScrollToLine(comment.path, comment.line, side, comment.id);
@@ -461,9 +450,11 @@
     virtualizerWakeExecution?.interrupt();
     virtualizerWakeExecution = runtime.runCommand(
       nextAnimationFrame.pipe(
-        Effect.andThen(Effect.sync(() => {
-          if (diffArea === area) area.dispatchEvent(new Event("scroll"));
-        })),
+        Effect.andThen(
+          Effect.sync(() => {
+            if (diffArea === area) area.dispatchEvent(new Event("scroll"));
+          }),
+        ),
         Effect.asVoid,
       ),
       { operation: "wake diff virtualizer", safeContext: {}, onFailure: () => {} },
@@ -486,11 +477,13 @@
       const run = scrollTargetRun + 1;
       scrollTargetRun = run;
       scrollTargetExecution?.interrupt();
-      scrollTargetExecution = untrack(() => runtime.runCommand(scrollToTargetAfterDom(target, run), {
-        operation: "scroll diff to target",
-        safeContext: { path: target.path, line: target.line ?? 0 },
-        onFailure: () => {},
-      }));
+      scrollTargetExecution = untrack(() =>
+        runtime.runCommand(scrollToTargetAfterDom(target, run), {
+          operation: "scroll diff to target",
+          safeContext: { path: target.path, line: target.line ?? 0 },
+          onFailure: () => {},
+        }),
+      );
     }
   });
 
@@ -499,29 +492,28 @@
     run: number,
   ) {
     yield* Effect.promise(() => tick());
-    if (
-      scrollTargetRun !== run ||
-      !sameScrollTarget(normalizeScrollTarget(diffStore.getScrollTarget()), target)
-    ) return;
+    if (scrollTargetRun !== run || !sameScrollTarget(normalizeScrollTarget(diffStore.getScrollTarget()), target))
+      return;
 
     // A collapsed file has no lines to jump to.
     if (target.line != null && diffStore.isFileCollapsed(owner, name, number, target.path)) {
       diffStore.toggleFileCollapsed(owner, name, number, target.path);
     }
 
-    const requiredVisibleFrames = target.line == null
-      ? requiredFileTargetVisibleFrames
-      : requiredLineTargetVisibleFrames;
+    const requiredVisibleFrames =
+      target.line == null ? requiredFileTargetVisibleFrames : requiredLineTargetVisibleFrames;
     let visibleFrames = 0;
     let targetReached = false;
     let openedHiddenLines: "line" | "file" | null = null;
     // Only a jump that clicked a bar is still waiting on the file.
-    for (let attempt = 0; attempt < (openedHiddenLines ? maxLineTargetAttempts : maxScrollTargetAttempts); attempt += 1) {
+    for (
+      let attempt = 0;
+      attempt < (openedHiddenLines ? maxLineTargetAttempts : maxScrollTargetAttempts);
+      attempt += 1
+    ) {
       yield* nextAnimationFrame;
-      if (
-        scrollTargetRun !== run ||
-        !sameScrollTarget(normalizeScrollTarget(diffStore.getScrollTarget()), target)
-      ) return;
+      if (scrollTargetRun !== run || !sameScrollTarget(normalizeScrollTarget(diffStore.getScrollTarget()), target))
+        return;
       if (!targetReached) {
         targetReached = scrollToTarget(target);
       }
@@ -556,30 +548,24 @@
         return;
       }
     }
-    if (
-      scrollTargetRun === run &&
-      sameScrollTarget(normalizeScrollTarget(diffStore.getScrollTarget()), target)
-    ) {
+    if (scrollTargetRun === run && sameScrollTarget(normalizeScrollTarget(diffStore.getScrollTarget()), target)) {
       diffStore.consumeScrollTarget();
       scrollingToTarget = null;
       finishProgrammaticScroll();
     }
   });
 
-  function sameScrollTarget(
-    left: DiffScrollTarget | null,
-    right: DiffScrollTarget,
-  ): boolean {
-    return !!left &&
+  function sameScrollTarget(left: DiffScrollTarget | null, right: DiffScrollTarget): boolean {
+    return (
+      !!left &&
       left.path === right.path &&
       left.line === right.line &&
       left.side === right.side &&
-      left.draftCommentID === right.draftCommentID;
+      left.draftCommentID === right.draftCommentID
+    );
   }
 
-  function normalizeScrollTarget(
-    target: DiffScrollTarget | string | null,
-  ): DiffScrollTarget | null {
+  function normalizeScrollTarget(target: DiffScrollTarget | string | null): DiffScrollTarget | null {
     if (typeof target === "string") return { path: target };
     return target;
   }
@@ -615,10 +601,7 @@
   function isTextEntryTarget(target: EventTarget | null): boolean {
     if (!(target instanceof HTMLElement)) return false;
     const tag = target.tagName;
-    return tag === "INPUT" ||
-      tag === "TEXTAREA" ||
-      tag === "SELECT" ||
-      target.isContentEditable;
+    return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
   }
 
   function pageDiffArea(direction: 1 | -1): void {
@@ -633,10 +616,7 @@
     onScrollTopChange?.(area.scrollTop);
   }
 
-  function shouldContainWheelAtDiffBoundary(
-    event: WheelEvent,
-    area: HTMLElement,
-  ): boolean {
+  function shouldContainWheelAtDiffBoundary(event: WheelEvent, area: HTMLElement): boolean {
     if (event.deltaY === 0) return false;
 
     const maxScrollTop = Math.max(0, area.scrollHeight - area.clientHeight);
@@ -649,9 +629,7 @@
     cancelProgrammaticScrollIfUserOverrides();
     if (!(event instanceof WheelEvent)) return;
 
-    const area = event.currentTarget instanceof HTMLElement
-      ? event.currentTarget
-      : diffArea;
+    const area = event.currentTarget instanceof HTMLElement ? event.currentTarget : diffArea;
     if (!area || !shouldContainWheelAtDiffBoundary(event, area)) return;
     event.preventDefault();
   }
@@ -719,8 +697,12 @@
 
   $effect(() => {
     if (!keyboardActive) return;
-    const entry = (id: string, label: string, key: string): CheatsheetEntry =>
-      ({ id: `diff-view.${id}`, label, binding: { key }, scope: "detail-pr" });
+    const entry = (id: string, label: string, key: string): CheatsheetEntry => ({
+      id: `diff-view.${id}`,
+      label,
+      binding: { key },
+      scope: "detail-pr",
+    });
     // A single commit's diff (number 0) has no commits to step through.
     const unregister = registerCheatsheetEntries("diff-view", [
       ...(navigationKeysEnabled()
@@ -763,7 +745,9 @@
           title={reloadBlockedReason}
           disabled={reloadBlockedReason !== undefined}
           onclick={() => diffStore.retryDiff()}
-        >Reload</Button>
+        >
+          Reload
+        </Button>
       {/if}
     </div>
   {/if}
@@ -777,7 +761,12 @@
         {#if error}<Button size="sm" onclick={() => diffStore.retryDiff()}>Retry</Button>{/if}
       </div>
     {:else if error}
-      {#if reportErrors}<ErrorShown kind="pr_viewed" scope={`${providerItemKey({ provider, platformHost: platformHost ?? "", owner, name, number })}:diff`} />{/if}
+      {#if reportErrors}
+        <ErrorShown
+          kind="pr_viewed"
+          scope={`${providerItemKey({ provider, platformHost: platformHost ?? "", owner, name, number })}:diff`}
+        />
+      {/if}
       <div class="diff-state">
         <p class="diff-state-msg diff-state-msg--error">{error}</p>
         <Button size="sm" onclick={() => diffStore.retryDiff()}>Retry</Button>
@@ -818,7 +807,11 @@
                 canReplyToThreads={canReplyToThreads && !diff?.stale}
                 diffHeadSHA={reviewHeadSHA}
                 diffBehindHead={behindHead}
-                lineDraftKey={prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, `line:${file.path}`)}
+                lineDraftKey={prDraftKey(
+                  { provider, platformHost, repositoryKey, owner, name, repoPath },
+                  number,
+                  `line:${file.path}`,
+                )}
                 {nativeMultilineRanges}
                 {reviewThreads}
                 virtualizer={diffVirtualizer}
@@ -828,7 +821,22 @@
               {#if reviewWarning}
                 <div class="review-warning">{reviewWarning}</div>
               {/if}
-              <DiffReviewDraftTray draftKey={prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, "summary")} editDraftKey={(comment) => prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, pendingEditField(comment))} publishBlocked={behindHead} onjump={jumpToDraftComment} />
+              <DiffReviewDraftTray
+                draftKey={prDraftKey(
+                  { provider, platformHost, repositoryKey, owner, name, repoPath },
+                  number,
+                  "summary",
+                )}
+                editDraftKey={(comment) =>
+                  prDraftKey(
+                    { provider, platformHost, repositoryKey, owner, name, repoPath },
+                    number,
+                    pendingEditField(comment),
+                  )
+                }
+                publishBlocked={behindHead}
+                onjump={jumpToDraftComment}
+              />
             {:else if reviewUnavailableReason}
               <div class="review-warning">{reviewUnavailableReason}</div>
             {/if}
@@ -907,5 +915,4 @@
   .diff-state-msg--error {
     color: var(--accent-red);
   }
-
 </style>

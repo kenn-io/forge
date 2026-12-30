@@ -29,27 +29,30 @@
 
   $effect(() => {
     const loadVersion = executeGeneratedApiRequest("GET /version", (client, signal) =>
-      client.SystemService.getVersion({ signal })
+      client.SystemService.getVersion({ signal }),
     ).pipe(
-      Effect.tap((version) => Effect.sync(() => {
-        appVersion = version.version;
-      })),
+      Effect.tap((version) =>
+        Effect.sync(() => {
+          appVersion = version.version;
+        }),
+      ),
       Effect.catch(() => Effect.void),
     );
     const updateRelativeTimes = Effect.sleep("10 seconds").pipe(
-      Effect.andThen(Effect.sync(() => {
-        tick += 1;
-      })),
+      Effect.andThen(
+        Effect.sync(() => {
+          tick += 1;
+        }),
+      ),
       Effect.forever,
     );
-    const execution = untrack(() => runtime.runCommand(
-      Effect.all([loadVersion, updateRelativeTimes], { concurrency: "unbounded", discard: true }),
-      {
+    const execution = untrack(() =>
+      runtime.runCommand(Effect.all([loadVersion, updateRelativeTimes], { concurrency: "unbounded", discard: true }), {
         operation: "load status bar version and update relative times",
         safeContext: {},
         onFailure: () => {},
-      },
-    ));
+      }),
+    );
     return execution.interrupt;
   });
 
@@ -72,22 +75,28 @@
   }
 
   const openPulls = $derived(
-    (isWorkspacePage(getPage()) ? workspaceItemSearch.getPulls() : pulls.getFilteredPulls()).filter((pr) => pr.State === "open"),
+    (isWorkspacePage(getPage()) ? workspaceItemSearch.getPulls() : pulls.getFilteredPulls()).filter(
+      (pr) => pr.State === "open",
+    ),
   );
   const openIssues = $derived(
-    (isWorkspacePage(getPage()) ? workspaceItemSearch.getIssues() : issues.getFilteredIssues()).filter((issue) => issue.State === "open"),
+    (isWorkspacePage(getPage()) ? workspaceItemSearch.getIssues() : issues.getFilteredIssues()).filter(
+      (issue) => issue.State === "open",
+    ),
   );
 
   interface RepoBackedItem {
-    repo?: {
-      provider?: string | undefined;
-      platform_host?: string | undefined;
-      platform_repo_id?: number | undefined;
-      bitbucket_repository_uuid?: string | undefined;
-      repo_path?: string | undefined;
-      owner?: string | undefined;
-      name?: string | undefined;
-    } | undefined;
+    repo?:
+      | {
+          provider?: string | undefined;
+          platform_host?: string | undefined;
+          platform_repo_id?: number | undefined;
+          bitbucket_repository_uuid?: string | undefined;
+          repo_path?: string | undefined;
+          owner?: string | undefined;
+          name?: string | undefined;
+        }
+      | undefined;
     platform_host?: string | undefined;
     repo_owner?: string | undefined;
     repo_name?: string | undefined;
@@ -107,10 +116,9 @@
   function repoKey(item: RepoBackedItem): string {
     const provider = item.repo?.provider ?? "";
     const platformHost = item.repo?.platform_host ?? item.platform_host ?? "";
-    const repoPath = item.repo?.repo_path
-      ?? [item.repo?.owner ?? item.repo_owner, item.repo?.name ?? item.repo_name]
-        .filter(Boolean)
-        .join("/");
+    const repoPath =
+      item.repo?.repo_path ??
+      [item.repo?.owner ?? item.repo_owner, item.repo?.name ?? item.repo_name].filter(Boolean).join("/");
     return repoIdentityKey({
       provider,
       platformHost,
@@ -122,8 +130,10 @@
   }
 
   const globalCounts = $derived.by((): StatusCounts => {
-    const pullsCapped = !isWorkspacePage(getPage()) && ["open", "all"].includes(pulls.getFilterState()) && pulls.isListCapped();
-    const issuesCapped = !isWorkspacePage(getPage()) && issues.getIssueFilterState() === "all" && issues.isIssueListCapped();
+    const pullsCapped =
+      !isWorkspacePage(getPage()) && ["open", "all"].includes(pulls.getFilterState()) && pulls.isListCapped();
+    const issuesCapped =
+      !isWorkspacePage(getPage()) && issues.getIssueFilterState() === "all" && issues.isIssueListCapped();
     const repos = new Set<string>();
     for (const pr of openPulls) repos.add(repoKey(pr));
     for (const issue of openIssues) repos.add(repoKey(issue));
@@ -188,17 +198,14 @@
   }
 
   let rateLimits = $derived.by(() => {
-	void tick;
-	return sync.getRateLimits();
+    void tick;
+    return sync.getRateLimits();
   });
   let hasRateLimits = $derived(
-	Object.keys(rateLimits.provider_pools).length > 0
-	|| Object.keys(rateLimits.local_ceilings).length > 0,
+    Object.keys(rateLimits.provider_pools).length > 0 || Object.keys(rateLimits.local_ceilings).length > 0,
   );
 
-  let hasLocalCeilingFailure = $derived(
-    sync.getSyncState()?.last_error_code === "localSyncCeilingExhausted",
-  );
+  let hasLocalCeilingFailure = $derived(sync.getSyncState()?.last_error_code === "localSyncCeilingExhausted");
   let localCeilingFailure = $derived.by(() => {
     const status = sync.getSyncState();
     if (!status || !hasLocalCeilingFailure) return null;
@@ -206,10 +213,7 @@
       ? rateLimits.local_ceilings[status.last_error_ceiling_key]
       : undefined;
     if (!ceiling) return null;
-    if (
-      !status.last_error_ceiling_reset_at
-      || ceiling.reset_at !== status.last_error_ceiling_reset_at
-    ) return null;
+    if (!status.last_error_ceiling_reset_at || ceiling.reset_at !== status.last_error_ceiling_reset_at) return null;
     return {
       spent: ceiling.spent,
       limit: ceiling.limit,
@@ -264,8 +268,14 @@
       <span class="status-sep">&middot;</span>
       <span
         class="status-item"
-        title={isActivityStatusSurface() ? "Code-host repositories with visible pull requests or issues" : "Code-host repositories with open pull requests or issues"}
-      >{counts.repos} code-host {counts.repos === 1 ? "repo" : "repos"}</span>
+        title={
+          isActivityStatusSurface()
+            ? "Code-host repositories with visible pull requests or issues"
+            : "Code-host repositories with open pull requests or issues"
+        }
+      >
+        {counts.repos} code-host {counts.repos === 1 ? "repo" : "repos"}
+      </span>
     </span>
   {/snippet}
   {#snippet right()}
@@ -276,7 +286,9 @@
         aria-label="Airplane mode: open Sync settings"
         title="Automatic background sync is paused; an update already running will finish. Open Sync settings"
         onclick={() => navigate("/settings?section=settings-sync")}
-      >airplane mode</button>
+      >
+        airplane mode
+      </button>
       <span class="status-sep">&middot;</span>
     {/if}
     {@const relay = sync.getSyncState()?.relay}
@@ -289,10 +301,10 @@
         <BudgetBars providerPools={rateLimits.provider_pools} onclick={togglePopover} expanded={popoverOpen} />
         {#if popoverOpen}
           <BudgetPopover
-			providerPools={rateLimits.provider_pools}
-			localCeilings={rateLimits.local_ceilings}
-			onclose={closePopover}
-		  />
+            providerPools={rateLimits.provider_pools}
+            localCeilings={rateLimits.local_ceilings}
+            onclose={closePopover}
+          />
         {/if}
       </span>
       <span class="status-sep">&middot;</span>
@@ -307,10 +319,9 @@
       </span>
       <span class="status-sep">&middot;</span>
     {:else if hasLocalCeilingFailure}
-      <span
-        class="status-item status-item--error status-item--local-ceiling"
-        title={localCeilingFailureTitle()}
-      >{localCeilingFailureText()}</span>
+      <span class="status-item status-item--error status-item--local-ceiling" title={localCeilingFailureTitle()}>
+        {localCeilingFailureText()}
+      </span>
       <span class="status-sep">&middot;</span>
     {:else if repoErrors.length > 0}
       <button
@@ -318,7 +329,9 @@
         class="status-item status-item--error status-button"
         title={repoErrorsTitle()}
         onclick={() => navigate("/settings?section=settings-repositories")}
-      >{repoErrors.length} {repoErrors.length === 1 ? "repo" : "repos"} failing</button>
+      >
+        {repoErrors.length} {repoErrors.length === 1 ? "repo" : "repos"} failing
+      </button>
       <span class="status-sep">&middot;</span>
       {#if tokenOwners.length === 1 && tokenOwners[0]}
         {@const owner = tokenOwners[0]}
@@ -327,7 +340,9 @@
           class="status-item status-item--error status-button status-token"
           title="add token for {owner}"
           onclick={() => navigate(accountsPath(owner))}
-        >add token for {owner}</button>
+        >
+          add token for {owner}
+        </button>
         <span class="status-group status-group--yield"><span class="status-sep">&middot;</span></span>
       {:else if tokenOwners.length > 1}
         <Menu align="end" class="status-token-menu">
@@ -338,7 +353,9 @@
                 title="add tokens for {tokenOwners.length} organizations"
                 aria-label="add tokens for {tokenOwners.length} organizations"
                 {@attach attachment}
-              >add {tokenOwners.length} org tokens</button>
+              >
+                add {tokenOwners.length} org tokens
+              </button>
             {/snippet}
           </MenuTrigger>
           <MenuContent ariaLabel="Organizations that need a token">
@@ -357,7 +374,9 @@
         title={sync.getSyncState()?.last_error}
         disabled={sync.getSyncState()?.running || sync.getProviderAvailable() === false}
         onclick={() => sync.triggerSync()}
-      >sync error</button>
+      >
+        sync error
+      </button>
       <span class="status-sep">&middot;</span>
     {/if}
     {#if liveUpdateState === "reconnecting" || (liveUpdateState === "disconnected" && events.getLastError())}

@@ -1,5 +1,14 @@
 <script lang="ts">
-  import { autoReposition, Button, Checkbox, dismissable, floatingPopoverStyle, overlayScrollbars, SearchInput, isComposingKey } from "@kenn-io/kit-ui";
+  import {
+    autoReposition,
+    Button,
+    Checkbox,
+    dismissable,
+    floatingPopoverStyle,
+    overlayScrollbars,
+    SearchInput,
+    isComposingKey,
+  } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import { onDestroy, untrack } from "svelte";
   import { executeGeneratedApiRequest } from "../../api/generated-api.js";
@@ -22,18 +31,27 @@
     state?: string;
   };
 
-  const { workspaceID, viewedPR, viewedIssue, hasLinkedPR, hasLinkedIssue, disabled, searchAnchor, onSearchClose, onselect }:
-    {
-      workspaceID: string;
-      viewedPR: NumberedRouteItemRef | null;
-      viewedIssue: NumberedRouteItemRef | null;
-      hasLinkedPR: boolean;
-      hasLinkedIssue: boolean;
-      disabled: boolean;
-      searchAnchor: HTMLElement;
-      onSearchClose: () => void;
-      onselect: (itemType: ItemType, item: NumberedRouteItemRef | null) => void;
-    } = $props();
+  const {
+    workspaceID,
+    viewedPR,
+    viewedIssue,
+    hasLinkedPR,
+    hasLinkedIssue,
+    disabled,
+    searchAnchor,
+    onSearchClose,
+    onselect,
+  }: {
+    workspaceID: string;
+    viewedPR: NumberedRouteItemRef | null;
+    viewedIssue: NumberedRouteItemRef | null;
+    hasLinkedPR: boolean;
+    hasLinkedIssue: boolean;
+    disabled: boolean;
+    searchAnchor: HTMLElement;
+    onSearchClose: () => void;
+    onselect: (itemType: ItemType, item: NumberedRouteItemRef | null) => void;
+  } = $props();
 
   const runtime = getAppRuntime();
   const searchStore = getStores().workspaceItemSearch;
@@ -52,22 +70,43 @@
   let highlightIndex = $state(0);
   const listID = $props.id();
   const resetRows = $derived<SearchOption[]>([
-    ...(viewedPR !== null ? [{ key: "reset-pr", itemType: "pr" as const, item: null, label: hasLinkedPR ? "Use linked PR" : "Clear PR selection" }] : []),
-    ...(viewedIssue !== null ? [{ key: "reset-issue", itemType: "issue" as const, item: null, label: hasLinkedIssue ? "Use linked issue" : "Clear issue selection" }] : []),
+    ...(viewedPR !== null
+      ? [
+          {
+            key: "reset-pr",
+            itemType: "pr" as const,
+            item: null,
+            label: hasLinkedPR ? "Use linked PR" : "Clear PR selection",
+          },
+        ]
+      : []),
+    ...(viewedIssue !== null
+      ? [
+          {
+            key: "reset-issue",
+            itemType: "issue" as const,
+            item: null,
+            label: hasLinkedIssue ? "Use linked issue" : "Clear issue selection",
+          },
+        ]
+      : []),
   ]);
-  const rows = $derived([
-    ...resetRows,
-    ...options,
-  ]);
+  const rows = $derived([...resetRows, ...options]);
   const activeIndex = $derived(Math.min(highlightIndex, Math.max(0, rows.length - 1)));
   let searchExecution: AppExecution<unknown, unknown> | undefined;
 
   function itemKey(itemType: ItemType, item: NumberedRouteItemRef | null): string {
-    return item === null ? "" : JSON.stringify([itemType, repoIdentityKey({
-      ...item,
-      provider: canonicalProvider(item.provider),
-      platformHost: resolvedPlatformHost(item.provider, item.platformHost),
-    }), item.number]);
+    return item === null
+      ? ""
+      : JSON.stringify([
+          itemType,
+          repoIdentityKey({
+            ...item,
+            provider: canonicalProvider(item.provider),
+            platformHost: resolvedPlatformHost(item.provider, item.platformHost),
+          }),
+          item.number,
+        ]);
   }
 
   function searchOption(itemType: ItemType, result: PullRequest | Issue): SearchOption {
@@ -85,7 +124,14 @@
       itemType,
       item,
       label: `#${item.number} · ${result.Title}`,
-      state: result.State === "merged" ? "Merged" : result.State === "closed" ? "Closed" : "IsDraft" in result && result.IsDraft ? "Draft" : "Open",
+      state:
+        result.State === "merged"
+          ? "Merged"
+          : result.State === "closed"
+            ? "Closed"
+            : "IsDraft" in result && result.IsDraft
+              ? "Draft"
+              : "Open",
     };
   }
 
@@ -108,26 +154,39 @@
     const params = { state: "all", q: query.trim(), limit: 30 };
     searchExecution = runtime.runCommand(
       Effect.sleep("150 millis").pipe(
-        Effect.andThen(Effect.all({
-          pulls: executeGeneratedApiRequest("search workspace pull requests", (client, signal) =>
-            client.PullRequestsService.listPulls(params, { signal }),
-          ).pipe((read) => retryIdempotentRead(read, isTransientPickerReadFailure)),
-          issues: executeGeneratedApiRequest("search workspace issues", (client, signal) =>
-            client.IssuesService.listIssues(params, { signal }),
-          ).pipe((read) => retryIdempotentRead(read, isTransientPickerReadFailure)),
-        }, { concurrency: "unbounded" })),
-        Effect.tap(({ pulls, issues }) => Effect.sync(() => {
-          remoteOptions = [
-            ...pulls.map((pull) => searchOption("pr", pull)),
-            ...issues.map((issue) => searchOption("issue", issue)),
-          ];
-        })),
-        Effect.ensuring(Effect.sync(() => { remoteLoading = false; })),
+        Effect.andThen(
+          Effect.all(
+            {
+              pulls: executeGeneratedApiRequest("search workspace pull requests", (client, signal) =>
+                client.PullRequestsService.listPulls(params, { signal }),
+              ).pipe((read) => retryIdempotentRead(read, isTransientPickerReadFailure)),
+              issues: executeGeneratedApiRequest("search workspace issues", (client, signal) =>
+                client.IssuesService.listIssues(params, { signal }),
+              ).pipe((read) => retryIdempotentRead(read, isTransientPickerReadFailure)),
+            },
+            { concurrency: "unbounded" },
+          ),
+        ),
+        Effect.tap(({ pulls, issues }) =>
+          Effect.sync(() => {
+            remoteOptions = [
+              ...pulls.map((pull) => searchOption("pr", pull)),
+              ...issues.map((issue) => searchOption("issue", issue)),
+            ];
+          }),
+        ),
+        Effect.ensuring(
+          Effect.sync(() => {
+            remoteLoading = false;
+          }),
+        ),
       ),
       {
         operation: "search workspace PRs and issues",
         safeContext: { workspaceID },
-        onFailure: () => { remoteError = "Could not load PRs and issues."; },
+        onFailure: () => {
+          remoteError = "Could not load PRs and issues.";
+        },
       },
     );
   }
@@ -184,18 +243,27 @@
 </script>
 
 {#if !disabled}
-  <div class="item-search-popover kit-popover-card" role="dialog" aria-label="Search PRs and issues" {@attach mountSearchPopover}>
-    <!-- kit-ui-check-ignore: this toolbar popover needs an icon trigger and an immediately focused search input, which Typeahead does not expose -->
-    <SearchInput role="combobox"
+  <div
+    class="item-search-popover kit-popover-card"
+    /* kit-ui-check-ignore: opens beside a trigger that another component renders */
+    role="dialog"
+    aria-label="Search PRs and issues"
+    {@attach mountSearchPopover}
+  >
+    <SearchInput
+      /* kit-ui-check-ignore: this toolbar popover needs an icon trigger and an immediately focused search input, which Typeahead does not expose */
+      role="combobox"
       bind:value={query}
       size="sm"
       block
       autofocus
       ariaLabel="Search PRs and issues"
-      placeholder={includeClosed ? "Search PRs and issues across repositories" : "Search open PRs and issues across repositories"}
+      placeholder={
+        includeClosed ? "Search PRs and issues across repositories" : "Search open PRs and issues across repositories"
+      }
       ariaExpanded={true}
       ariaControls={listID}
-      {...(!loading && rows[activeIndex] ? { ariaActivedescendant: `${listID}-${activeIndex}` } : {})}
+      {...!loading && rows[activeIndex] ? { ariaActivedescendant: `${listID}-${activeIndex}` } : {}}
       ariaAutocomplete="list"
       oninput={searchItems}
       onkeydown={handleSearchKeydown}
@@ -204,13 +272,27 @@
       <Checkbox
         checked={includeClosed}
         label="Include closed"
-        onchange={(checked) => { includeClosed = checked; searchItems(query); }}
+        onchange={(checked) => {
+          includeClosed = checked;
+          searchItems(query);
+        }}
       />
     </div>
-    {#if error}<div class="item-search-message" role="alert">{error} <Button size="sm" onclick={() => searchItems(query)}>Retry</Button></div>{/if}
+    {#if error}
+      <div class="item-search-message" role="alert">
+        {error} <Button size="sm" onclick={() => searchItems(query)}>Retry</Button>
+      </div>
+    {/if}
     {#if loading}<div class="item-search-message" role="status">Loading PRs and issues…</div>{/if}
-    <!-- kit-ui-check-ignore: same toolbar popover exception as the combobox above -->
-    <div id={listID} class="item-search-results" role="listbox" aria-label="PRs and issues" aria-busy={loading} {@attach overlayScrollbars({ axis: "y" })}>
+    <div
+      id={listID}
+      class="item-search-results"
+      /* kit-ui-check-ignore: same toolbar popover exception as the combobox above */
+      role="listbox"
+      aria-label="PRs and issues"
+      aria-busy={loading}
+      {@attach overlayScrollbars({ axis: "y" })}
+    >
       {#if !loading}
         {#each rows as option, index (option.key)}
           <button
@@ -220,12 +302,18 @@
             type="button"
             role="option"
             aria-selected={option.key === itemKey(option.itemType, option.itemType === "pr" ? viewedPR : viewedIssue)}
-            onmouseenter={() => { highlightIndex = index; }}
+            onmouseenter={() => {
+              highlightIndex = index;
+            }}
             onclick={() => selectItem(option)}
           >
             <span class="item-search-label">
               <span>{option.label}</span>
-              {#if option.item}<small>{option.itemType === "pr" ? "PR" : "Issue"} · {option.item.platformHost}/{option.item.repoPath}</small>{/if}
+              {#if option.item}
+                <small>
+                  {option.itemType === "pr" ? "PR" : "Issue"} · {option.item.platformHost}/{option.item.repoPath}
+                </small>
+              {/if}
             </span>
             {#if option.state}<small>{option.state}</small>{/if}
           </button>
@@ -236,6 +324,7 @@
     </div>
   </div>
 {/if}
+
 <style>
   .item-search-popover {
     position: fixed;
@@ -296,5 +385,4 @@
   .item-search-message {
     padding: var(--space-2);
   }
-
 </style>

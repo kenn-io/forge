@@ -39,14 +39,16 @@
     requireHeadPin?: boolean;
     supportedReviewActions?: string[];
     routeGeneration?: number;
-    onheadconflict?: ((
-      reason: "stale_state" | "head_unknown",
-      context: string | undefined,
-      expectedHeadSha: string,
-      ref: ProviderRouteRef,
-      number: number,
-      routeGeneration: number,
-    ) => void) | undefined;
+    onheadconflict?:
+      | ((
+          reason: "stale_state" | "head_unknown",
+          context: string | undefined,
+          expectedHeadSha: string,
+          ref: ProviderRouteRef,
+          number: number,
+          routeGeneration: number,
+        ) => void)
+      | undefined;
     oncompleted?: (() => void) | undefined;
     /** Tooltip override; pass the unavailable_reason when disabling. */
     title?: string | undefined;
@@ -87,8 +89,10 @@
   let menuEl = $state<HTMLUListElement>();
   let menuStyle = $state("");
   let localBody = $state("");
-  const reviewKey = $derived(prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, "review"));
-  const body = $derived(reviewKey ? readPRDraft(reviewKey) ?? "" : localBody);
+  const reviewKey = $derived(
+    prDraftKey({ provider, platformHost, repositoryKey, owner, name, repoPath }, number, "review"),
+  );
+  const body = $derived(reviewKey ? (readPRDraft(reviewKey) ?? "") : localBody);
   let submitting = $state(false);
   let submittingAction = $state<"approve" | "request_changes" | null>(null);
   let sectionEl = $state<HTMLDivElement | undefined>();
@@ -106,7 +110,16 @@
   // list reload) invalidates every prop read through it even when no value
   // changed, and an effect reading the props would wipe the open form.
   const resetKey = $derived(
-    [provider, platformHost ?? "", repositoryKey ? repositoryKeyString(repositoryKey) : "", repoPath, owner, name, number, routeGeneration].join("\n"),
+    [
+      provider,
+      platformHost ?? "",
+      repositoryKey ? repositoryKeyString(repositoryKey) : "",
+      repoPath,
+      owner,
+      name,
+      number,
+      routeGeneration,
+    ].join("\n"),
   );
   $effect(() => {
     void resetKey;
@@ -122,34 +135,40 @@
   $effect(() => {
     if (!expanded) return;
     void requestChangesForm;
-    const execution = untrack(() => runtime.runCommand(
-      Effect.promise(() => tick()).pipe(
-        Effect.andThen(Effect.sync(() => commentInput?.focus())),
-      ),
-      {
+    const execution = untrack(() =>
+      runtime.runCommand(Effect.promise(() => tick()).pipe(Effect.andThen(Effect.sync(() => commentInput?.focus()))), {
         operation: "focus pull request review comment",
         safeContext: { provider, platformHost: platformHost ?? "", owner, name, number },
         onFailure: () => {},
-      },
-    ));
+      }),
+    );
     return execution.interrupt;
   });
 
-  function buildInput(withComment: boolean, submitted: string, callbacks: {
-    onHandledHeadConflict: () => void;
-    onCompleted: () => void;
-    onError: (message: string) => void;
-    onSettled: () => void;
-  }): PRDetailActionInput {
+  function buildInput(
+    withComment: boolean,
+    submitted: string,
+    callbacks: {
+      onHandledHeadConflict: () => void;
+      onCompleted: () => void;
+      onError: (message: string) => void;
+      onSettled: () => void;
+    },
+  ): PRDetailActionInput {
     return {
       pr: {
-        State: "open", IsDraft: false, MergeableState: "",
+        State: "open",
+        IsDraft: false,
+        MergeableState: "",
         platform_head_sha: pinAtOpen,
       },
       ref: { provider, platformHost, repositoryKey, owner, name, repoPath },
       number,
       viewerCan: {
-        approve: true, merge: false, markReady: false, markDraft: false,
+        approve: true,
+        merge: false,
+        markReady: false,
+        markDraft: false,
         approveWorkflows: false,
       },
       repoSettings: null,
@@ -328,19 +347,25 @@
       return;
     }
     if (!reviewMenuOpen) return;
-    const execution = untrack(() => runtime.runCommand(
-      Effect.promise(() => tick()).pipe(
-        Effect.andThen(Effect.sync(() => {
-          positionReviewMenu();
-          menuEl?.querySelector("button")?.focus();
-        })),
+    const execution = untrack(() =>
+      runtime.runCommand(
+        Effect.promise(() => tick()).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              positionReviewMenu();
+              menuEl?.querySelector("button")?.focus();
+            }),
+          ),
+        ),
+        { operation: "open pull request review menu", safeContext: {}, onFailure: () => {} },
       ),
-      { operation: "open pull request review menu", safeContext: {}, onFailure: () => {} },
-    ));
+    );
     const cleanups = [
       dismissable({
         owners: () => [menuTrigger, menuEl],
-        dismiss: () => { reviewMenuOpen = false; },
+        dismiss: () => {
+          reviewMenuOpen = false;
+        },
         escapeFocus: () => menuTrigger,
       }),
       autoReposition(() => [menuEl, menuTrigger], positionReviewMenu),
@@ -387,9 +412,12 @@
       ariaExpanded={expanded}
       tone="success"
       surface="soft"
-      title={expanded
+      title={
+        expanded
           ? "Close the approval form"
-          : title ?? "Open the approval form to submit a code review on this pull request, or double-click to approve without a comment"}
+          : (title ??
+            "Open the approval form to submit a code review on this pull request, or double-click to approve without a comment")
+      }
       label="Approve"
       {size}
     >
@@ -406,7 +434,9 @@
           tone="success"
           surface="soft"
           {size}
-          onclick={() => { reviewMenuOpen = !reviewMenuOpen; }}
+          onclick={() => {
+            reviewMenuOpen = !reviewMenuOpen;
+          }}
         >
           <ChevronDownIcon size="12" strokeWidth="2" aria-hidden="true" />
         </Button>
@@ -436,10 +466,11 @@
             if (event.key === "Tab") {
               menuTrigger?.focus();
               reviewMenuOpen = false;
-            }
-            else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) event.preventDefault();
+            } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) event.preventDefault();
           }}
-        >Request changes</button>
+        >
+          Request changes
+        </button>
       </li>
     </ul>
   {/if}
@@ -465,7 +496,11 @@
     <Button
       class="btn btn--secondary"
       {size}
-      onclick={() => { takePRDraft(reviewKey); localBody = ""; expanded = false; }}
+      onclick={() => {
+        takePRDraft(reviewKey);
+        localBody = "";
+        expanded = false;
+      }}
       disabled={submitting}
       tone="neutral"
       surface="outline"
@@ -480,9 +515,11 @@
         disabled={submitting || disabled || body.trim() === ""}
         tone="danger"
         surface="solid"
-        title={body.trim() === ""
-          ? "Add a comment explaining the requested changes"
-          : "Submit a review requesting changes on this pull request"}
+        title={
+          body.trim() === ""
+            ? "Add a comment explaining the requested changes"
+            : "Submit a review requesting changes on this pull request"
+        }
       >
         {submittingAction === "request_changes" ? "Submitting…" : "Request changes"}
       </Button>
@@ -512,8 +549,12 @@
     <PhoneModal
       title={requestChangesForm ? "Request changes" : "Approve pull request"}
       ariaLabel="Submit pull request review"
-      onClose={() => { if (!submitting) expanded = false; }}
-      onRouteChange={() => { expanded = false; }}
+      onClose={() => {
+        if (!submitting) expanded = false;
+      }}
+      onRouteChange={() => {
+        expanded = false;
+      }}
       footer={phoneReviewActions}
     >
       {#if canComment || requestChangesForm}
@@ -523,6 +564,7 @@
       {/if}
     </PhoneModal>
   {:else if expanded}
+    <!-- kit-ui-check-ignore: the review form hangs from the whole button group and has its own Cancel; the shared helpers here belong to the menu -->
     <div class="approve-popover" role="dialog" aria-label="Submit pull request review">
       <Card level="default" padding="sm" class="approve-popover-card">
         {@render reviewFields()}

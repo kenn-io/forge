@@ -11,6 +11,7 @@
   import Trash2 from "@lucide/svelte/icons/trash-2";
   import Upload from "@lucide/svelte/icons/upload";
   import { Effect, Option } from "effect";
+  import { discardDocsDraft, moveDocsDraft, readDocsDraft, writeDocsDraft } from "../../stores/docs-drafts.svelte.js";
   import { showFlash } from "../../stores/flash.svelte.js";
   import type { DocsRoute } from "../../api/docs/route.js";
   import {
@@ -40,6 +41,7 @@
   import DocMarkdownView, { type DocMarkdownState, type HeadingEntry } from "./DocMarkdownView.svelte";
   import DocOutline from "./DocOutline.svelte";
   import FolderTree from "./FolderTree.svelte";
+  import ConfirmDialog from "../shared/ConfirmDialog.svelte";
   import Modal, { setModalHostShown } from "../shared/Modal.svelte";
   import AddFolderDialog from "./AddFolderDialog.svelte";
   import { buildIssueCompletionSource } from "./issueCompletion";
@@ -64,12 +66,9 @@
     active?: boolean;
     onRouteChange: (next: DocsRoute, options?: { replace?: boolean }) => void;
     api?: DocsAPI | undefined;
-    onOpenKataReference?: ((
-      reference: string,
-      project?: string,
-      daemonId?: string,
-      kind?: "reference" | "uid",
-    ) => void) | undefined;
+    onOpenKataReference?:
+      | ((reference: string, project?: string, daemonId?: string, kind?: "reference" | "uid") => void)
+      | undefined;
     searchReferences?: KataReferenceSearch | undefined;
   }
 
@@ -100,8 +99,8 @@
   // added or renamed during the session show up without remounting
   // the editor. That index covers the sidebar's folder, so a draft held from
   // another folder gets no suggestions rather than wrong ones.
-  const wikilinkCompletionSource = buildWikilinkCompletionSource(
-    () => (shown.folder === route.folder ? folderIndex : buildFolderIndex(null)),
+  const wikilinkCompletionSource = buildWikilinkCompletionSource(() =>
+    shown.folder === route.folder ? folderIndex : buildFolderIndex(null),
   );
 
   let folders: Folder[] = $state([]);
@@ -197,6 +196,9 @@
   let editorLoading = $state(false);
   let editorLoadError: string | null = $state(null);
   let editorDraft = $state<string>("");
+  // The kept draft this edit opened with. Different stored text is another tab's.
+  let openedDraft: string | undefined;
+  let confirmDiscard = $state(false);
   let saving = $state(false);
   let saveError: string | null = $state(null);
   // Captured at beginEdit; saveEdit writes the buffer to this (folder,
@@ -257,6 +259,9 @@
   // A file that isn't UTF-8 loses bytes in the preview, so saving that text
   // could destroy them even after the file is converted.
   let editReady = $derived(docFile?.valid_utf8 === true && docContentKey === currentRouteKey && !loadingDoc);
+  // A kept draft opens even when its file is gone or unreadable, so its text can be copied out.
+  let keptDraft = $derived(route.folder && route.doc ? readDocsDraft(route.folder, route.doc) : undefined);
+  let canEdit = $derived(editReady || (keptDraft !== undefined && !loadingDoc));
 
   interface TreeReconciliation {
     readonly value: TreeNode | null;
@@ -388,11 +393,7 @@
   runtime.runCommand(
     Effect.gen(function* () {
       const workflow = yield* DocsWorkflow;
-      yield* workflow.claimPresenter(
-        docsPresentationSurface,
-        docsOwner,
-        Effect.sync(refreshPresentedState),
-      );
+      yield* workflow.claimPresenter(docsPresentationSurface, docsOwner, Effect.sync(refreshPresentedState));
     }),
     { operation: "claim Docs workspace presentation", safeContext: { owner: docsOwner }, onFailure: () => {} },
   );
@@ -469,10 +470,7 @@
     if (isNarrow()) return;
     const landing = findLandingDoc(tree);
     if (!landing) return;
-    changeRoute(
-      { mode: "docs", folder: route.folder, doc: landing },
-      { replace: true },
-    );
+    changeRoute({ mode: "docs", folder: route.folder, doc: landing }, { replace: true });
   });
 
   $effect(() => {
@@ -497,10 +495,7 @@
     loadDoc(folderID, docPath);
   });
 
-  const readFolders = Effect.fn("DocsWorkspace.readFolders")(function* (
-    requestedAPI: DocsAPI,
-    owner = docsOwner,
-  ) {
+  const readFolders = Effect.fn("DocsWorkspace.readFolders")(function* (requestedAPI: DocsAPI, owner = docsOwner) {
     const workflow = yield* DocsWorkflow;
     return yield* workflow.read(
       owner,
@@ -556,10 +551,7 @@
     return yield* workflow.mutate(docsPresentationSurface, docsOwner, mutation);
   });
 
-  const reconcileTree = Effect.fn("DocsWorkspace.reconcileTree")(function* (
-    folderID: string,
-    requestedAPI: DocsAPI,
-  ) {
+  const reconcileTree = Effect.fn("DocsWorkspace.reconcileTree")(function* (folderID: string, requestedAPI: DocsAPI) {
     return yield* readTree(folderID, requestedAPI, docsMutationOwner).pipe(
       Effect.match({
         onFailure: (error): TreeReconciliation => ({ value: null, error }),
@@ -793,14 +785,11 @@
 
   function findLandingDoc(root: TreeNode): string | null {
     for (const candidate of LANDING_CANDIDATES) {
-      const hit = (root.children ?? []).find(
-        (child) => !child.is_dir && child.name === candidate,
-      );
+      const hit = (root.children ?? []).find((child) => !child.is_dir && child.name === candidate);
       if (hit) return hit.rel_path;
     }
     return null;
   }
-
 
   function selectFolder(id: string) {
     if (id === route.folder) return;
@@ -861,7 +850,7 @@
     // route currently in view — guards against the race where the user
     // navigates to doc B, then clicks Edit before B has finished
     // loading, and edits A's body into B's path.
-    if (!editReady || docContent === null) return;
+    if (!canEdit) return;
     if (!route.folder || !route.doc) return;
     // A pull may rewrite this doc on disk; an editor opened mid-pull would
     // capture the pre-pull body and a later save would overwrite the pulled
@@ -871,10 +860,20 @@
     const folderID = route.folder;
     const docPath = route.doc;
     loadEditor(() => {
-      if (!DocMarkdownEditor || pulling || !editReady || docContent === null) return;
+      if (!DocMarkdownEditor || pulling || !canEdit) return;
       if (route.folder !== folderID || route.doc !== docPath) return;
-      editorDraft = docContent;
+      const draft = keptDraft;
+      openedDraft = draft?.text;
+      editorDraft = draft?.text ?? docContent ?? "";
       saveError = null;
+      if (draft && (!editReady || (draft.text !== docContent && draft.digest !== docDigest))) {
+        saveError = editReady
+          ? "The file changed after this draft was written. Copy your text, then Discard."
+          : "This file can't be loaded. Copy your text, then Discard.";
+        // Saving with the draft's own digest lets the server refuse to replace the newer file.
+        docFile = null;
+        docDigest = draft.digest;
+      }
       editing = true;
       editTarget = { folder: folderID, doc: docPath };
     });
@@ -883,10 +882,32 @@
   function cancelEdit() {
     // Escape reaches here even while the Cancel button is disabled.
     if (saving) return;
-    if (editorDirty) {
-      const ok = confirm("Discard unsaved changes?");
-      if (!ok) return;
+    if (!editorDirty || !editTarget) {
+      discardEdit();
+      return;
     }
+    const stored = readDocsDraft(editTarget.folder, editTarget.doc)?.text;
+    if (stored !== undefined && stored !== openedDraft && stored !== editorDraft) {
+      confirmDiscard = true;
+      return;
+    }
+    writeDocsDraft(editTarget.folder, editTarget.doc, { text: editorDraft, digest: docDigest });
+    closeEditor();
+  }
+
+  function discardEdit(): void {
+    forgetOpenedDraft();
+    closeEditor();
+  }
+
+  function forgetOpenedDraft(): void {
+    if (!editTarget || openedDraft === undefined) return;
+    const { folder, doc } = editTarget;
+    if (readDocsDraft(folder, doc)?.text === openedDraft) discardDocsDraft(folder, doc);
+  }
+
+  function closeEditor(): void {
+    confirmDiscard = false;
     if (docContent === null && editTarget && !editHeld) loadDoc(editTarget.folder, editTarget.doc);
     editing = false;
     saveError = null;
@@ -906,6 +927,9 @@
     const holdSaved = (digest: string) => {
       docFile = { content: value, digest, valid_utf8: true };
       docDigest = digest;
+      // The draft may have been opened after the file failed to load.
+      docContentKey = docKey(target.folder, target.doc);
+      docError = null;
     };
     // The route may have changed under us between opening the editor
     // and the user hitting Save. We persist against the doc the editor
@@ -950,7 +974,7 @@
           // whose response was lost, so the message names no cause.
           if (failure instanceof DocsRequestError && failure.code === "conflict") {
             docFile = null;
-            saveError = "Not saved: file on disk differs or is gone. Copy your text, then Cancel.";
+            saveError = "Not saved: file on disk differs or is gone. Copy your text, then Discard.";
             return;
           }
           const message = describeFileError(failure, "Failed to save");
@@ -964,8 +988,9 @@
             holdSaved(outcome.result);
             return;
           }
+          holdSaved(outcome.snapshot.digest);
           docFile = outcome.snapshot;
-          docDigest = outcome.snapshot.digest;
+          forgetOpenedDraft();
           editing = false;
           editTarget = null;
         },
@@ -981,6 +1006,7 @@
   // undoes it.
   $effect(() => {
     if (!editHeld || editorDirty) return;
+    forgetOpenedDraft();
     editing = false;
     saveError = null;
     editTarget = null;
@@ -997,12 +1023,8 @@
     return kataDaemons.daemons().some((candidate) => candidate.id === daemon) ? undefined : daemon;
   });
 
-  let activeFolderGit = $derived(
-    route.folder ? gitEntriesByFolder[route.folder] ?? [] : [],
-  );
-  let activeFolderIsRepo = $derived(
-    route.folder ? folderIsRepo[route.folder] === true : false,
-  );
+  let activeFolderGit = $derived(route.folder ? (gitEntriesByFolder[route.folder] ?? []) : []);
+  let activeFolderIsRepo = $derived(route.folder ? folderIsRepo[route.folder] === true : false);
 
   // Folder-management modal state. AddFolderDialog owns its own
   // form; rename/remove are local because they only need a tiny
@@ -1114,9 +1136,7 @@
               intent: docsIntentKey("create", folderID, name),
             },
             "create Docs document",
-            executeDocsRequest("create Docs document", (signal) =>
-              requestedAPI.createFile(folderID, name, "", signal),
-            ),
+            executeDocsRequest("create Docs document", (signal) => requestedAPI.createFile(folderID, name, "", signal)),
             readTree(folderID, requestedAPI, docsMutationOwner),
             (snapshot) => (flattenTreePaths(snapshot).includes(name) ? Option.some(undefined) : Option.none()),
           );
@@ -1144,6 +1164,12 @@
         },
       },
     );
+  }
+
+  function moveRenamedDraft(folderID: string, from: string, to: string): void {
+    if (!moveDocsDraft(folderID, from, to) && readDocsDraft(folderID, from)) {
+      showFlash(`Your draft stayed under ${from}. Rename ${to} back to ${from} to edit it.`, { tone: "warning" });
+    }
   }
 
   // Right-click → Rename in the file tree resolves here. The from/to
@@ -1174,6 +1200,9 @@
             "rename Docs document",
             executeDocsRequest("rename Docs document", (signal) =>
               requestedAPI.renameFile(folderID, from, to, signal),
+            ).pipe(
+              // The file has moved, even if reading the tree back fails.
+              Effect.tap(() => Effect.sync(() => moveRenamedDraft(folderID, from, to))),
             ),
             readTree(folderID, requestedAPI, docsMutationOwner),
             (snapshot) => {
@@ -1181,6 +1210,7 @@
               return paths.includes(to) && !paths.includes(from) ? Option.some(undefined) : Option.none();
             },
           );
+          if (outcome.recovered) moveRenamedDraft(folderID, from, to);
           return { value: outcome.snapshot, error: null } satisfies TreeReconciliation;
         }),
       ),
@@ -1217,9 +1247,7 @@
       renameError = "Rename within the same folder — name only.";
       return;
     }
-    const parent = docPath.includes("/")
-      ? docPath.slice(0, docPath.lastIndexOf("/") + 1)
-      : "";
+    const parent = docPath.includes("/") ? docPath.slice(0, docPath.lastIndexOf("/") + 1) : "";
     const newPath = `${parent}${target}`;
     if (newPath === docPath) {
       renameTarget = null;
@@ -1240,6 +1268,9 @@
             "rename Docs document",
             executeDocsRequest("rename Docs document", (signal) =>
               requestedAPI.renameFile(folderID, docPath, newPath, signal),
+            ).pipe(
+              // The file has moved, even if reading the tree back fails.
+              Effect.tap(() => Effect.sync(() => moveRenamedDraft(folderID, docPath, newPath))),
             ),
             readTree(folderID, requestedAPI, docsMutationOwner),
             (snapshot) => {
@@ -1247,6 +1278,7 @@
               return paths.includes(newPath) && !paths.includes(docPath) ? Option.some(undefined) : Option.none();
             },
           );
+          if (outcome.recovered) moveRenamedDraft(folderID, docPath, newPath);
           return { value: outcome.snapshot, error: null } satisfies TreeReconciliation;
         }),
       ),
@@ -1293,12 +1325,9 @@
               intent: docsIntentKey("delete", folderID, docPath),
             },
             "delete Docs document",
-            executeDocsRequest("delete Docs document", (signal) =>
-              requestedAPI.deleteFile(folderID, docPath, signal),
-            ),
+            executeDocsRequest("delete Docs document", (signal) => requestedAPI.deleteFile(folderID, docPath, signal)),
             readTree(folderID, requestedAPI, docsMutationOwner),
-            (snapshot) =>
-              flattenTreePaths(snapshot).includes(docPath) ? Option.none() : Option.some(undefined),
+            (snapshot) => (flattenTreePaths(snapshot).includes(docPath) ? Option.none() : Option.some(undefined)),
           );
           return { value: outcome.snapshot, error: null } satisfies TreeReconciliation;
         }),
@@ -1444,8 +1473,7 @@
     if (!removeFolderTarget || removingFolder) return;
     const target = removeFolderTarget;
     if (hasUnsavedEdit(target.id)) {
-      removeFolderError =
-        "Save or cancel the open edit before removing this folder.";
+      removeFolderError = "Save or cancel the open edit before removing this folder.";
       return;
     }
     removingFolder = true;
@@ -1463,8 +1491,7 @@
             "remove Docs folder",
             executeDocsRequest("remove Docs folder", (signal) => requestedAPI.removeFolder(target.id, signal)),
             readFolders(requestedAPI, docsMutationOwner),
-            (snapshot) =>
-              snapshot.some((folder) => folder.id === target.id) ? Option.none() : Option.some(undefined),
+            (snapshot) => (snapshot.some((folder) => folder.id === target.id) ? Option.none() : Option.some(undefined)),
           );
         }),
       ),
@@ -1521,9 +1548,7 @@
             [
               reconcileTree(folderID, requestedAPI),
               reconcileGitStatus(folderID, requestedAPI),
-              docPath === null
-                ? Effect.succeed(null)
-                : reconcileDocument(folderID, docPath, requestedAPI),
+              docPath === null ? Effect.succeed(null) : reconcileDocument(folderID, docPath, requestedAPI),
             ],
             { concurrency: "unbounded" },
           );
@@ -1591,11 +1616,7 @@
           onchange={selectFolder}
         />
       {:else}
-        <span
-          class:folder-status--error={Boolean(foldersError)}
-          class="folder-status"
-          role="status"
-        >
+        <span class:folder-status--error={Boolean(foldersError)} class="folder-status" role="status">
           {foldersError ?? (loadingFolders ? "Loading folders…" : "No folders configured.")}
         </span>
       {/if}
@@ -1678,7 +1699,9 @@
               class="inline-rename-dismiss"
               aria-label="Dismiss"
               onclick={() => (inlineFileError = null)}
-            >×</button>
+            >
+              ×
+            </button>
           </div>
         {/if}
         <FolderTree
@@ -1717,9 +1740,14 @@
         <FileText size={32} strokeWidth={1.5} />
         <p>Select a document</p>
       </div>
-    {:else if docError}
+    {:else if docError && !editing}
       <div class="empty">
         <p class="error">{docError}</p>
+        {#if canEdit}
+          <button type="button" class="toolbar-btn" onclick={beginEdit} disabled={editorLoading || pulling}>
+            Edit draft
+          </button>
+        {/if}
       </div>
     {:else if loadingDoc && docContent === null}
       <div class="empty">
@@ -1728,9 +1756,7 @@
     {:else if editing || docContent !== null}
       <article class="doc-pane" class:doc-pane--outline-collapsed={outlineCollapsed}>
         <header class="doc-toolbar">
-          <div class="doc-path" title={fileLabel(shown)}>
-            {fileLabel(shown)}{editorDirty ? " *" : ""}
-          </div>
+          <div class="doc-path" title={fileLabel(shown)}>{fileLabel(shown)}{editorDirty ? " *" : ""}</div>
           {#if editHeld && editorDirty}
             <span class="save-error" role="status">Unsaved changes — Save or Cancel before navigating.</span>
           {/if}
@@ -1738,29 +1764,33 @@
             <span class="save-error" role="status">{saveError}</span>
           {/if}
           {#if !editing && docFile?.valid_utf8 === false && docContentKey === currentRouteKey}
-            <span class="save-error" role="status">This file isn't UTF-8. Convert it to UTF-8, then reload to edit.</span>
+            <span class="save-error" role="status">
+              This file isn't UTF-8. Convert it to UTF-8, then reload to edit.
+            </span>
           {/if}
           <div class="doc-actions">
             {#if editing}
-              <button
-                type="button"
-                class="toolbar-btn"
-                onclick={cancelEdit}
-                disabled={saving}
-              >Cancel</button>
+              <button type="button" class="toolbar-btn" onclick={cancelEdit} disabled={saving}>Cancel</button>
+              {#if editorDirty}
+                <button type="button" class="toolbar-btn" onclick={discardEdit} disabled={saving}>Discard</button>
+              {/if}
               <button
                 type="button"
                 class="toolbar-btn primary"
                 onclick={() => saveEdit(editorDraft)}
                 disabled={saving || !editorDirty}
-              >{saving ? "Saving…" : "Save"}</button>
+              >
+                {saving ? "Saving…" : "Save"}
+              </button>
             {:else}
               <button
                 type="button"
                 class="toolbar-btn"
                 onclick={beginEdit}
-                disabled={!editReady || editorLoading || pulling}
-              >{editorLoading ? "Loading…" : "Edit"}</button>
+                disabled={!canEdit || editorLoading || pulling}
+              >
+                {editorLoading ? "Loading…" : "Edit"}
+              </button>
               <button
                 type="button"
                 class="toolbar-btn toolbar-btn--icon"
@@ -1776,11 +1806,7 @@
                 {/if}
               </button>
             {/if}
-            <div
-              class="file-menu-host"
-              bind:this={fileMenuRoot}
-              role="presentation"
-            >
+            <div class="file-menu-host" bind:this={fileMenuRoot} role="presentation">
               <button
                 type="button"
                 class="toolbar-btn toolbar-btn--icon"
@@ -1794,12 +1820,9 @@
               {#if fileMenuOpen}
                 <ul class="file-menu kit-popover-card" role="menu" aria-label="File actions">
                   <li>
-                    <button
-                      type="button"
-                      class="file-menu-item"
-                      role="menuitem"
-                      onclick={openRenameModal}
-                    >Rename…</button>
+                    <button type="button" class="file-menu-item" role="menuitem" onclick={openRenameModal}>
+                      Rename…
+                    </button>
                   </li>
                   <li>
                     <button
@@ -1807,7 +1830,9 @@
                       class="file-menu-item file-menu-item--danger"
                       role="menuitem"
                       onclick={openDeleteModal}
-                    >Delete…</button>
+                    >
+                      Delete…
+                    </button>
                   </li>
                 </ul>
               {/if}
@@ -1860,11 +1885,23 @@
   </section>
 </div>
 
+<ConfirmDialog
+  open={confirmDiscard}
+  title="Discard unsaved changes?"
+  message="Another tab already kept a draft of this note, so this text can't be kept."
+  confirmLabel="Discard"
+  tone="danger"
+  onCancel={() => (confirmDiscard = false)}
+  onConfirm={discardEdit}
+/>
+
 <Modal
   open={newFileOpen}
   title="New file"
   width={520}
-  onClose={() => (newFileOpen = false)}
+  onClose={() => {
+    if (!newFileSaving) newFileOpen = false;
+  }}
 >
   <form
     class="modal-form"
@@ -1875,12 +1912,7 @@
   >
     <label class="modal-field">
       <span>Filename</span>
-      <input
-        type="text"
-        bind:value={newFileName}
-        placeholder="Untitled.md"
-        disabled={newFileSaving}
-      />
+      <input type="text" bind:value={newFileName} placeholder="Untitled.md" disabled={newFileSaving} />
     </label>
     <p class="modal-hint">.md will be added if missing. Top-level only for now.</p>
     {#if newFileError}
@@ -1901,7 +1933,9 @@
   open={renameTarget !== null}
   title="Rename file"
   width={520}
-  onClose={() => (renameTarget = null)}
+  onClose={() => {
+    if (!renameSaving) renameTarget = null;
+  }}
 >
   <form
     class="modal-form"
@@ -1912,11 +1946,7 @@
   >
     <label class="modal-field">
       <span>New name</span>
-      <input
-        type="text"
-        bind:value={renameName}
-        disabled={renameSaving}
-      />
+      <input type="text" bind:value={renameName} disabled={renameSaving} />
     </label>
     <p class="modal-hint">Renames within the current folder.</p>
     {#if renameError}
@@ -1933,32 +1963,19 @@
   </form>
 </Modal>
 
-<Modal
+<ConfirmDialog
   open={deleteTarget !== null}
   title="Delete file"
+  message={`Delete ${deleteTarget ? fileLabel(deleteTarget) : ""}? This can't be undone from the app.`}
+  error={deleteError ?? undefined}
+  confirmLabel="Delete"
+  pendingLabel="Deleting…"
+  busy={deleting}
+  tone="danger"
   width={520}
-  onClose={() => (deleteTarget = null)}
->
-  <p class="modal-body-text">
-    Delete <code>{deleteTarget && fileLabel(deleteTarget)}</code>? This can't be undone from the app.
-  </p>
-  {#if deleteError}
-    <p class="modal-error" role="alert">{deleteError}</p>
-  {/if}
-  <div class="modal-actions">
-    <button type="button" class="toolbar-btn" onclick={() => (deleteTarget = null)} disabled={deleting}>
-      Cancel
-    </button>
-    <button
-      type="button"
-      class="toolbar-btn danger"
-      onclick={submitDelete}
-      disabled={deleting}
-    >
-      {deleting ? "Deleting…" : "Delete"}
-    </button>
-  </div>
-</Modal>
+  onCancel={() => (deleteTarget = null)}
+  onConfirm={submitDelete}
+/>
 
 <AddFolderDialog
   open={addFolderOpen}
@@ -1982,11 +1999,7 @@
 {/if}
 
 {#if gitNotice}
-  <p
-    class="publish-success kit-popover-card"
-    class:notice-error={gitNotice.kind === "error"}
-    role="status"
-  >
+  <p class="publish-success kit-popover-card" class:notice-error={gitNotice.kind === "error"} role="status">
     {gitNotice.text}
   </p>
 {/if}
@@ -1995,7 +2008,9 @@
   open={renameFolderTarget !== null}
   title="Rename folder"
   width={520}
-  onClose={() => (renameFolderTarget = null)}
+  onClose={() => {
+    if (!renameFolderSaving) renameFolderTarget = null;
+  }}
 >
   <form
     class="modal-form"
@@ -2006,11 +2021,7 @@
   >
     <label class="modal-field">
       <span>Name</span>
-      <input
-        type="text"
-        bind:value={renameFolderValue}
-        disabled={renameFolderSaving}
-      />
+      <input type="text" bind:value={renameFolderValue} disabled={renameFolderSaving} />
     </label>
     {#if renameFolderError}
       <p class="modal-error" role="alert">{renameFolderError}</p>
@@ -2021,7 +2032,9 @@
         class="toolbar-btn"
         onclick={() => (renameFolderTarget = null)}
         disabled={renameFolderSaving}
-      >Cancel</button>
+      >
+        Cancel
+      </button>
       <button type="submit" class="toolbar-btn primary" disabled={renameFolderSaving}>
         {renameFolderSaving ? "Renaming…" : "Rename"}
       </button>
@@ -2029,36 +2042,19 @@
   </form>
 </Modal>
 
-<Modal
+<ConfirmDialog
   open={removeFolderTarget !== null}
   title="Remove folder"
+  message={`Remove ${removeFolderTarget?.name ?? ""} from kenn-forge? The folder on disk stays put — only the registration is dropped.`}
+  error={removeFolderError ?? undefined}
+  confirmLabel="Remove"
+  pendingLabel="Removing…"
+  busy={removingFolder}
+  tone="danger"
   width={520}
-  onClose={() => (removeFolderTarget = null)}
->
-  <p class="modal-body-text">
-    Remove <strong>{removeFolderTarget?.name}</strong> from kenn-forge? The
-    folder on disk stays put — only the registration is dropped.
-  </p>
-  {#if removeFolderError}
-    <p class="modal-error" role="alert">{removeFolderError}</p>
-  {/if}
-  <div class="modal-actions">
-    <button
-      type="button"
-      class="toolbar-btn"
-      onclick={() => (removeFolderTarget = null)}
-      disabled={removingFolder}
-    >Cancel</button>
-    <button
-      type="button"
-      class="toolbar-btn danger"
-      onclick={submitRemoveFolder}
-      disabled={removingFolder}
-    >
-      {removingFolder ? "Removing…" : "Remove"}
-    </button>
-  </div>
-</Modal>
+  onCancel={() => (removeFolderTarget = null)}
+  onConfirm={submitRemoveFolder}
+/>
 
 <style>
   .docs-workspace {
@@ -2269,16 +2265,6 @@
     height: 26px;
   }
 
-  .toolbar-btn.danger {
-    background: var(--accent-red, #c14a3c);
-    border-color: var(--accent-red, #c14a3c);
-    color: white;
-  }
-
-  .toolbar-btn.danger:hover:not(:disabled) {
-    filter: brightness(1.08);
-  }
-
   .file-menu-host {
     position: relative;
   }
@@ -2364,17 +2350,6 @@
     justify-content: flex-end;
     gap: 8px;
     padding-top: 4px;
-  }
-
-  .modal-body-text {
-    margin: 0 0 10px;
-    color: var(--text-primary);
-    font-size: var(--font-size-sm);
-  }
-
-  .modal-body-text code {
-    font-family: var(--font-mono);
-    color: var(--accent-blue);
   }
 
   .save-error {

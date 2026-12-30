@@ -24,7 +24,6 @@
   ];
 </script>
 
-
 <div class="design-system-page" {@attach overlayScrollbars({ axis: "both" })}>
   <div class="page-shell">
     <PageHeader
@@ -43,8 +42,8 @@
           <h2 id="onboarding-prototypes-title">Onboarding prototypes</h2>
         </div>
         <p class="section-copy">
-          Three routes from an authenticated GitHub CLI to configured repos,
-          useful pull requests, and a first workspace.
+          Three routes from an authenticated GitHub CLI to configured repos, useful pull requests, and a first
+          workspace.
         </p>
       </div>
 
@@ -57,10 +56,7 @@
           <p class="section-kicker">TabbedPanelTree</p>
           <h2 id="tabbed-panel-title">Tabbed workspace panels</h2>
         </div>
-        <p class="section-copy">
-          Neutral panel workspace with draggable tabs, split drops, and
-          resizable panes.
-        </p>
+        <p class="section-copy">Neutral panel workspace with draggable tabs, split drops, and resizable panes.</p>
       </div>
 
       <DesignSystemTabbedPanelDemo />
@@ -73,8 +69,7 @@
           <h2 id="typeahead-title">Typeahead dropdown states</h2>
         </div>
         <p class="section-copy">
-          Repository picker states using the configured repo tree and shared
-          dropdown row treatment.
+          Repository picker states using the configured repo tree and shared dropdown row treatment.
         </p>
       </div>
 
@@ -88,19 +83,15 @@
           <h2 id="chip-variants-title">Size and tone matrix</h2>
         </div>
         <p class="section-copy">
-          Confirms size modifiers and externally supplied color classes survive
-          build output and render with shared geometry.
+          Confirms size modifiers and externally supplied color classes survive build output and render with shared
+          geometry.
         </p>
       </div>
 
       <div class="matrix" role="table" aria-label="Chip variant matrix">
         <div class="matrix-head" role="row">
-          <div class="matrix-label matrix-label--head" role="columnheader">
-            Size
-          </div>
-          <div class="matrix-chips" role="columnheader">
-            Variants
-          </div>
+          <div class="matrix-label matrix-label--head" role="columnheader">Size</div>
+          <div class="matrix-chips" role="columnheader">Variants</div>
         </div>
 
         {#each sizes as size (size)}
@@ -108,7 +99,7 @@
             <div class="matrix-label" role="rowheader">{size.toUpperCase()}</div>
             <div class="matrix-chips">
               {#each variants as variant (variant.tone)}
-                <Chip size={size} tone={variant.tone}>{variant.name}</Chip>
+                <Chip {size} tone={variant.tone}>{variant.name}</Chip>
               {/each}
             </div>
           </div>
@@ -138,12 +129,8 @@
           <h3>Interactivity</h3>
           <p>Button mode keeps shared geometry and hover behavior.</p>
           <div class="chip-row">
-            <Chip size="sm" tone="merged" interactive onclick={() => {}}>
-              Interactive
-            </Chip>
-            <Chip size="sm" tone="muted" interactive disabled onclick={() => {}}>
-              Disabled
-            </Chip>
+            <Chip size="sm" tone="merged" interactive onclick={() => {}}>Interactive</Chip>
+            <Chip size="sm" tone="muted" interactive disabled onclick={() => {}}>Disabled</Chip>
           </div>
         </article>
 
@@ -167,8 +154,8 @@
           <h2 id="inbox-pattern-title">Notification row states</h2>
         </div>
         <p class="section-copy">
-          Reference for Inbox rows: reason chips, linked PR metadata, external-only
-          subjects, and queued GitHub read propagation status.
+          Reference for Inbox rows: reason chips, linked PR metadata, external-only subjects, and queued GitHub read
+          propagation status.
         </p>
       </div>
 

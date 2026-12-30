@@ -17,12 +17,7 @@
     onMoveTabBefore?: ((sourceTabKey: string, targetTabKey: string) => void) | undefined;
     onAppendTabToLeaf?: ((sourceTabKey: string, leafID: string) => void) | undefined;
     onSplitTab?:
-      | ((
-          sourceTabKey: string,
-          leafID: string,
-          direction: TabbedPanelDirection,
-          placement: "before" | "after",
-        ) => void)
+      | ((sourceTabKey: string, leafID: string, direction: TabbedPanelDirection, placement: "before" | "after") => void)
       | undefined;
     onRatioChange?: ((splitID: string, ratio: number) => void) | undefined;
     onFocusPane?: ((tabKey: string, leafID: string) => void) | undefined;
@@ -90,9 +85,7 @@
   leafActions={withLeafActions ? leafActions : undefined}
 >
   {#snippet renderTab(tabKey, active)}
-    <section data-testid={`panel-${tabKey}`} data-active={String(active)}>
-      Panel {tabKey}
-    </section>
+    <section data-testid={`panel-${tabKey}`} data-active={String(active)}>Panel {tabKey}</section>
   {/snippet}
 
   {#snippet tabIcon(tab)}
@@ -100,9 +93,7 @@
   {/snippet}
 
   {#snippet tabActions(tab)}
-    <button class="tabbed-panel-tab-tool" type="button" aria-label={`Action ${tab.label}`}>
-      A
-    </button>
+    <button class="tabbed-panel-tab-tool" type="button" aria-label={`Action ${tab.label}`}>A</button>
   {/snippet}
 </TabbedPanelTree>
 

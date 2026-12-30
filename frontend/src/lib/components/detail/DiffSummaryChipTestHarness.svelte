@@ -4,7 +4,10 @@
   import { setAppRuntime } from "../../app/runtime-context.js";
   import DiffSummaryChip from "./DiffSummaryChip.svelte";
 
-  const { runtime, chipProps }: {
+  const {
+    runtime,
+    chipProps,
+  }: {
     runtime: AppRuntime;
     chipProps: ComponentProps<typeof DiffSummaryChip>;
   } = $props();

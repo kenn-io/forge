@@ -129,29 +129,33 @@
         );
       }).pipe(
         Effect.matchEffect({
-          onFailure: (failure) => Effect.sync(() => {
-            if (!isCurrent()) return;
-            // The rows and path of the folder before this request no longer
-            // describe what the person asked for, so they can't be listed or
-            // picked while the error shows.
-            browsePath = "";
-            parent = "";
-            entries = [];
-            browseError = describeError(failure, "Could not list folder");
-          }),
-          onSuccess: (result) => Effect.sync(() => {
-            if (!isCurrent()) return;
-            browsePath = result.path;
-            parent = result.parent;
-            entries = result.entries;
-            if (browseTextEdits === editsAtRequest) browseText = result.path;
-          }),
+          onFailure: (failure) =>
+            Effect.sync(() => {
+              if (!isCurrent()) return;
+              // The rows and path of the folder before this request no longer
+              // describe what the person asked for, so they can't be listed or
+              // picked while the error shows.
+              browsePath = "";
+              parent = "";
+              entries = [];
+              browseError = describeError(failure, "Could not list folder");
+            }),
+          onSuccess: (result) =>
+            Effect.sync(() => {
+              if (!isCurrent()) return;
+              browsePath = result.path;
+              parent = result.parent;
+              entries = result.entries;
+              if (browseTextEdits === editsAtRequest) browseText = result.path;
+            }),
         }),
-        Effect.ensuring(Effect.sync(() => {
-          if (!isCurrent()) return;
-          browseExecution = null;
-          loadingBrowse = false;
-        })),
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (!isCurrent()) return;
+            browseExecution = null;
+            loadingBrowse = false;
+          }),
+        ),
       ),
       { operation: "browse Docs folders", safeContext: { owner: browseOwner }, onFailure: () => {} },
     );
@@ -177,12 +181,12 @@
     }
     error = null;
     saving = true;
-        const selectedDaemon = daemon.trim();
+    const selectedDaemon = daemon.trim();
     const input = {
       path: trimmed,
       ...(name.trim() ? { name: name.trim() } : {}),
       ...(id.trim() ? { id: id.trim() } : {}),
-          ...(daemonRoster.includes(selectedDaemon) ? { daemon: selectedDaemon } : {}),
+      ...(daemonRoster.includes(selectedDaemon) ? { daemon: selectedDaemon } : {}),
     };
     const requestedAPI = api;
     runtime.runCommand(
@@ -203,7 +207,13 @@
             return yield* workflow.reconcileMutation(
               {
                 resource: JSON.stringify(["folders"]),
-                intent: JSON.stringify(["add-folder", input.path, input.name ?? null, input.id ?? null, input.daemon ?? null]),
+                intent: JSON.stringify([
+                  "add-folder",
+                  input.path,
+                  input.name ?? null,
+                  input.id ?? null,
+                  input.daemon ?? null,
+                ]),
                 recoveryEvidence: wasConfigured ? "present" : "absent",
               },
               "add Docs folder",
@@ -269,7 +279,14 @@
   }
 </script>
 
-<Modal {open} title="Add folder" width={520} {onClose}>
+<Modal
+  {open}
+  title="Add folder"
+  width={520}
+  onClose={() => {
+    if (!saving) onClose();
+  }}
+>
   <form
     class="modal-form"
     onsubmit={(event) => {
@@ -279,12 +296,7 @@
   >
     <label class="modal-field">
       <span>Folder path</span>
-      <TextInput
-        bind:value={path}
-        block
-        placeholder="~/Notes"
-        disabled={saving}
-      />
+      <TextInput bind:value={path} block placeholder="~/Notes" disabled={saving} />
     </label>
 
     {#if !daemonRosterLoaded}
@@ -296,7 +308,9 @@
           title="Daemon"
           value={daemon}
           options={daemonOptions}
-          onchange={(value) => { daemon = value; }}
+          onchange={(value) => {
+            daemon = value;
+          }}
           disabled={saving}
         />
       </label>
@@ -321,12 +335,7 @@
         bind:showHidden
         onnavigate={(target) => loadBrowse(target || browseTarget)}
       />
-      <Button
-        class="picker-use"
-        size="sm"
-        onclick={useCurrentFolder}
-        disabled={!browseShowsText}
-      >
+      <Button class="picker-use" size="sm" onclick={useCurrentFolder} disabled={!browseShowsText}>
         Use this folder
       </Button>
     </div>
@@ -344,24 +353,12 @@
     {#if showAdvanced}
       <label class="modal-field">
         <span>Display name (optional)</span>
-        <TextInput
-          bind:value={name}
-          block
-          placeholder="(defaults to folder name)"
-          disabled={saving}
-        />
+        <TextInput bind:value={name} block placeholder="(defaults to folder name)" disabled={saving} />
       </label>
       <label class="modal-field">
         <span>Folder id (optional)</span>
-        <TextInput
-          bind:value={id}
-          block
-          placeholder="(defaults to folder name, lowercased)"
-          disabled={saving}
-        />
-        <small class="modal-hint">
-          Used in URLs. Must be unique. Stick to letters, numbers, and dashes.
-        </small>
+        <TextInput bind:value={id} block placeholder="(defaults to folder name, lowercased)" disabled={saving} />
+        <small class="modal-hint">Used in URLs. Must be unique. Stick to letters, numbers, and dashes.</small>
       </label>
     {/if}
 
@@ -371,12 +368,7 @@
 
     <div class="modal-actions">
       <Button onclick={onClose} disabled={saving}>Cancel</Button>
-      <Button
-        type="submit"
-        tone="info"
-        surface="solid"
-        disabled={saving || !path.trim() || !daemonRosterLoaded}
-      >
+      <Button type="submit" tone="info" surface="solid" disabled={saving || !path.trim() || !daemonRosterLoaded}>
         {saving ? "Adding…" : "Add folder"}
       </Button>
     </div>

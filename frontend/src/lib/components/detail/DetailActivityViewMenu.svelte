@@ -1,9 +1,6 @@
 <script lang="ts">
   import { FilterDropdown } from "@kenn-io/kit-ui";
-  import type {
-    DetailActivityViewMode,
-    DetailTimelineOrder,
-  } from "../../stores/detail-activity-view.svelte.js";
+  import type { DetailActivityViewMode, DetailTimelineOrder } from "../../stores/detail-activity-view.svelte.js";
   import {
     activePRTimelineFilterCount,
     DEFAULT_PR_TIMELINE_FILTER,
@@ -21,18 +18,10 @@
 
   let { viewMode, onViewChange, timelineOrder, onOrderChange, filter, onFilterChange }: Props = $props();
 
-  const activeFilterCount = $derived(
-    filter ? activePRTimelineFilterCount(filter) : 0,
-  );
-  const currentViewDetail = $derived(
-    viewMode === "compact" ? "Compact" : "Normal",
-  );
-  const hasPRFilters = $derived(
-    filter !== undefined && onFilterChange !== undefined,
-  );
-  const hasOrderControls = $derived(
-    timelineOrder !== undefined && onOrderChange !== undefined,
-  );
+  const activeFilterCount = $derived(filter ? activePRTimelineFilterCount(filter) : 0);
+  const currentViewDetail = $derived(viewMode === "compact" ? "Compact" : "Normal");
+  const hasPRFilters = $derived(filter !== undefined && onFilterChange !== undefined);
+  const hasOrderControls = $derived(timelineOrder !== undefined && onOrderChange !== undefined);
 
   function updateFilter(patch: Partial<PRTimelineFilterState>): void {
     if (!filter || !onFilterChange) return;
@@ -72,10 +61,7 @@
                 id: "order-chronological",
                 label: "Strict date order",
                 active: timelineOrder === "chronological",
-                onSelect: () =>
-                  onOrderChange?.(
-                    timelineOrder === "chronological" ? "grouped" : "chronological",
-                  ),
+                onSelect: () => onOrderChange?.(timelineOrder === "chronological" ? "grouped" : "chronological"),
               },
             ],
           },
@@ -91,16 +77,14 @@
                 label: "Messages",
                 active: filter.showMessages,
                 color: "var(--accent-blue)",
-                onSelect: () =>
-                  updateFilter({ showMessages: !filter.showMessages }),
+                onSelect: () => updateFilter({ showMessages: !filter.showMessages }),
               },
               {
                 id: "replies",
                 label: "Replies",
                 active: filter.showReplies,
                 color: "var(--accent-purple)",
-                onSelect: () =>
-                  updateFilter({ showReplies: !filter.showReplies }),
+                onSelect: () => updateFilter({ showReplies: !filter.showReplies }),
               },
               {
                 id: "commit-details",
@@ -117,16 +101,14 @@
                 label: "Events",
                 active: filter.showEvents,
                 color: "var(--accent-amber)",
-                onSelect: () =>
-                  updateFilter({ showEvents: !filter.showEvents }),
+                onSelect: () => updateFilter({ showEvents: !filter.showEvents }),
               },
               {
                 id: "force-pushes",
                 label: "Force pushes",
                 active: filter.showForcePushes,
                 color: "var(--accent-red)",
-                onSelect: () =>
-                  updateFilter({ showForcePushes: !filter.showForcePushes }),
+                onSelect: () => updateFilter({ showForcePushes: !filter.showForcePushes }),
               },
             ],
           },
@@ -137,8 +119,7 @@
                 id: "hide-bots",
                 label: "Hide bot activity",
                 active: filter.hideBots,
-                onSelect: () =>
-                  updateFilter({ hideBots: !filter.hideBots }),
+                onSelect: () => updateFilter({ hideBots: !filter.hideBots }),
               },
             ],
           },
@@ -152,16 +133,16 @@
   detail={currentViewDetail}
   active={viewMode === "compact" || timelineOrder === "chronological" || activeFilterCount > 0}
   badgeCount={activeFilterCount}
-  title={hasPRFilters
-    ? "View and filter activity"
-    : "View activity"}
+  title={hasPRFilters ? "View and filter activity" : "View activity"}
   {sections}
   minWidth="220px"
   align="end"
-  {...activeFilterCount > 0
-    ? {
-        resetLabel: "Show all",
-        onReset: resetFilter,
-      }
-    : {}}
+  {...
+    activeFilterCount > 0
+      ? {
+          resetLabel: "Show all",
+          onReset: resetFilter,
+        }
+      : {}
+  }
 />

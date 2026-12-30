@@ -15,7 +15,12 @@
   } from "../../stores/external-context-workflow.svelte.js";
   import MarkdownHtml from "../shared/MarkdownHtml.svelte";
 
-  const { source, state: context, pull, workflow }: {
+  const {
+    source,
+    state: context,
+    pull,
+    workflow,
+  }: {
     source: ExternalContextSourceInfo;
     state: ExternalContextState;
     pull: ExternalContextPull;
@@ -29,17 +34,24 @@
   // The card remounts on head changes and navigation, so reopen it when a kept draft would otherwise hide.
   const hasDraft = $derived(bodyActions.some((a) => workflow.draft(pull, source.id, a.id).trim() !== ""));
   let open = $state(false);
-  $effect.pre(() => { if (hasDraft) open = true; });
+  $effect.pre(() => {
+    if (hasDraft) open = true;
+  });
 
   $effect(() => {
     const currentPull = pull;
     const sourceId = source.id;
     const owner = workflow;
-    const execution = untrack(() => runtime.runCommand(Effect.gen(function* () {
-      const visibility = yield* DocumentVisibility;
-      yield* visibility.untilVisible;
-      yield* owner.read(currentPull, sourceId);
-    }), { operation: "load external context", safeContext: { number: currentPull.number }, onFailure: () => {} }));
+    const execution = untrack(() =>
+      runtime.runCommand(
+        Effect.gen(function* () {
+          const visibility = yield* DocumentVisibility;
+          yield* visibility.untilVisible;
+          yield* owner.read(currentPull, sourceId);
+        }),
+        { operation: "load external context", safeContext: { number: currentPull.number }, onFailure: () => {} },
+      ),
+    );
     return () => {
       execution.interrupt();
       refreshRead?.interrupt();
@@ -53,22 +65,30 @@
     const currentPull = pull;
     const sourceId = source.id;
     const owner = workflow;
-    const execution = untrack(() => runtime.runCommand(
-      pollWhileVisible(owner.read(currentPull, sourceId), `${Math.max(5, interval)} seconds`),
-      { operation: "poll external context", safeContext: { number: currentPull.number }, onFailure: () => {} }));
+    const execution = untrack(() =>
+      runtime.runCommand(pollWhileVisible(owner.read(currentPull, sourceId), `${Math.max(5, interval)} seconds`), {
+        operation: "poll external context",
+        safeContext: { number: currentPull.number },
+        onFailure: () => {},
+      }),
+    );
     return execution.interrupt;
   });
 
   function refresh(): void {
     refreshRead?.interrupt();
     refreshRead = runtime.runCommand(workflow.read(pull, source.id, true), {
-      operation: "refresh external context", safeContext: { number: pull.number }, onFailure: () => {},
+      operation: "refresh external context",
+      safeContext: { number: pull.number },
+      onFailure: () => {},
     });
   }
 
   function runAction(actionId: string, input?: string): void {
     runtime.runCommand(workflow.action(pull, source.id, actionId, input), {
-      operation: "run external context action", safeContext: { number: pull.number }, onFailure: () => {},
+      operation: "run external context action",
+      safeContext: { number: pull.number },
+      onFailure: () => {},
     });
   }
 </script>
@@ -84,7 +104,10 @@
         rows="3"
         maxlength={action.input.max_length ?? 16384}
         disabled={blocked}
-        bind:value={() => workflow.draft(pull, source.id, action.id), (value) => workflow.setDraft(pull, source.id, action.id, value)}
+        bind:value={
+          () => workflow.draft(pull, source.id, action.id),
+          (value) => workflow.setDraft(pull, source.id, action.id, value)
+        }
       ></textarea>
     {/if}
     <Button
@@ -104,18 +127,24 @@
     <section class="external-context" aria-label={source.name}>
       <div class="context-header">
         <strong>{source.name}</strong>
-        {#if context.card && context.card.status !== "neutral"}<Chip size="xs" tone={tones[context.card.status]}>{context.card.status}</Chip>{/if}
+        {#if context.card && context.card.status !== "neutral"}
+          <Chip size="xs" tone={tones[context.card.status]}>{context.card.status}</Chip>
+        {/if}
         <Button
           size="sm"
           disabled={context.loading || context.pendingAction !== null}
           ariaLabel={`Refresh ${source.name}`}
           onclick={refresh}
-        >Refresh</Button>
+        >
+          Refresh
+        </Button>
       </div>
       {#if context.card}
         {#if context.card.recommendation}
           <div class="context-recommendation" aria-label="Merge recommendation">
-            <Chip size="sm" tone={context.card.recommendation.verdict === "Merge" ? "success" : "warning"}>{context.card.recommendation.verdict}</Chip>
+            <Chip size="sm" tone={context.card.recommendation.verdict === "Merge" ? "success" : "warning"}>
+              {context.card.recommendation.verdict}
+            </Chip>
             <p>{context.card.recommendation.reason}</p>
           </div>
         {/if}
@@ -124,7 +153,9 @@
           <Disclosure variant="plain" bind:open>
             {#snippet summary()}Details: <span>{context.card?.summary}</span>{/snippet}
             <div class="context-details">
-              <div class="markdown-body" {@attach overlayScrollbars({ axis: "both" })}><MarkdownHtml raw={context.card.markdown} options={{ interactiveTasks: false }} /></div>
+              <div class="markdown-body" {@attach overlayScrollbars({ axis: "both" })}>
+                <MarkdownHtml raw={context.card.markdown} options={{ interactiveTasks: false }} />
+              </div>
               {#if bodyActions.length}
                 <div class="context-actions">
                   {#each bodyActions as action (action.id)}{@render actionControl(action)}{/each}
@@ -156,25 +187,64 @@
     font-size: var(--font-size-sm);
   }
 
-  .context-header, .context-actions, .context-action {
+  .context-header,
+  .context-actions,
+  .context-action {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: var(--space-3);
   }
 
-  .context-recommendation { display: flex; align-items: baseline; gap: var(--space-3); }
-  .context-recommendation p { min-width: 0; overflow-wrap: anywhere; color: var(--text-primary); }
+  .context-recommendation {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-3);
+  }
+  .context-recommendation p {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--text-primary);
+  }
 
-  .context-header strong { margin-right: auto; }
-  .context-action.with-input { flex-basis: 100%; flex-direction: column; align-items: flex-start; }
-  .action-input { box-sizing: border-box; width: 100%; resize: vertical; }
-  .action-input::placeholder { color: var(--text-muted); }
-  .action-input:disabled { opacity: var(--opacity-disabled); }
-  p { margin: 0; }
-  .older-result { color: var(--accent-amber); }
-  .context-error { color: var(--accent-red); }
-  .disabled-reason { color: var(--text-muted); }
-  .context-details { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
-  .markdown-body { overflow: auto; }
+  .context-header strong {
+    margin-right: auto;
+  }
+  .context-action.with-input {
+    flex-basis: 100%;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .action-input {
+    box-sizing: border-box;
+    width: 100%;
+    resize: vertical;
+  }
+  .action-input::placeholder {
+    color: var(--text-muted);
+  }
+  .action-input:disabled {
+    opacity: var(--opacity-disabled);
+  }
+  p {
+    margin: 0;
+  }
+  .older-result {
+    color: var(--accent-amber);
+  }
+  .context-error {
+    color: var(--accent-red);
+  }
+  .disabled-reason {
+    color: var(--text-muted);
+  }
+  .context-details {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
+  }
+  .markdown-body {
+    overflow: auto;
+  }
 </style>

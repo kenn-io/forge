@@ -33,15 +33,7 @@
 
 <div class="mobile-triage-search-bar">
   <div class="mobile-triage-search-bar__search">
-    <QuerySearchInput
-      bind:value
-      size="sm"
-      block
-      {placeholder}
-      ariaLabel={searchAriaLabel}
-      {oninput}
-      {onsubmit}
-    />
+    <QuerySearchInput bind:value size="sm" block {placeholder} ariaLabel={searchAriaLabel} {oninput} {onsubmit} />
   </div>
 
   <div class="mobile-triage-search-bar__filter">

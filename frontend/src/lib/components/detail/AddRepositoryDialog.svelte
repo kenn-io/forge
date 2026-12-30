@@ -67,7 +67,15 @@
       {/if}
       <!-- Left enabled while busy so "Adding…" keeps full contrast; run ignores clicks until it finishes. -->
       <DialogButton tone="primary" onclick={() => action?.run()}>
-        {#if phase === "adding"}Adding…{:else if phase === "resolving"}Opening…{:else if action?.failed()}Retry{:else}Add and open{/if}
+        {#if phase === "adding"}
+          Adding…
+        {:else if phase === "resolving"}
+          Opening…
+        {:else if action?.failed()}
+          Retry
+        {:else}
+          Add and open
+        {/if}
       </DialogButton>
     </div>
   {/snippet}

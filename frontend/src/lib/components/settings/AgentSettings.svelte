@@ -16,10 +16,7 @@
   interface Props {
     agents: AgentSettingsType[];
     launchTargets?: LaunchTarget[];
-    onUpdate: (
-      agents: AgentSettingsType[],
-      launchTargets: LaunchTarget[],
-    ) => void;
+    onUpdate: (agents: AgentSettingsType[], launchTargets: LaunchTarget[]) => void;
   }
 
   interface BuiltinAgent {
@@ -65,7 +62,9 @@
   let customID = 0;
   let envRowID = 0;
   let saving = $state(false);
-  let checks = $state<Record<string, { command: string; status: "testing" | "passed" | "failed"; message: string }>>({});
+  let checks = $state<Record<string, { command: string; status: "testing" | "passed" | "failed"; message: string }>>(
+    {},
+  );
   const testing = $derived(Object.values(checks).some((check) => check.status === "testing"));
   // svelte-ignore state_referenced_locally
   let drafts = $state<AgentDraft[]>(initialDrafts(agents));
@@ -80,9 +79,7 @@
 
   const savedAgents = $derived(normalizeAgents(agents));
   const preservedDefaultBuiltinKeys = $derived(defaultBuiltinKeys(savedAgents));
-  const serializedAgents = $derived(
-    serializeDrafts(drafts, preservedDefaultBuiltinKeys),
-  );
+  const serializedAgents = $derived(serializeDrafts(drafts, preservedDefaultBuiltinKeys));
   const draftProblems = $derived(
     drafts.flatMap((draft) => {
       const message = draftProblem(draft);
@@ -90,12 +87,8 @@
     }),
   );
   const hasInvalidDraft = $derived(draftProblems.length > 0);
-  const isDirty = $derived(
-    JSON.stringify(serializedAgents) !== JSON.stringify(savedAgents),
-  );
-  const canSave = $derived(
-    !saving && !testing && isDirty && !hasInvalidDraft,
-  );
+  const isDirty = $derived(JSON.stringify(serializedAgents) !== JSON.stringify(savedAgents));
+  const canSave = $derived(!saving && !testing && isDirty && !hasInvalidDraft);
 
   function initialDrafts(configured: AgentSettingsType[]): AgentDraft[] {
     const byKey: Record<string, AgentSettingsType | undefined> = {};
@@ -137,15 +130,11 @@
     return options;
   }
 
-  function draftFromAgent(
-    builtin: BuiltinAgent | null,
-    agent: AgentSettingsType | undefined,
-  ): AgentDraft {
+  function draftFromAgent(builtin: BuiltinAgent | null, agent: AgentSettingsType | undefined): AgentDraft {
     const command = agent?.command ?? [];
     const key = builtin?.key ?? agent?.key ?? "";
     const label = agent?.label ?? builtin?.label ?? key;
-    const binary =
-      command[0] ?? (agent?.enabled === false ? "" : builtin?.binary ?? "");
+    const binary = command[0] ?? (agent?.enabled === false ? "" : (builtin?.binary ?? ""));
     return {
       id: builtin ? `builtin:${builtin.key}` : `custom:${key}:${customID++}`,
       builtin: builtin !== null,
@@ -183,11 +172,7 @@
   }
 
   function defaultBuiltinKeys(configured: AgentSettingsType[]): Set<string> {
-    return new Set(
-      configured
-        .filter((agent) => isDefaultBuiltinAgent(agent))
-        .map((agent) => agent.key),
-    );
+    return new Set(configured.filter((agent) => isDefaultBuiltinAgent(agent)).map((agent) => agent.key));
   }
 
   function isDefaultBuiltinAgent(agent: AgentSettingsType): boolean {
@@ -197,16 +182,10 @@
     if (!builtin || actualProtocol !== defaultProtocol || agent.disable_forge_tools || agent.env) return false;
     if (!agent.enabled || agent.label !== builtin.label) return false;
     const command = agent.command ?? [];
-    return (
-      command.length === 0 ||
-      (command.length === 1 && command[0] === builtin.binary)
-    );
+    return command.length === 0 || (command.length === 1 && command[0] === builtin.binary);
   }
 
-  function serializeDrafts(
-    rows: AgentDraft[],
-    preservedDefaultKeys = new Set<string>(),
-  ): AgentSettingsType[] {
+  function serializeDrafts(rows: AgentDraft[], preservedDefaultKeys = new Set<string>()): AgentSettingsType[] {
     const agentsToSave: AgentSettingsType[] = [];
     for (const draft of rows) {
       const key = draft.key.trim().toLowerCase();
@@ -215,7 +194,7 @@
       const enabled = draft.enabled;
       const binary = draft.binary.trim();
       const args = parseArgs(draft.args);
-      const label = (draft.label.trim() || builtin?.label || key);
+      const label = draft.label.trim() || builtin?.label || key;
       // T3 Code runs the agent inside the host's own T3 Code server, so it
       // never carries a command, environment, or Forge tools setting.
       const t3code = draft.protocol === "t3code";
@@ -226,7 +205,9 @@
       if (draft.builtin && builtin) {
         const defaultProtocol = builtin.protocol ?? "terminal";
         const isDefault =
-          draft.protocol === defaultProtocol && !disableForgeTools && enabled &&
+          draft.protocol === defaultProtocol &&
+          !disableForgeTools &&
+          enabled &&
           Object.keys(env).length === 0 &&
           label === builtin.label &&
           (t3code || (binary === builtin.binary && args.length === 0));
@@ -363,7 +344,9 @@
         for (const draft of drafts) {
           if (draft.protocol !== "acp" || !draft.enabled) continue;
           const previous = savedAgents.find((agent) => agent.key === draft.key.trim().toLowerCase());
-          const unchanged = previous?.protocol === "acp" && previous.enabled !== false &&
+          const unchanged =
+            previous?.protocol === "acp" &&
+            previous.enabled !== false &&
             launchKey(previous.command ?? [], previous.env ?? {}) === commandKey(draft);
           if (!unchanged && currentCheck(draft)?.status !== "passed" && !(yield* checkAgent(draft))) return;
         }
@@ -385,9 +368,11 @@
               onUpdate(nextAgents, nextLaunchTargets);
             }),
         }),
-        Effect.ensuring(Effect.sync(() => {
-          saving = false;
-        })),
+        Effect.ensuring(
+          Effect.sync(() => {
+            saving = false;
+          }),
+        ),
       ),
       {
         operation: "save workspace agents",
@@ -419,9 +404,9 @@
     return Effect.gen(function* () {
       checks[draft.id] = { command: key, status: "testing", message: "Testing ACP connection…" };
       const workflow = yield* SettingsWorkflow;
-      const result = yield* workflow.testACP(command, draft.disableForgeTools, env).pipe(
-        Effect.catch((failure) => Effect.succeed({ valid: false, message: settingsErrorMessage(failure) })),
-      );
+      const result = yield* workflow
+        .testACP(command, draft.disableForgeTools, env)
+        .pipe(Effect.catch((failure) => Effect.succeed({ valid: false, message: settingsErrorMessage(failure) })));
       checks[draft.id] = { command: key, status: result.valid ? "passed" : "failed", message: result.message };
       if (!result.valid) draft.expanded = true;
       return result.valid;
@@ -431,7 +416,9 @@
   function testAgent(draft: AgentDraft): void {
     if (saving || testing || !draft.binary.trim()) return;
     runtime.runCommand(checkAgent(draft), {
-      operation: "test ACP connection", safeContext: {}, onFailure: () => {},
+      operation: "test ACP connection",
+      safeContext: {},
+      onFailure: () => {},
     });
   }
 
@@ -440,7 +427,7 @@
   }
 
   function quoteArg(arg: string): string {
-    if (arg === "") return "\"\"";
+    if (arg === "") return '""';
     if (!/\s|["'\\]/.test(arg)) return arg;
     return `"${arg.replace(/(["\\])/g, "\\$1")}"`;
   }
@@ -448,7 +435,7 @@
   function parseArgs(input: string): string[] {
     const args: string[] = [];
     let current = "";
-    let quote: "\"" | "'" | null = null;
+    let quote: '"' | "'" | null = null;
     let escaping = false;
     let tokenStarted = false;
 
@@ -464,7 +451,7 @@
         tokenStarted = true;
         continue;
       }
-      if ((char === "\"" || char === "'") && quote === null) {
+      if ((char === '"' || char === "'") && quote === null) {
         quote = char;
         tokenStarted = true;
         continue;
@@ -491,13 +478,7 @@
 </script>
 
 <div class="agent-settings">
-  <SearchInput
-    bind:value={filter}
-    placeholder="Filter agents..."
-    ariaLabel="Filter workspace agents"
-    size="sm"
-    block
-  />
+  <SearchInput bind:value={filter} placeholder="Filter agents..." ariaLabel="Filter workspace agents" size="sm" block />
   <div class="agent-list">
     {#each visibleDrafts as draft (draft.id)}
       <div class={["agent-row", !draft.builtin && "agent-row--custom"]}>
@@ -509,7 +490,10 @@
             onchange={(enabled) => setEnabled(draft, enabled)}
           >
             <LaunchTargetName
-              target={{ kind: draft.protocol === "acp" ? "acp" : draft.protocol === "t3code" ? "t3code" : "agent", key: draft.key }}
+              target={{
+                kind: draft.protocol === "acp" ? "acp" : draft.protocol === "t3code" ? "t3code" : "agent",
+                key: draft.key,
+              }}
               label={agentName(draft)}
               fallbackIcon
             />
@@ -554,10 +538,7 @@
         </div>
 
         {#if draft.expanded}
-          <div
-            class="agent-fields"
-            transition:slide={{ duration: 120 }}
-          >
+          <div class="agent-fields" transition:slide={{ duration: 120 }}>
             <div class="agent-field-group">
               {#if !draft.builtin}
                 <label class="field">
@@ -589,7 +570,9 @@
                   value={draft.protocol}
                   options={experienceOptions(draft)}
                   disabled={saving}
-                  onchange={(value) => { draft.protocol = value === "acp" ? "acp" : value === "t3code" ? "t3code" : "terminal"; }}
+                  onchange={(value) => {
+                    draft.protocol = value === "acp" ? "acp" : value === "t3code" ? "t3code" : "terminal";
+                  }}
                 />
               </div>
             </div>
@@ -684,12 +667,7 @@
   {/if}
 
   <div class="settings-actions">
-    <button
-      class="add-btn"
-      type="button"
-      disabled={saving}
-      onclick={addCustomAgent}
-    >
+    <button class="add-btn" type="button" disabled={saving} onclick={addCustomAgent}>
       <PlusIcon size="13" strokeWidth="2" aria-hidden="true" />
       <span>Add custom agent</span>
     </button>
@@ -707,9 +685,20 @@
 </div>
 
 <style>
-  .acp-check p { margin: var(--space-3) 0 0; color: var(--text-secondary); font-size: var(--font-size-sm); overflow-wrap: anywhere; }
-  .acp-check p.check-failed { color: var(--accent-red); }
-  @media (pointer: coarse) { .acp-check :global(button) { min-height: var(--mobile-chrome-hit-target); } }
+  .acp-check p {
+    margin: var(--space-3) 0 0;
+    color: var(--text-secondary);
+    font-size: var(--font-size-sm);
+    overflow-wrap: anywhere;
+  }
+  .acp-check p.check-failed {
+    color: var(--accent-red);
+  }
+  @media (pointer: coarse) {
+    .acp-check :global(button) {
+      min-height: var(--mobile-chrome-hit-target);
+    }
+  }
   .agent-settings {
     display: flex;
     flex-direction: column;
@@ -901,5 +890,4 @@
     opacity: var(--opacity-disabled);
     cursor: not-allowed;
   }
-
 </style>

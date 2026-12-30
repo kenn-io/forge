@@ -82,10 +82,7 @@
   import { isPhoneLikeViewport as isPhoneLikePresentation } from "./lib/utils/phone-presentation.js";
   import { globalRepoForSelectedRoute } from "./lib/utils/repoSelectionSync.js";
   import { runAppStartup } from "./lib/utils/appStartup.js";
-  import {
-    initTheme,
-    cleanupTheme,
-  } from "./lib/stores/theme.svelte.js";
+  import { initTheme, cleanupTheme } from "./lib/stores/theme.svelte.js";
   import {
     isSidebarCollapsed,
     getSidebarWidth,
@@ -94,10 +91,7 @@
     initSidebar,
     setNarrowOverride,
   } from "./lib/stores/sidebar.svelte.js";
-  import {
-    initContainerObserver,
-    isNarrow,
-  } from "./lib/stores/container.svelte.js";
+  import { initContainerObserver, isNarrow } from "./lib/stores/container.svelte.js";
   import {
     getRoute,
     getPage,
@@ -133,11 +127,7 @@
     type ActivitySelection,
   } from "./lib/utils/activitySelection.js";
   import { docsHref } from "./lib/api/docs/route.js";
-  import {
-    getGlobalRepo,
-    setGlobalRepo,
-    parseRepoFilterValue,
-  } from "./lib/stores/filter.svelte.js";
+  import { getGlobalRepo, setGlobalRepo, parseRepoFilterValue } from "./lib/stores/filter.svelte.js";
   import {
     readOnboardingState,
     shouldStartOnboarding,
@@ -145,10 +135,7 @@
     type OnboardingState,
   } from "./lib/onboarding/onboarding-state.js";
   import { registerScopedActions } from "./lib/stores/keyboard/registry.svelte.js";
-  import {
-    defaultActions,
-    setStoreInstances,
-  } from "./lib/stores/keyboard/actions.js";
+  import { defaultActions, setStoreInstances } from "./lib/stores/keyboard/actions.js";
   import { dispatchKeydown } from "./lib/stores/keyboard/dispatch.svelte.js";
   import { buildContext } from "./lib/stores/keyboard/context.svelte.js";
   import { registerPRDetailActions } from "./lib/stores/keyboard/pr-detail-actions.js";
@@ -260,22 +247,26 @@
     if (!appReady || onboardingState !== "complete" || stores?.settings.hasConfiguredRepos()) return;
     if (untrack(() => onboardingHasLocalProjects)) return;
     onboardingHasLocalProjects = null;
-    const execution = untrack(() => appRuntime.runCommand(
-      listProjects().pipe(
-        Effect.match({
-          onSuccess: (result) => { onboardingHasLocalProjects = result.projects.some((project) => !project.is_stale); },
-          onFailure: () => {},
-        }),
+    const execution = untrack(() =>
+      appRuntime.runCommand(
+        listProjects().pipe(
+          Effect.match({
+            onSuccess: (result) => {
+              onboardingHasLocalProjects = result.projects.some((project) => !project.is_stale);
+            },
+            onFailure: () => {},
+          }),
+        ),
+        { operation: "list onboarding projects", safeContext: { page }, onFailure: () => {} },
       ),
-      { operation: "list onboarding projects", safeContext: { page }, onFailure: () => {} },
-    ));
+    );
     return () => execution.interrupt();
   });
   const onboardingActive = $derived(
-    appReady
-      && stores?.settings.isSettingsLoaded() === true
-      && (onboardingState !== "complete" || stores.settings.hasConfiguredRepos() || onboardingHasLocalProjects !== null)
-      && shouldStartOnboarding(
+    appReady &&
+      stores?.settings.isSettingsLoaded() === true &&
+      (onboardingState !== "complete" || stores.settings.hasConfiguredRepos() || onboardingHasLocalProjects !== null) &&
+      shouldStartOnboarding(
         getPage(),
         stores.settings.hasConfiguredRepos(),
         onboardingState,
@@ -314,9 +305,7 @@
     appReady = false;
   }
 
-  function syncGlobalRepoWithRoute(
-    routeStores: StoreInstances | undefined = stores,
-  ): void {
+  function syncGlobalRepoWithRoute(routeStores: StoreInstances | undefined = stores): void {
     if (!routeStores) return;
     if (!routeStores.settings.hasConfiguredRepos()) return;
     const currentRepo = untrack(getGlobalRepo);
@@ -371,9 +360,10 @@
       popupDocument.head.append(referrerPolicy);
     }
     try {
-      const match = kind === "uid"
-        ? await resolveKataIssueReference(daemonID, reference)
-        : await resolveKataTextReference(daemonID, project, reference);
+      const match =
+        kind === "uid"
+          ? await resolveKataIssueReference(daemonID, reference)
+          : await resolveKataTextReference(daemonID, project, reference);
       if (token !== kataLaunchToken) {
         pendingWindow?.close();
         return;
@@ -431,18 +421,18 @@
     if (retryAttempt > 1) {
       return Effect.tryPromise({
         try: () => import("./lib/features/docs/DocsFeature.svelte?retry2"),
-        catch: (cause) => cause instanceof Error ? cause : new Error("Could not load Docs"),
+        catch: (cause) => (cause instanceof Error ? cause : new Error("Could not load Docs")),
       }).pipe(Effect.map((loaded) => loaded.default));
     }
     if (retryAttempt > 0) {
       return Effect.tryPromise({
         try: () => import("./lib/features/docs/DocsFeature.svelte?retry"),
-        catch: (cause) => cause instanceof Error ? cause : new Error("Could not load Docs"),
+        catch: (cause) => (cause instanceof Error ? cause : new Error("Could not load Docs")),
       }).pipe(Effect.map((loaded) => loaded.default));
     }
     return Effect.tryPromise({
       try: () => import("./lib/features/docs/DocsFeature.svelte"),
-      catch: (cause) => cause instanceof Error ? cause : new Error("Could not load Docs"),
+      catch: (cause) => (cause instanceof Error ? cause : new Error("Could not load Docs")),
     }).pipe(Effect.map((loaded) => loaded.default));
   }
 
@@ -472,22 +462,26 @@
     execution = appRuntime.runCommand(
       importDocsFeature(retryAttempt).pipe(
         Effect.matchEffect({
-          onFailure: (error) => Effect.sync(() => {
-            if (!isCurrent()) return;
-            docsLoadError = featureLoadMessage(error);
-            if (retry) docsRetryFailures += 1;
-          }),
-          onSuccess: (feature) => Effect.sync(() => {
-            if (!isCurrent()) return;
-            DocsFeature = feature;
-            docsRetryFailures = 0;
-          }),
+          onFailure: (error) =>
+            Effect.sync(() => {
+              if (!isCurrent()) return;
+              docsLoadError = featureLoadMessage(error);
+              if (retry) docsRetryFailures += 1;
+            }),
+          onSuccess: (feature) =>
+            Effect.sync(() => {
+              if (!isCurrent()) return;
+              DocsFeature = feature;
+              docsRetryFailures = 0;
+            }),
         }),
-        Effect.ensuring(Effect.sync(() => {
-          if (!isCurrent()) return;
-          docsFeatureLoadExecution = undefined;
-          docsLoading = false;
-        })),
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (!isCurrent()) return;
+            docsFeatureLoadExecution = undefined;
+            docsLoading = false;
+          }),
+        ),
       ),
       { operation: "load Docs feature", safeContext: { retryAttempt }, onFailure: () => {} },
     );
@@ -514,7 +508,7 @@
       handleItemReference,
       document,
       () =>
-        startupStores.settings.getConfiguredRepos().map(repo => ({
+        startupStores.settings.getConfiguredRepos().map((repo) => ({
           provider: repo.provider,
           platformHost: repo.platform_host,
         })),
@@ -565,7 +559,6 @@
   $effect(() => {
     if (getRoute().page === "docs") loadDocsFeature();
   });
-
 
   let lastRepo: string | undefined;
 
@@ -637,9 +630,7 @@
   ]);
 
   function providerUnavailable(): boolean {
-    return appReady
-      && providerPages.has(getPage())
-      && stores?.sync.getProviderAvailable() === false;
+    return appReady && providerPages.has(getPage()) && stores?.sync.getProviderAvailable() === false;
   }
 
   function useFocusLayoutClass(): boolean {
@@ -652,9 +643,9 @@
   // the (hover: none) and (pointer: coarse) query in theme.css regardless
   // of this class.
   const usesPhoneTypeScale = $derived(
-    isMobilePage(getPage())
-      || shouldUseResponsiveMobileActivityPresentation()
-      || (shouldUseFocusPresentation() && useFocusLayoutClass()),
+    isMobilePage(getPage()) ||
+      shouldUseResponsiveMobileActivityPresentation() ||
+      (shouldUseFocusPresentation() && useFocusLayoutClass()),
   );
 
   $effect(() => {
@@ -671,9 +662,11 @@
   }
 
   function shouldDeferInitialListsToActiveView(): boolean {
-    return isMobilePage(getPage())
-      || shouldUseResponsiveMobileActivityPresentation()
-      || (shouldUseFocusPresentation() && useFocusLayoutClass());
+    return (
+      isMobilePage(getPage()) ||
+      shouldUseResponsiveMobileActivityPresentation() ||
+      (shouldUseFocusPresentation() && useFocusLayoutClass())
+    );
   }
 
   function flashTopOffset(): string {
@@ -681,11 +674,7 @@
     if (shouldUseFocusPresentation() && !useFocusLayoutClass()) return "0";
     // The phone shell has no application header; each screen's first row
     // starts below the device safe area.
-    if (
-      isMobilePage(getPage())
-      || shouldUseResponsiveMobileActivityPresentation()
-      || shouldUseFocusPresentation()
-    ) {
+    if (isMobilePage(getPage()) || shouldUseResponsiveMobileActivityPresentation() || shouldUseFocusPresentation()) {
       return "env(safe-area-inset-top, 0px)";
     }
     return renderedHeaderHeight > 0 ? `${renderedHeaderHeight}px` : "var(--header-height)";
@@ -699,8 +688,12 @@
   ): void {
     const path =
       family === "focus"
-        ? tab === "files" ? buildFocusPullRequestFilesRoute(ref) : buildFocusPullRequestRoute(ref)
-        : tab === "files" ? buildPullRequestFilesRoute(ref) : buildPullRequestRoute(ref);
+        ? tab === "files"
+          ? buildFocusPullRequestFilesRoute(ref)
+          : buildFocusPullRequestRoute(ref)
+        : tab === "files"
+          ? buildPullRequestFilesRoute(ref)
+          : buildPullRequestRoute(ref);
     // Replace when the view says this only records which of two simultaneously
     // visible panes the user is in, so moving between them does not fill the
     // Back stack. Either way the entry keeps the phone list origin, so Back
@@ -762,10 +755,7 @@
     if (route.page === "focus" && route.itemType === "issue") return buildIssueRoute(route);
     if (route.page === "focus") return route.itemType === "issues" ? "/issues" : "/pulls";
     if (route.page === "pulls" || route.page === "issues") return window.location.pathname;
-    if (
-      route.page === "mobile-workspace-terminal" ||
-      route.page === "mobile-workspace-item"
-    ) {
+    if (route.page === "mobile-workspace-terminal" || route.page === "mobile-workspace-item") {
       return route.hostKey
         ? `/terminal/fleet/${encodeURIComponent(route.hostKey)}/${encodeURIComponent(route.workspaceId)}`
         : `/terminal/${encodeURIComponent(route.workspaceId)}`;
@@ -882,10 +872,7 @@
   }
 
   function getNormalizedGlobalRepo(repo: string | undefined = getGlobalRepo()): string | undefined {
-    return normalizeInteractiveRepoFilterSelection(
-      repo,
-      stores?.settings.getConfiguredRepos?.() ?? [],
-    );
+    return normalizeInteractiveRepoFilterSelection(repo, stores?.settings.getConfiguredRepos?.() ?? []);
   }
 
   onDestroy(() => {
@@ -924,13 +911,9 @@
       drawerItem = null;
       commitItem = null;
     } else {
-      const nextSelection = parseActivitySelection(
-        window.location.search,
-      );
-      const nextDrawer =
-        nextSelection && nextSelection.itemType !== "commit" ? nextSelection : null;
-      const nextCommit =
-        nextSelection && nextSelection.itemType === "commit" ? nextSelection : null;
+      const nextSelection = parseActivitySelection(window.location.search);
+      const nextDrawer = nextSelection && nextSelection.itemType !== "commit" ? nextSelection : null;
+      const nextCommit = nextSelection && nextSelection.itemType === "commit" ? nextSelection : null;
       if (!sameActivitySelection(drawerItem, nextDrawer)) {
         drawerItem = nextDrawer;
       }
@@ -942,11 +925,7 @@
     if (route.page !== "pulls") stores.pulls.clearSelection();
 
     if (route.page === "pulls") {
-      if (
-        "selected" in route &&
-        route.selected &&
-        stores.settings.hasConfiguredRepos()
-      ) {
+      if ("selected" in route && route.selected && stores.settings.hasConfiguredRepos()) {
         stores.pulls.selectPR(
           route.selected.owner,
           route.selected.name,
@@ -959,10 +938,7 @@
         stores.pulls.clearSelection();
       }
     } else if (route.page === "issues") {
-      if (
-        route.selected &&
-        stores.settings.hasConfiguredRepos()
-      ) {
+      if (route.selected && stores.settings.hasConfiguredRepos()) {
         stores.issues.selectIssue(
           route.selected.owner,
           route.selected.name,
@@ -1003,7 +979,12 @@
   let drawerItem = $state<DrawerItem | null>(null);
   let activitySelectionRevealKey = $state(0);
   let workspaceTabs = $state<Record<string, WorkspaceTab | null>>({});
-  let worklistTitle = $state<{ id: number | null; selected: WorklistItemSelection | undefined; target: WorklistItemSelection | undefined; hideSelection: boolean } | null>(null);
+  let worklistTitle = $state<{
+    id: number | null;
+    selected: WorklistItemSelection | undefined;
+    target: WorklistItemSelection | undefined;
+    hideSelection: boolean;
+  } | null>(null);
   const tabTitle = $derived.by(() => {
     const route = getRoute();
     if (onboardingActive) return "Setup · Forge";
@@ -1015,38 +996,47 @@
       });
     }
     const selectedIssue = stores?.issues.getSelectedIssue();
-    let titleRoute: Route = route.page === "issues" && !shouldUseResponsiveFocusPresentation()
-      ? { page: "issues" as const, ...(selectedIssue ? { selected: selectedIssue } : {}) }
-      : route;
-    if (route.page === "worklists" && worklistTitle?.id === route.worklistId && worklistTitle.selected === route.selected) {
+    let titleRoute: Route =
+      route.page === "issues" && !shouldUseResponsiveFocusPresentation()
+        ? { page: "issues" as const, ...(selectedIssue ? { selected: selectedIssue } : {}) }
+        : route;
+    if (
+      route.page === "worklists" &&
+      worklistTitle?.id === route.worklistId &&
+      worklistTitle.selected === route.selected
+    ) {
       titleRoute = { ...route };
       if (worklistTitle.hideSelection || !worklistTitle.target) delete titleRoute.selected;
       else titleRoute.selected = worklistTitle.target;
     }
     const workspace = workspaceTabs[route.page];
     return routeTabTitle(titleRoute, {
-      pull: stores?.detail.getDetail(), issue: stores?.issues.getIssueDetail(), activitySelection: drawerItem,
-      workspace: workspace && "workspaceId" in route && workspace.id === route.workspaceId && workspace.hostKey === route.hostKey ? workspace : undefined,
+      pull: stores?.detail.getDetail(),
+      issue: stores?.issues.getIssueDetail(),
+      activitySelection: drawerItem,
+      workspace:
+        workspace && "workspaceId" in route && workspace.id === route.workspaceId && workspace.hostKey === route.hostKey
+          ? workspace
+          : undefined,
     });
   });
   // Owned here for the same reason drawerItem is: the Activity selection lives
   // in the page's query string, and only this component writes it.
   let commitItem = $state<ActivityCommitSelection | null>(null);
 
-  function sameActivitySelection(
-    left: DrawerItem | null,
-    right: DrawerItem | null,
-  ): boolean {
+  function sameActivitySelection(left: DrawerItem | null, right: DrawerItem | null): boolean {
     if (left === right) return true;
     if (left === null || right === null) return false;
-    return left.itemType === right.itemType
-      && left.provider === right.provider
-      && left.platformHost === right.platformHost
-      && left.repoPath === right.repoPath
-      && left.owner === right.owner
-      && left.name === right.name
-      && left.number === right.number
-      && left.detailTab === right.detailTab;
+    return (
+      left.itemType === right.itemType &&
+      left.provider === right.provider &&
+      left.platformHost === right.platformHost &&
+      left.repoPath === right.repoPath &&
+      left.owner === right.owner &&
+      left.name === right.name &&
+      left.number === right.number &&
+      left.detailTab === right.detailTab
+    );
   }
 
   function sameActivityCommitSelection(
@@ -1058,35 +1048,29 @@
     // `title` is display text the feed supplies and the URL does not carry, so
     // it is deliberately not part of identity: comparing it would let a
     // reparse downgrade a live commit subject to the short SHA.
-    return left.provider === right.provider
-      && left.platformHost === right.platformHost
-      && left.repoPath === right.repoPath
-      && left.owner === right.owner
-      && left.name === right.name
-      && left.branchName === right.branchName
-      && left.commitSha === right.commitSha;
+    return (
+      left.provider === right.provider &&
+      left.platformHost === right.platformHost &&
+      left.repoPath === right.repoPath &&
+      left.owner === right.owner &&
+      left.name === right.name &&
+      left.branchName === right.branchName &&
+      left.commitSha === right.commitSha
+    );
   }
 
-  function updateDrawerURL(
-    item: ActivitySelection | null,
-  ): void {
+  function updateDrawerURL(item: ActivitySelection | null): void {
     if (getPage() !== "activity") return;
-    const sp = buildActivitySelectionSearch(
-      window.location.search,
-      item,
-    );
+    const sp = buildActivitySelectionSearch(window.location.search, item);
     const qs = sp.toString();
     replaceUrl(qs ? `/?${qs}` : "/");
   }
 
-  function handleActivitySelect(
-    item: ActivityItem,
-  ): void {
+  function handleActivitySelect(item: ActivityItem): void {
     if (!item.repo) {
       throw new Error("activity item missing provider repo identity");
     }
-    const itemType =
-      item.item_type === "issue" ? "issue" : "pr";
+    const itemType = item.item_type === "issue" ? "issue" : "pr";
     const selectedItem = {
       itemType,
       provider: item.repo.provider,
@@ -1135,32 +1119,24 @@
     updateDrawerURL(drawerItem);
   }
 
-  function handleActivityDetailTabChange(
-    tab: "conversation" | "files",
-  ): void {
+  function handleActivityDetailTabChange(tab: "conversation" | "files"): void {
     if (!drawerItem || drawerItem.itemType !== "pr") return;
     drawerItem = { ...drawerItem, detailTab: tab };
     updateDrawerURL(drawerItem);
   }
 
-  function handleActivityDrawerItemChange(
-    item: DrawerItem,
-  ): void {
+  function handleActivityDrawerItemChange(item: DrawerItem): void {
     drawerItem = item;
     updateDrawerURL(drawerItem);
   }
 
-  function handleActivityCommitSelect(
-    item: ActivityCommitSelection,
-  ): void {
+  function handleActivityCommitSelect(item: ActivityCommitSelection): void {
     drawerItem = null;
     commitItem = item;
     updateDrawerURL(commitItem);
   }
 
-  function handleResponsiveStackMemberNavigate(
-    ref: PullRequestRouteRef,
-  ): boolean | void {
+  function handleResponsiveStackMemberNavigate(ref: PullRequestRouteRef): boolean | void {
     if (shouldUseResponsiveFocusPresentation()) {
       // Stay in the canonical route family the list opened, as the tab
       // switch does; the phone shell renders both families the same way.
@@ -1199,8 +1175,7 @@
         handler: () => closeDrawer(),
       },
     ]);
-    const onKeydown = (e: KeyboardEvent) =>
-      dispatchKeydown(e, () => buildContext(stores!), appRuntime);
+    const onKeydown = (e: KeyboardEvent) => dispatchKeydown(e, () => buildContext(stores!), appRuntime);
     window.addEventListener("keydown", onKeydown);
     return () => {
       window.removeEventListener("keydown", onKeydown);
@@ -1228,20 +1203,18 @@
     // PR (mid-route-change, deep link not yet resolved), we treat the
     // input as not ready so `when` returns false.
     const stale =
-      detail.repo_owner !== sel.owner
-      || detail.repo_name !== sel.name
-      || (detail.merge_request?.Number ?? -1) !== sel.number
-      || detail.repo?.provider !== sel.provider
-      || detail.repo?.platform_host !== sel.platformHost
-      || detail.repo?.repo_path !== sel.repoPath;
+      detail.repo_owner !== sel.owner ||
+      detail.repo_name !== sel.name ||
+      (detail.merge_request?.Number ?? -1) !== sel.number ||
+      detail.repo?.provider !== sel.provider ||
+      detail.repo?.platform_host !== sel.platformHost ||
+      detail.repo?.repo_path !== sel.repoPath;
     if (stale) return null;
     const pr = detail.merge_request;
     const capabilities = detail.repo?.capabilities;
     if (!pr || !capabilities) return null;
     const wfa = detail.workflow_approval;
-    const workflowApprovalReady = Boolean(
-      capabilities.workflow_approval && wfa?.checked && wfa.required,
-    );
+    const workflowApprovalReady = Boolean(capabilities.workflow_approval && wfa?.checked && wfa.required);
     // Merge remains tied to the verified reviewed_head_sha, but approval
     // should include the latest synced provider head when one is known.
     const renderedHeadSha = detail.reviewed_head_sha ?? "";
@@ -1252,9 +1225,8 @@
     // missing write credential on GitHub App split hosts). An absent
     // entry gates nothing so older payloads keep working.
     const operations = detail.repo?.operations;
-    const operationAvailable = (
-      op: { available?: boolean } | undefined,
-    ): boolean => op === undefined || op.available === true;
+    const operationAvailable = (op: { available?: boolean } | undefined): boolean =>
+      op === undefined || op.available === true;
     return {
       pr: {
         State: pr.State,
@@ -1271,16 +1243,11 @@
       },
       number: sel.number,
       viewerCan: {
-        approve: capabilities.review_mutation
-          && operationAvailable(operations?.submit_review),
-        merge: capabilities.merge_mutation
-          && operationAvailable(operations?.merge_pr),
-        markReady: capabilities.ready_for_review
-          && operationAvailable(operations?.mark_ready_for_review),
-        markDraft: capabilities.draft_mutation
-          && operationAvailable(operations?.mark_draft),
-        approveWorkflows: workflowApprovalReady
-          && operationAvailable(operations?.approve_workflow),
+        approve: capabilities.review_mutation && operationAvailable(operations?.submit_review),
+        merge: capabilities.merge_mutation && operationAvailable(operations?.merge_pr),
+        markReady: capabilities.ready_for_review && operationAvailable(operations?.mark_ready_for_review),
+        markDraft: capabilities.draft_mutation && operationAvailable(operations?.mark_draft),
+        approveWorkflows: workflowApprovalReady && operationAvailable(operations?.approve_workflow),
       },
       // PullDetail registers pr.merge, so repoSettings is not consulted.
       repoSettings: null,
@@ -1305,7 +1272,6 @@
       },
       onError: (msg: string) => showFlash(msg, { tone: "danger" }),
     };
-
   }
 
   $effect(() => {
@@ -1314,11 +1280,13 @@
   });
 </script>
 
-<svelte:head><title>{tabTitle}</title></svelte:head>
+<svelte:head>
+  <title>{tabTitle}</title>
+</svelte:head>
 
 <svelte:window onresize={updateViewportState} />
 
-  {#snippet focusPresentation(phone: boolean)}
+{#snippet focusPresentation(phone: boolean)}
   {@const r = getRoute()}
   <!-- The phone shell's mobile-main is the page's only main landmark, so the
        phone presentation renders as a plain container inside it. Each detail
@@ -1333,22 +1301,44 @@
     {#if providerUnavailable()}
       {@render providerUnavailableState()}
     {/if}
-      {#if r.page === "focus" && r.itemType === "mrs"}
-        <FocusListView
-          listType="mrs"
-          {...r.repo ? { repo: r.repo } : {}}
-          phonePresentation={phone}
-          chunked={useFocusLayoutClass()}
-        />
-      {:else if r.page === "focus" && r.itemType === "issues"}
-        <FocusListView
-          listType="issues"
-          {...r.repo ? { repo: r.repo } : {}}
-          phonePresentation={phone}
-          chunked={useFocusLayoutClass()}
-        />
-      {:else if r.page === "focus" && r.itemType === "pr"}
-        {@const selectedPR = {
+    {#if r.page === "focus" && r.itemType === "mrs"}
+      <FocusListView
+        listType="mrs"
+        {...r.repo ? { repo: r.repo } : {}}
+        phonePresentation={phone}
+        chunked={useFocusLayoutClass()}
+      />
+    {:else if r.page === "focus" && r.itemType === "issues"}
+      <FocusListView
+        listType="issues"
+        {...r.repo ? { repo: r.repo } : {}}
+        phonePresentation={phone}
+        chunked={useFocusLayoutClass()}
+      />
+    {:else if r.page === "focus" && r.itemType === "pr"}
+      {@const selectedPR = {
+        owner: r.owner,
+        name: r.name,
+        number: r.number,
+        provider: r.provider,
+        platformHost: r.platformHost,
+        repoPath: r.repoPath,
+        repositoryKey: r.repositoryKey,
+      }}
+      <PRListView
+        {selectedPR}
+        detailTab={r.tab === "files" ? "files" : "conversation"}
+        onDetailTabChange={(tab, options) => navigatePhonePRDetailTab(selectedPR, tab, options, "focus")}
+        onStackMemberNavigate={navigatePhoneStackMember}
+        isSidebarCollapsed={true}
+        hideStaleDetailWhileLoading={true}
+        hideSidebar={true}
+        routeFamily="focus"
+        {...phoneDetailProps()}
+      />
+    {:else if r.page === "focus"}
+      <IssueListView
+        selectedIssue={{
           owner: r.owner,
           name: r.name,
           number: r.number,
@@ -1357,99 +1347,71 @@
           repoPath: r.repoPath,
           repositoryKey: r.repositoryKey,
         }}
-        <PRListView
-          {selectedPR}
-          detailTab={r.tab === "files" ? "files" : "conversation"}
-          onDetailTabChange={(tab, options) => navigatePhonePRDetailTab(selectedPR, tab, options, "focus")}
-          onStackMemberNavigate={navigatePhoneStackMember}
-          isSidebarCollapsed={true}
-          hideStaleDetailWhileLoading={true}
-          hideSidebar={true}
-          routeFamily="focus"
-          {...phoneDetailProps()}
-        />
-      {:else if r.page === "focus"}
-        <IssueListView
-          selectedIssue={{
-            owner: r.owner,
-            name: r.name,
-            number: r.number,
-            provider: r.provider,
-            platformHost: r.platformHost,
-            repoPath: r.repoPath,
-            repositoryKey: r.repositoryKey,
-          }}
-          isSidebarCollapsed={true}
-          hideStaleDetailWhileLoading={true}
-          hideSidebar={true}
-          {...phoneIssueDetailProps()}
-        />
-      {:else if r.page === "pulls" && r.selected}
-        {@const canonicalPR = r.selected}
-        <PRListView
-          selectedPR={canonicalPR}
-          detailTab={r.tab === "files" ? "files" : "conversation"}
-          onDetailTabChange={(tab, options) => navigatePhonePRDetailTab(canonicalPR, tab, options, "canonical")}
-          isSidebarCollapsed={true}
-          hideStaleDetailWhileLoading={true}
-          hideSidebar={true}
-          onStackMemberNavigate={handleResponsiveStackMemberNavigate}
-          {...phoneDetailProps()}
-        />
-      {:else if r.page === "pulls"}
-        <FocusListView
-          listType="mrs"
-          routeFamily="canonical"
-          phonePresentation={phone}
-          chunked={useFocusLayoutClass()}
-        />
-      {:else if r.page === "issues" && r.selected}
-        <IssueListView
-          selectedIssue={r.selected}
-          isSidebarCollapsed={true}
-          hideStaleDetailWhileLoading={true}
-          hideSidebar={true}
-          {...phoneIssueDetailProps()}
-        />
-      {:else if r.page === "issues"}
-        <FocusListView
-          listType="issues"
-          routeFamily="canonical"
-          phonePresentation={phone}
-          chunked={useFocusLayoutClass()}
-        />
-      {/if}
+        isSidebarCollapsed={true}
+        hideStaleDetailWhileLoading={true}
+        hideSidebar={true}
+        {...phoneIssueDetailProps()}
+      />
+    {:else if r.page === "pulls" && r.selected}
+      {@const canonicalPR = r.selected}
+      <PRListView
+        selectedPR={canonicalPR}
+        detailTab={r.tab === "files" ? "files" : "conversation"}
+        onDetailTabChange={(tab, options) => navigatePhonePRDetailTab(canonicalPR, tab, options, "canonical")}
+        isSidebarCollapsed={true}
+        hideStaleDetailWhileLoading={true}
+        hideSidebar={true}
+        onStackMemberNavigate={handleResponsiveStackMemberNavigate}
+        {...phoneDetailProps()}
+      />
+    {:else if r.page === "pulls"}
+      <FocusListView listType="mrs" routeFamily="canonical" phonePresentation={phone} chunked={useFocusLayoutClass()} />
+    {:else if r.page === "issues" && r.selected}
+      <IssueListView
+        selectedIssue={r.selected}
+        isSidebarCollapsed={true}
+        hideStaleDetailWhileLoading={true}
+        hideSidebar={true}
+        {...phoneIssueDetailProps()}
+      />
+    {:else if r.page === "issues"}
+      <FocusListView
+        listType="issues"
+        routeFamily="canonical"
+        phonePresentation={phone}
+        chunked={useFocusLayoutClass()}
+      />
+    {/if}
   </svelte:element>
 {/snippet}
-
 
 <!-- Mounted once above the focus/full-shell branching so flashes raised
        through the shared store stay visible in every presentation, not just
        the desktop shell. -->
-  <FlashBanner top={flashTopOffset()} />
-  {#if onboardingActive && stores}
-    <OnboardingFlow
-      {stores}
-      iconSrc={appIconSrc}
-      onStart={startOnboarding}
-      onDismiss={dismissOnboarding}
-      onComplete={completeOnboarding}
-    />
-  {:else if getPage() === "item-lookup"}
-    <main class="app-main">
-      {#if itemLookupError}
-        <div class="loading-state" role="alert">
-          <span>{itemLookupError}</span>
-          <Button size="sm" onclick={() => window.location.reload()}>Reload</Button>
-        </div>
-      {:else}
-        <div class="loading-state"><Spinner label="Loading" /></div>
-      {/if}
-    </main>
-  {:else if shouldUseFocusPresentation() && useFocusLayoutClass()}
-    {@const detailItem = phoneDetailItem()}
-    <section class="mobile-shell" aria-label="Phone view">
-      <MobileNavScope nav={mobileNav(mobileModePickerPage)}>
+<FlashBanner top={flashTopOffset()} />
+{#if onboardingActive && stores}
+  <OnboardingFlow
+    {stores}
+    iconSrc={appIconSrc}
+    onStart={startOnboarding}
+    onDismiss={dismissOnboarding}
+    onComplete={completeOnboarding}
+  />
+{:else if getPage() === "item-lookup"}
+  <main class="app-main">
+    {#if itemLookupError}
+      <div class="loading-state" role="alert">
+        <span>{itemLookupError}</span>
+        <Button size="sm" onclick={() => window.location.reload()}>Reload</Button>
+      </div>
+    {:else}
+      <div class="loading-state"><Spinner label="Loading" /></div>
+    {/if}
+  </main>
+{:else if shouldUseFocusPresentation() && useFocusLayoutClass()}
+  {@const detailItem = phoneDetailItem()}
+  <section class="mobile-shell" aria-label="Phone view">
+    <MobileNavScope nav={mobileNav(mobileModePickerPage)}>
       <main class="mobile-main">
         {#if detailItem}
           <MobileDetailHeader
@@ -1461,14 +1423,13 @@
         {/if}
         {@render focusPresentation(true)}
       </main>
-      </MobileNavScope>
-    </section>
-  {:else if shouldUseFocusPresentation()}
-    {@render focusPresentation(false)}
-  {:else if isMobilePage(getPage()) || shouldUseResponsiveMobileActivityPresentation()}
-    <section class="mobile-shell" aria-label="Phone view">
-      <MobileNavScope nav={mobileNav(getPage)}>
-
+    </MobileNavScope>
+  </section>
+{:else if shouldUseFocusPresentation()}
+  {@render focusPresentation(false)}
+{:else if isMobilePage(getPage()) || shouldUseResponsiveMobileActivityPresentation()}
+  <section class="mobile-shell" aria-label="Phone view">
+    <MobileNavScope nav={mobileNav(getPage)}>
       <main class="mobile-main">
         {#if !appReady}
           <div class="loading-state">
@@ -1479,109 +1440,110 @@
             {@render providerUnavailableState()}
           {/if}
           {#if getPage() === "mobile-workspaces"}
-          <MobileWorkspaceList
-            onOpen={openMobileWorkspaceFromList}
-            onOpenItem={openMobileWorkspaceItemFromList}
-          />
+            <MobileWorkspaceList onOpen={openMobileWorkspaceFromList} onOpenItem={openMobileWorkspaceItemFromList} />
           {:else if getPage() === "mobile-workspace-terminal" || getPage() === "mobile-workspace-item"}
-          {@const route = getRoute()}
-          {#if route.page === "mobile-workspace-terminal" || route.page === "mobile-workspace-item"}
-            <div class="mobile-workspace-route focus-layout--phone">
-              {#if route.page === "mobile-workspace-terminal" || mobileWorkspaceHistory()?.origin === "terminal"}
-                <div class="mobile-workspace-route__terminal" hidden={route.page === "mobile-workspace-item"}>
-                  <MobileWorkspaceTerminal
-                    onWorkspaceTabChange={(workspace) => { workspaceTabs["mobile-workspace-terminal"] = workspace; }}
+            {@const route = getRoute()}
+            {#if route.page === "mobile-workspace-terminal" || route.page === "mobile-workspace-item"}
+              <div class="mobile-workspace-route focus-layout--phone">
+                {#if route.page === "mobile-workspace-terminal" || mobileWorkspaceHistory()?.origin === "terminal"}
+                  <div class="mobile-workspace-route__terminal" hidden={route.page === "mobile-workspace-item"}>
+                    <MobileWorkspaceTerminal
+                      onWorkspaceTabChange={(workspace) => {
+                        workspaceTabs["mobile-workspace-terminal"] = workspace;
+                      }}
+                      workspaceId={route.workspaceId}
+                      hostKey={route.hostKey}
+                      visible={route.page === "mobile-workspace-terminal"}
+                      onBack={leaveMobileWorkspaceTerminal}
+                      onMissing={() => replaceUrl("/m/workspaces")}
+                      onOpenItem={() => openMobileWorkspaceItemFromTerminal(route.workspaceId, route.hostKey)}
+                    />
+                  </div>
+                {/if}
+                {#if route.page === "mobile-workspace-item"}
+                  <MobileWorkspaceItem
+                    onWorkspaceTabChange={(workspace) => {
+                      workspaceTabs["mobile-workspace-item"] = workspace;
+                    }}
                     workspaceId={route.workspaceId}
                     hostKey={route.hostKey}
-                    visible={route.page === "mobile-workspace-terminal"}
-                    onBack={leaveMobileWorkspaceTerminal}
+                    tab={route.tab}
+                    backDestination={mobileWorkspaceHistory()?.origin === "list" ? "list" : "terminal"}
+                    onBack={() => leaveMobileWorkspaceItem(route.workspaceId, route.hostKey)}
                     onMissing={() => replaceUrl("/m/workspaces")}
-                    onOpenItem={() => openMobileWorkspaceItemFromTerminal(route.workspaceId, route.hostKey)}
+                    onOpenWorkspace={(workspaceId, hostKey) => openMobileWorkspaceFromItem(workspaceId, hostKey)}
+                    onViewWorkspaces={() => replaceUrl("/m/workspaces")}
+                    onTabChange={(tab, options) => {
+                      const path = buildMobileWorkspaceItemRoute(
+                        route.workspaceId,
+                        route.hostKey,
+                        tab === "files" ? "files" : undefined,
+                      );
+                      const mobileHistory = mobileWorkspaceHistory() ?? { origin: "direct" as const, backDepth: 0 };
+                      if (options?.replace || mobileHistory.origin === "direct") {
+                        replaceUrl(path, mobileWorkspaceHistoryState(mobileHistory.origin, mobileHistory.backDepth));
+                      } else {
+                        navigate(path, mobileWorkspaceHistoryState(mobileHistory.origin, mobileHistory.backDepth + 1));
+                      }
+                    }}
                   />
-                </div>
-              {/if}
-              {#if route.page === "mobile-workspace-item"}
-                <MobileWorkspaceItem
-                  onWorkspaceTabChange={(workspace) => { workspaceTabs["mobile-workspace-item"] = workspace; }}
-                  workspaceId={route.workspaceId}
-                  hostKey={route.hostKey}
-                  tab={route.tab}
-                  backDestination={mobileWorkspaceHistory()?.origin === "list" ? "list" : "terminal"}
-                  onBack={() => leaveMobileWorkspaceItem(route.workspaceId, route.hostKey)}
-                  onMissing={() => replaceUrl("/m/workspaces")}
-                  onOpenWorkspace={(workspaceId, hostKey) => openMobileWorkspaceFromItem(workspaceId, hostKey)}
-                  onViewWorkspaces={() => replaceUrl("/m/workspaces")}
-                  onTabChange={(tab, options) => {
-                    const path = buildMobileWorkspaceItemRoute(
-                      route.workspaceId,
-                      route.hostKey,
-                      tab === "files" ? "files" : undefined,
-                    );
-                    const mobileHistory = mobileWorkspaceHistory() ?? { origin: "direct" as const, backDepth: 0 };
-                    if (options?.replace || mobileHistory.origin === "direct") {
-                      replaceUrl(path, mobileWorkspaceHistoryState(mobileHistory.origin, mobileHistory.backDepth));
-                    } else {
-                      navigate(path, mobileWorkspaceHistoryState(mobileHistory.origin, mobileHistory.backDepth + 1));
-                    }
-                  }}
-                />
-              {/if}
-            </div>
-          {/if}
-        {:else if getPage() === "mobile-pulls"}
-          <FocusListView listType="mrs" showRepoSelector phonePresentation chunked />
-        {:else if getPage() === "mobile-issues"}
-          <FocusListView listType="issues" showRepoSelector phonePresentation chunked />
-        {:else if getPage() === "mobile-worklists"}
-          {@const route = getRoute()}
-          {#await import("./lib/views/MobileWorklistView.svelte")}
-            <div class="loading-state"><Spinner label="Loading worklists" /></div>
-          {:then { default: MobileWorklistView }}
-            {#if route.page === "mobile-worklists"}
-              <MobileWorklistView worklistId={route.worklistId} />
+                {/if}
+              </div>
             {/if}
-          {:catch}
-            <div class="loading-state" role="alert">
-              <span>Could not load worklists.</span>
-              <button type="button" onclick={() => window.location.reload()}>Reload</button>
-            </div>
-          {/await}
-        {:else}
-          <MobileActivityView
-            selectedRepo={getNormalizedGlobalRepo()}
-            onRepoChange={setGlobalRepo}
-            onSelectItem={handleActivitySelect}
-          />
+          {:else if getPage() === "mobile-pulls"}
+            <FocusListView listType="mrs" showRepoSelector phonePresentation chunked />
+          {:else if getPage() === "mobile-issues"}
+            <FocusListView listType="issues" showRepoSelector phonePresentation chunked />
+          {:else if getPage() === "mobile-worklists"}
+            {@const route = getRoute()}
+            {#await import("./lib/views/MobileWorklistView.svelte")}
+              <div class="loading-state"><Spinner label="Loading worklists" /></div>
+            {:then { default: MobileWorklistView }}
+              {#if route.page === "mobile-worklists"}
+                <MobileWorklistView worklistId={route.worklistId} />
+              {/if}
+            {:catch}
+              <div class="loading-state" role="alert">
+                <span>Could not load worklists.</span>
+                <button type="button" onclick={() => window.location.reload()}>Reload</button>
+              </div>
+            {/await}
+          {:else}
+            <MobileActivityView
+              selectedRepo={getNormalizedGlobalRepo()}
+              onRepoChange={setGlobalRepo}
+              onSelectItem={handleActivitySelect}
+            />
           {/if}
         {/if}
       </main>
-      </MobileNavScope>
-      <SessionTerminalPool />
-    </section>
-  {:else}
-    <AppHeader onheightchange={(height) => (renderedHeaderHeight = height)} />
+    </MobileNavScope>
+    <SessionTerminalPool />
+  </section>
+{:else}
+  <AppHeader onheightchange={(height) => (renderedHeaderHeight = height)} />
 
-    <main class="app-main">
-      {#if getPage() === "design-system"}
-        {#await import("./lib/components/design-system/DesignSystemPage.svelte")}
-          <div class="loading-state"><Spinner label="Loading design system" /></div>
-        {:then { default: DesignSystemPage }}
-          <DesignSystemPage />
-        {:catch}
-          <div class="loading-state" role="alert">
-            <span>Could not load design system.</span>
-            <button type="button" onclick={() => window.location.reload()}>Reload</button>
-          </div>
-        {/await}
-      {:else if !appReady}
-        <div class="loading-state">
-          <Spinner label="Loading" />
+  <main class="app-main">
+    {#if getPage() === "design-system"}
+      {#await import("./lib/components/design-system/DesignSystemPage.svelte")}
+        <div class="loading-state"><Spinner label="Loading design system" /></div>
+      {:then { default: DesignSystemPage }}
+        <DesignSystemPage />
+      {:catch}
+        <div class="loading-state" role="alert">
+          <span>Could not load design system.</span>
+          <button type="button" onclick={() => window.location.reload()}>Reload</button>
         </div>
-      {:else}
-        {#if providerUnavailable()}
-          {@render providerUnavailableState()}
-        {/if}
-        {#if getPage() === "settings"}
+      {/await}
+    {:else if !appReady}
+      <div class="loading-state">
+        <Spinner label="Loading" />
+      </div>
+    {:else}
+      {#if providerUnavailable()}
+        {@render providerUnavailableState()}
+      {/if}
+      {#if getPage() === "settings"}
         {#await import("./lib/components/settings/SettingsPage.svelte")}
           <div class="loading-state"><Spinner label="Loading settings" /></div>
         {:then { default: SettingsPage }}
@@ -1592,7 +1554,7 @@
             <button type="button" onclick={() => window.location.reload()}>Reload</button>
           </div>
         {/await}
-        {:else if getPage() === "activity"}
+      {:else if getPage() === "activity"}
         <!-- Desktop shell only: focus-presentation and mobile branches of
              this view get no controller (structural eligibility). -->
         <ActivityFeedView
@@ -1614,7 +1576,10 @@
           {#await import("./lib/views/WorklistImportView.svelte")}
             <div class="loading-state"><Spinner label="Loading worklists" /></div>
           {:then { default: WorklistImportView }}
-            <WorklistImportView fragment={route.importFragment} phone={useFocusLayoutClass() && !shouldUseDesktopOnPhone()} />
+            <WorklistImportView
+              fragment={route.importFragment}
+              phone={useFocusLayoutClass() && !shouldUseDesktopOnPhone()}
+            />
           {:catch}
             <div class="loading-state" role="alert">
               <span>Could not load worklists.</span>
@@ -1628,7 +1593,9 @@
             <WorklistView
               worklistId={route.worklistId}
               selected={route.selected}
-              onTitleChange={(title) => { worklistTitle = title; }}
+              onTitleChange={(title) => {
+                worklistTitle = title;
+              }}
               isSidebarCollapsed={isSidebarCollapsed()}
               sidebarWidth={getSidebarWidth()}
               sidebarOverlay={isNarrow()}
@@ -1666,9 +1633,9 @@
             <button type="button" onclick={() => window.location.reload()}>Reload</button>
           </div>
         {/await}
-      {:else if getPage() === "actions"
-        && stores.settings.isSettingsLoaded()
-        && stores.settings.isModeVisible("actions")}
+      {:else if
+        getPage() === "actions" && stores.settings.isSettingsLoaded() && stores.settings.isModeVisible("actions")
+      }
         {#await import("./lib/components/actions/ActionsPage.svelte")}
           <div class="loading-state"><Spinner label="Loading Actions" /></div>
         {:then { default: ActionsPage }}
@@ -1682,11 +1649,7 @@
       {:else if getPage() === "repo-browser"}
         {@const route = getRoute()}
         {#if route.page === "repo-browser"}
-          <RepoBrowserFeature
-            store={stores.repoBrowser}
-            {route}
-            onRouteChange={updateRepoBrowserRoute}
-          />
+          <RepoBrowserFeature store={stores.repoBrowser} {route} onRouteChange={updateRepoBrowserRoute} />
         {/if}
       {:else if getPage() === "docs"}
         {#if docsLoadError}
@@ -1700,10 +1663,7 @@
           </div>
         {/if}
       {:else if getPage() === "pulls"}
-        {@const selectedPR =
-          getSelectedPRFromRoute() ??
-          stores?.pulls.getSelectedPR() ??
-          null}
+        {@const selectedPR = getSelectedPRFromRoute() ?? stores?.pulls.getSelectedPR() ?? null}
         {@const detailTab = getDetailTab()}
         <!-- Desktop shell only: focus-presentation and mobile branches of
              this view get no controller (structural eligibility). -->
@@ -1718,12 +1678,11 @@
           {workspacePaneControls}
         />
       {:else if getPage() === "issues"}
-        {@const selectedIssue =
-          stores?.issues.getSelectedIssue() ?? null}
-          <!-- Desktop shell only: focus-presentation and mobile branches of
+        {@const selectedIssue = stores?.issues.getSelectedIssue() ?? null}
+        <!-- Desktop shell only: focus-presentation and mobile branches of
                this view get no controller (structural eligibility). -->
-          <IssueListView
-            {selectedIssue}
+        <IssueListView
+          {selectedIssue}
           isSidebarCollapsed={isSidebarCollapsed()}
           sidebarWidth={getSidebarWidth()}
           sidebarOverlay={isNarrow()}
@@ -1734,10 +1693,7 @@
       {:else if getPage() === "project-intake"}
         {@const route = getRoute()}
         {#if route.page === "project-intake"}
-          <WorkspaceFirstRunPanel
-            firstRun={false}
-            hostKey={route.hostKey}
-          />
+          <WorkspaceFirstRunPanel firstRun={false} hostKey={route.hostKey} />
         {/if}
       {:else if getPage() === "workspaces" || getPage() === "terminal"}
         <!-- Slot for the App-owned WorkspaceHost (mounted below, outside
@@ -1745,12 +1701,12 @@
              WorkspaceHost reacts to workspaceId/route changes internally so
              the page doesn't flash on navigation. -->
         <div class="workspace-tab-slot" {@attach tabSlotAttachment}></div>
-        {/if}
       {/if}
+    {/if}
 
-      <div class="docs-surface" {@attach docsSlot}></div>
+    <div class="docs-surface" {@attach docsSlot}></div>
 
-      <!-- Mounted once across every desktop-shell page (this element is
+    <!-- Mounted once across every desktop-shell page (this element is
            never torn down by the page-branch {#if} chain above) so the
            live WTV wrapper it hosts survives page switches; it physically
            reparents into the tab slot, an inline dock slot, or a hidden
@@ -1761,90 +1717,84 @@
            would sit in the error state until a manual retry.
            appReady only resets when the whole shell tears down, so this
            still never remounts across page switches. -->
-      {#if appReady}
-        <WorkspaceHost
-          onWorkspaceTabChange={(workspace) => { workspaceTabs.terminal = workspace; }}
-          isSidebarCollapsed={isSidebarCollapsed()}
-          sidebarWidth={getSidebarWidth()}
-          onSidebarResize={handleSidebarResize}
-          isSidebarToggleEnabled={true}
-          onToggleSidebar={toggleSidebar}
-        />
-      {/if}
-    </main>
-
-    <StatusBar />
-  {/if}
-
-  <!-- Docs outlives the shells: phone and focus layouts replace the desktop
-       shell, and an unsaved edit must survive that. The desktop shell's slot
-       borrows this element while it is mounted. -->
-  <div hidden bind:this={docsParking}>
-    <div class="docs-surface" bind:this={docsSurface}>
-      {#if appReady && DocsFeature}
-        <section
-          class="feature-shell docs-shell"
-          hidden={getPage() !== "docs"}
-          aria-hidden={getPage() !== "docs"}
-        >
-          <DocsFeature
-            route={docsRoute}
-            active={getPage() === "docs"}
-            onRouteChange={(next, options) => {
-              if (options?.replace) replaceUrl(docsHref(next));
-              else navigate(docsHref(next));
-            }}
-            searchReferences={searchKataReferences}
-            onOpenKataReference={(reference, project, daemonId, kind) => {
-              void openKataReference(reference, project, daemonId, kind);
-            }}
-          />
-        </section>
-      {/if}
-    </div>
-  </div>
-
-    {#if !onboardingActive}
-      <AddRepositoryDialog />
-      <ItemReferencePopover
-        getConfiguredRepos={() => stores?.settings.getConfiguredRepos() ?? []}
-        getCurrentItem={() => {
-          const current = getRoute();
-          if (current.page === "activity" && drawerItem) return drawerItem;
-          if ((current.page === "pulls" || current.page === "queues") && current.selected) {
-            return { itemType: "pr", ...current.selected };
-          }
-          if (current.page === "issues" && current.selected) {
-            return { itemType: "issue", ...current.selected };
-          }
-          if (current.page === "focus" && (current.itemType === "pr" || current.itemType === "issue")) {
-            return current;
-          }
-          return null;
+    {#if appReady}
+      <WorkspaceHost
+        onWorkspaceTabChange={(workspace) => {
+          workspaceTabs.terminal = workspace;
         }}
-        onOpenItem={handleItemReference}
-      />
-      <Palette
-        docsSearch={docsAPI.searchAll}
-        onOpenDoc={openDoc}
-        onOpenItem={handleItemReference}
-      />
-      <Cheatsheet />
-      <NewWorkspaceDialog
-        open={isNewWorkspaceDialogOpen()}
-        seedRepo={getNewWorkspaceSeedRepo()}
-        initialSource={getNewWorkspaceSource()}
-        onClose={closeNewWorkspaceDialog}
-        onCreated={(workspaceId, hostKey) => {
-          if (isMobilePage(getPage())) openCreatedMobileWorkspace(workspaceId, hostKey);
-          else if (hostKey) {
-            navigate(`/terminal/fleet/${encodeURIComponent(hostKey)}/${encodeURIComponent(workspaceId)}`);
-          } else {
-            navigate(`/terminal/${encodeURIComponent(workspaceId)}`);
-          }
-        }}
+        isSidebarCollapsed={isSidebarCollapsed()}
+        sidebarWidth={getSidebarWidth()}
+        onSidebarResize={handleSidebarResize}
+        isSidebarToggleEnabled={true}
+        onToggleSidebar={toggleSidebar}
       />
     {/if}
+  </main>
+
+  <StatusBar />
+{/if}
+
+<!-- Docs outlives the shells: phone and focus layouts replace the desktop
+       shell, and an unsaved edit must survive that. The desktop shell's slot
+       borrows this element while it is mounted. -->
+<div hidden bind:this={docsParking}>
+  <div class="docs-surface" bind:this={docsSurface}>
+    {#if appReady && DocsFeature}
+      <section class="feature-shell docs-shell" hidden={getPage() !== "docs"} aria-hidden={getPage() !== "docs"}>
+        <DocsFeature
+          route={docsRoute}
+          active={getPage() === "docs"}
+          onRouteChange={(next, options) => {
+            if (options?.replace) replaceUrl(docsHref(next));
+            else navigate(docsHref(next));
+          }}
+          searchReferences={searchKataReferences}
+          onOpenKataReference={(reference, project, daemonId, kind) => {
+            void openKataReference(reference, project, daemonId, kind);
+          }}
+        />
+      </section>
+    {/if}
+  </div>
+</div>
+
+{#if !onboardingActive}
+  <AddRepositoryDialog />
+  <ItemReferencePopover
+    getConfiguredRepos={() => stores?.settings.getConfiguredRepos() ?? []}
+    getCurrentItem={() => {
+      const current = getRoute();
+      if (current.page === "activity" && drawerItem) return drawerItem;
+      if ((current.page === "pulls" || current.page === "queues") && current.selected) {
+        return { itemType: "pr", ...current.selected };
+      }
+      if (current.page === "issues" && current.selected) {
+        return { itemType: "issue", ...current.selected };
+      }
+      if (current.page === "focus" && (current.itemType === "pr" || current.itemType === "issue")) {
+        return current;
+      }
+      return null;
+    }}
+    onOpenItem={handleItemReference}
+  />
+  <Palette docsSearch={docsAPI.searchAll} onOpenDoc={openDoc} onOpenItem={handleItemReference} />
+  <Cheatsheet />
+  <NewWorkspaceDialog
+    open={isNewWorkspaceDialogOpen()}
+    seedRepo={getNewWorkspaceSeedRepo()}
+    initialSource={getNewWorkspaceSource()}
+    onClose={closeNewWorkspaceDialog}
+    onCreated={(workspaceId, hostKey) => {
+      if (isMobilePage(getPage())) openCreatedMobileWorkspace(workspaceId, hostKey);
+      else if (hostKey) {
+        navigate(`/terminal/fleet/${encodeURIComponent(hostKey)}/${encodeURIComponent(workspaceId)}`);
+      } else {
+        navigate(`/terminal/${encodeURIComponent(workspaceId)}`);
+      }
+    }}
+  />
+{/if}
 
 <!-- Handed to every detail view: the controls themselves come from the hosted
      workspace's live view, and this component is the popover that holds them in a
@@ -1852,7 +1802,10 @@
 {#snippet providerUnavailableState()}
   <section class="provider-unavailable-state" role="status" aria-live="polite">
     <h1>Hub unavailable</h1>
-    <p>Showing the last provider data loaded in this tab, when available. Sync and refresh are paused; provider changes are unavailable. Local workspaces remain available.</p>
+    <p>
+      Showing the last provider data loaded in this tab, when available. Sync and refresh are paused; provider changes
+      are unavailable. Local workspaces remain available.
+    </p>
   </section>
 {/snippet}
 
@@ -2228,7 +2181,6 @@
   .feature-shell[hidden] {
     display: none;
   }
-
 
   @keyframes fade-in {
     from {

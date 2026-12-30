@@ -23,7 +23,9 @@
   let layoutWidth = $state(0);
   // Before the layout is measured the requested width stands, so a reload never flashes a clamped sidebar.
   const maxSidebarWidth = $derived(
-    layoutWidth > 0 ? Math.max(DEFAULT_SIDEBAR_WIDTH, layoutWidth - MIN_MAIN_WIDTH) : Math.max(MIN_SIDEBAR_WIDTH, sidebarWidth),
+    layoutWidth > 0
+      ? Math.max(DEFAULT_SIDEBAR_WIDTH, layoutWidth - MIN_MAIN_WIDTH)
+      : Math.max(MIN_SIDEBAR_WIDTH, sidebarWidth),
   );
   const width = $derived(Math.min(sidebarWidth, maxSidebarWidth));
 </script>

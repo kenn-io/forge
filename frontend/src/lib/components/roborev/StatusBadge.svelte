@@ -1,7 +1,5 @@
 <script lang="ts">
-  import { Chip,
-    type ChipTone,
-  } from "@kenn-io/kit-ui";
+  import { Chip, type ChipTone } from "@kenn-io/kit-ui";
 
   interface Props {
     status: string;

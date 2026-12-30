@@ -7,10 +7,7 @@
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { nextAnimationFrame } from "../../browser/animation-frame.js";
   import { observeResize } from "../../browser/observers.js";
-  import {
-    beginTerminalGeometryIntent,
-    extendTerminalGeometryIntent,
-  } from "../terminal/terminalGeometryIntent.js";
+  import { beginTerminalGeometryIntent, extendTerminalGeometryIntent } from "../terminal/terminalGeometryIntent.js";
   import Self from "./TabbedPanelTree.svelte";
   import {
     assertNamespacedDragScope,
@@ -89,12 +86,7 @@
     onMoveTabBefore?: ((sourceTabKey: string, targetTabKey: string) => void) | undefined;
     onAppendTabToLeaf?: ((sourceTabKey: string, leafID: string) => void) | undefined;
     onSplitTab?:
-      | ((
-          sourceTabKey: string,
-          leafID: string,
-          direction: TabbedPanelDirection,
-          placement: "before" | "after",
-        ) => void)
+      | ((sourceTabKey: string, leafID: string, direction: TabbedPanelDirection, placement: "before" | "after") => void)
       | undefined;
     onTabDoubleClick?: ((tabKey: string) => void) | undefined;
     onRatioChange?: ((splitID: string, ratio: number) => void) | undefined;
@@ -387,11 +379,7 @@
     return lastTargetKey ? { targetTabKey: lastTargetKey, placement: "after" } : null;
   }
 
-  function moveTabToSortPlacement(
-    sourceTabKey: string,
-    targetTabKey: string,
-    placement: "before" | "after",
-  ): void {
+  function moveTabToSortPlacement(sourceTabKey: string, targetTabKey: string, placement: "before" | "after"): void {
     if (!canSortTabs()) return;
     if (sourceTabKey === targetTabKey) return;
     if (node?.type !== "leaf") return;
@@ -418,9 +406,7 @@
     event.preventDefault();
     event.stopPropagation();
     const placement =
-      tabSortPreview?.targetTabKey === targetTabKey
-        ? tabSortPreview.placement
-        : tabSortPlacementFromEvent(event);
+      tabSortPreview?.targetTabKey === targetTabKey ? tabSortPreview.placement : tabSortPlacementFromEvent(event);
     moveTabToSortPlacement(sourceTabKey, targetTabKey, placement);
     finishTabDrag();
   }
@@ -475,8 +461,7 @@
       display: "flex",
       alignItems: "center",
       padding: "0 10px",
-      border:
-        "var(--chrome-border-width) solid color-mix(in srgb, var(--accent-blue) 72%, transparent)",
+      border: "var(--chrome-border-width) solid color-mix(in srgb, var(--accent-blue) 72%, transparent)",
       borderRadius: "4px",
       background: "var(--bg-surface)",
       color: "var(--text-primary)",
@@ -490,10 +475,7 @@
     event.dataTransfer.setDragImage(ghost, ghostWidth / 2, 15);
     dragGhostExecution?.interrupt();
     dragGhostExecution = runtime.runCommand(
-      nextAnimationFrame.pipe(
-        Effect.ensuring(Effect.sync(() => ghost.remove())),
-        Effect.asVoid,
-      ),
+      nextAnimationFrame.pipe(Effect.ensuring(Effect.sync(() => ghost.remove())), Effect.asVoid),
       {
         operation: "release tab drag preview",
         safeContext: { tabKey: tab.key },
@@ -525,10 +507,12 @@
   // to. Only this leaf's own strip counts, not a nested tree's.
   function handleLeafFocusIn(event: FocusEvent, leaf: TabbedPanelLeaf): void {
     const target = event.target;
-    const tabEl = target instanceof Element
-      ? target.closest<HTMLElement>("[role='tab']")?.closest<HTMLElement>("[data-tabbed-panel-tab-key]") ?? null
-      : null;
-    const ownTabKey = tabEl?.closest(".tabbed-panel-leaf") === event.currentTarget ? tabEl.dataset.tabbedPanelTabKey : undefined;
+    const tabEl =
+      target instanceof Element
+        ? (target.closest<HTMLElement>("[role='tab']")?.closest<HTMLElement>("[data-tabbed-panel-tab-key]") ?? null)
+        : null;
+    const ownTabKey =
+      tabEl?.closest(".tabbed-panel-leaf") === event.currentTarget ? tabEl.dataset.tabbedPanelTabKey : undefined;
     onFocusPane?.(ownTabKey ?? leaf.activeTabKey, leaf.id);
   }
 
@@ -643,96 +627,91 @@
     onfocusin={onFocusPane ? (event) => handleLeafFocusIn(event, node) : undefined}
   >
     {#if !soloChrome}
-    <!-- kit-ui-check-ignore: panel tabs reorder and move between split leaves by drag and drop, which Tabs cannot -->
-    <div role="tablist"
-      class={["tabbed-panel-tabs", { "drag-sorting": draggedTabKey !== null }]}
-      tabindex="-1"
-      aria-label={tablistLabel}
-      {@attach overlayScrollbars({ axis: "x", visibility: "never" })}
-      ondragover={handleTabStripDragOver}
-      ondragleave={handleTabStripDragLeave}
-      ondrop={(event) => dropIntoLeaf(event, node.id)}
-    >
-      {#each node.tabs as tabKey (tabKey)}
-        {@const tab = tabForKey(tabKey)}
-        {#if tab}
-          {#if showTabPlaceholder(tab.key, "before")}
-            <div
-              class="tab-drop-placeholder tabbed-panel-tab-drop-placeholder before"
-              style={tabPlaceholderStyle()}
-              data-testid="tabbed-panel-tab-drop-placeholder"
-              aria-hidden="true"
-            ></div>
-          {/if}
-          <!-- aria-selected below reads this leaf's own activeTabKey, not the
+      <div
+        /* kit-ui-check-ignore: panel tabs reorder and move between split leaves by drag and drop, which Tabs cannot */
+        role="tablist"
+        class={["tabbed-panel-tabs", { "drag-sorting": draggedTabKey !== null }]}
+        tabindex="-1"
+        aria-label={tablistLabel}
+        {@attach overlayScrollbars({ axis: "x", visibility: "never" })}
+        ondragover={handleTabStripDragOver}
+        ondragleave={handleTabStripDragLeave}
+        ondrop={(event) => dropIntoLeaf(event, node.id)}
+      >
+        {#each node.tabs as tabKey (tabKey)}
+          {@const tab = tabForKey(tabKey)}
+          {#if tab}
+            {#if showTabPlaceholder(tab.key, "before")}
+              <div
+                class="tab-drop-placeholder tabbed-panel-tab-drop-placeholder before"
+                style={tabPlaceholderStyle()}
+                data-testid="tabbed-panel-tab-drop-placeholder"
+                aria-hidden="true"
+              ></div>
+            {/if}
+            <!-- aria-selected below reads this leaf's own activeTabKey, not the
                tree-wide one: a split renders one tablist per leaf, so a single
                shared value leaves every other tablist reporting nothing
                selected — and under a zoom can leave the only visible tablist
                with no selected tab while the selected one sits hidden. -->
-          <div
-            class={[
-              "tabbed-panel-tab",
-              {
-                active: node.activeTabKey === tab.key,
-                dragging: draggedTabKey === tab.key,
-                "sort-target":
-                  tabSortPreview?.targetTabKey === tab.key && draggedTabKey !== tab.key,
-              },
-            ]}
-            role="presentation"
-            data-tabbed-panel-tab-key={tab.key}
-            ondragover={(event) => handleTabDragOver(event, tab.key)}
-            ondrop={(event) => dropOnTab(event, tab.key)}
-          >
-            <button
-              class="tabbed-panel-tab-button"
-              draggable={tabDragEnabled()}
-              disabled={disabled}
-              ondragstart={(event) => startTabDrag(event, tab)}
-              ondragend={finishTabDrag}
-              ondblclick={() => onTabDoubleClick?.(tab.key)}
-              aria-selected={node.activeTabKey === tab.key}
-              aria-label={tab.status ? `${tab.label}, ${tab.status.label}` : tab.label}
-              role="tab"
-              tabindex={node.activeTabKey === tab.key ? 0 : -1}
-              onclick={() => onSelectTab?.(tab.key)}
-              onkeydown={(event) => handleTabKeydown(event, node.tabs, tab.key)}
-            >
-              {#if tabIcon}
-                <span class="tabbed-panel-tab-icon" aria-hidden="true">
-                  {@render tabIcon(tab)}
-                </span>
-              {/if}
-              <span class="tabbed-panel-tab-label">{tab.label}</span>
-              {#if tab.status}
-                <StatusDot
-                  animated
-                  status={tab.status.value}
-                  label={tab.status.label}
-                  size={6}
-                />
-              {/if}
-            </button>
-            {#if tabActions}
-              {@render tabActions(tab)}
-            {/if}
-          </div>
-          {#if showTabPlaceholder(tab.key, "after")}
             <div
-              class="tab-drop-placeholder tabbed-panel-tab-drop-placeholder after"
-              style={tabPlaceholderStyle()}
-              data-testid="tabbed-panel-tab-drop-placeholder"
-              aria-hidden="true"
-            ></div>
+              class={[
+                "tabbed-panel-tab",
+                {
+                  active: node.activeTabKey === tab.key,
+                  dragging: draggedTabKey === tab.key,
+                  "sort-target": tabSortPreview?.targetTabKey === tab.key && draggedTabKey !== tab.key,
+                },
+              ]}
+              role="presentation"
+              data-tabbed-panel-tab-key={tab.key}
+              ondragover={(event) => handleTabDragOver(event, tab.key)}
+              ondrop={(event) => dropOnTab(event, tab.key)}
+            >
+              <button
+                class="tabbed-panel-tab-button"
+                draggable={tabDragEnabled()}
+                {disabled}
+                ondragstart={(event) => startTabDrag(event, tab)}
+                ondragend={finishTabDrag}
+                ondblclick={() => onTabDoubleClick?.(tab.key)}
+                aria-selected={node.activeTabKey === tab.key}
+                aria-label={tab.status ? `${tab.label}, ${tab.status.label}` : tab.label}
+                role="tab"
+                tabindex={node.activeTabKey === tab.key ? 0 : -1}
+                onclick={() => onSelectTab?.(tab.key)}
+                onkeydown={(event) => handleTabKeydown(event, node.tabs, tab.key)}
+              >
+                {#if tabIcon}
+                  <span class="tabbed-panel-tab-icon" aria-hidden="true">
+                    {@render tabIcon(tab)}
+                  </span>
+                {/if}
+                <span class="tabbed-panel-tab-label">{tab.label}</span>
+                {#if tab.status}
+                  <StatusDot animated status={tab.status.value} label={tab.status.label} size={6} />
+                {/if}
+              </button>
+              {#if tabActions}
+                {@render tabActions(tab)}
+              {/if}
+            </div>
+            {#if showTabPlaceholder(tab.key, "after")}
+              <div
+                class="tab-drop-placeholder tabbed-panel-tab-drop-placeholder after"
+                style={tabPlaceholderStyle()}
+                data-testid="tabbed-panel-tab-drop-placeholder"
+                aria-hidden="true"
+              ></div>
+            {/if}
           {/if}
+        {/each}
+        {#if leafActions}
+          <div class="tabbed-panel-leaf-actions" data-testid="tabbed-panel-leaf-actions">
+            {@render leafActions(node)}
+          </div>
         {/if}
-      {/each}
-      {#if leafActions}
-        <div class="tabbed-panel-leaf-actions" data-testid="tabbed-panel-leaf-actions">
-          {@render leafActions(node)}
-        </div>
-      {/if}
-    </div>
+      </div>
     {/if}
     <div
       class={["tabbed-panel-body", { "show-drop-targets": dropTargetsVisible }]}
@@ -773,11 +752,15 @@
         <!-- The strip's remaining actions with the strip taken away: they float at
              the top right of the body, which is where the pane's own strip ends, so
              the two read as one bar. -->
-        <div class="tabbed-panel-solo-actions" data-testid="tabbed-panel-solo-actions" bind:clientWidth={soloActionsWidth}>
+        <div
+          class="tabbed-panel-solo-actions"
+          data-testid="tabbed-panel-solo-actions"
+          bind:clientWidth={soloActionsWidth}
+        >
           {@render tabActions?.(soloTab)}
           {@render leafActions?.(node)}
         </div>
-    {/if}
+      {/if}
     {/if}
   </section>
 {:else}
@@ -787,11 +770,7 @@
     style={`--first-ratio: ${node.ratio}; --second-ratio: ${1 - node.ratio};`}
   >
     <div
-      class={[
-        "tabbed-panel-split-child",
-        "first",
-        { fills: fillSide === "first", zoomed: zoomSide === "first" },
-      ]}
+      class={["tabbed-panel-split-child", "first", { fills: fillSide === "first", zoomed: zoomSide === "first" }]}
       hidden={fillSide === "second"}
       inert={fillSide === "second"}
     >
@@ -839,11 +818,7 @@
       />
     {/if}
     <div
-      class={[
-        "tabbed-panel-split-child",
-        "second",
-        { fills: fillSide === "second", zoomed: zoomSide === "second" },
-      ]}
+      class={["tabbed-panel-split-child", "second", { fills: fillSide === "second", zoomed: zoomSide === "second" }]}
       hidden={fillSide === "first"}
       inert={fillSide === "first"}
     >
@@ -941,27 +916,19 @@
     flex-shrink: 0;
   }
 
-  :global(.tabbed-panel-split.horizontal
-      > .tabbed-panel-split-child.first
-      .tabbed-panel-leaf) {
+  :global(.tabbed-panel-split.horizontal > .tabbed-panel-split-child.first .tabbed-panel-leaf) {
     border-right: 0;
   }
 
-  :global(.tabbed-panel-split.horizontal
-      > .tabbed-panel-split-child.second
-      .tabbed-panel-leaf) {
+  :global(.tabbed-panel-split.horizontal > .tabbed-panel-split-child.second .tabbed-panel-leaf) {
     border-left: 0;
   }
 
-  :global(.tabbed-panel-split.vertical
-      > .tabbed-panel-split-child.first
-      .tabbed-panel-leaf) {
+  :global(.tabbed-panel-split.vertical > .tabbed-panel-split-child.first .tabbed-panel-leaf) {
     border-bottom: 0;
   }
 
-  :global(.tabbed-panel-split.vertical
-      > .tabbed-panel-split-child.second
-      .tabbed-panel-leaf) {
+  :global(.tabbed-panel-split.vertical > .tabbed-panel-split-child.second .tabbed-panel-leaf) {
     border-top: 0;
   }
 
@@ -992,8 +959,7 @@
      popovers may be trapped in their own stacking context, so a generated layer
      here would draw over them regardless of the popover's local z-index. */
   .tabbed-panel-leaf.input-active {
-    box-shadow: inset 0 0 0 var(--chrome-border-width)
-      color-mix(in srgb, var(--accent-blue) 48%, var(--border-default));
+    box-shadow: inset 0 0 0 var(--chrome-border-width) color-mix(in srgb, var(--accent-blue) 48%, var(--border-default));
   }
 
   /* Nested workspace surfaces are the actual keyboard owner. Keep the outer
@@ -1111,7 +1077,7 @@
       transform 150ms cubic-bezier(0.16, 1, 0.3, 1),
       opacity 120ms ease,
       background-color 120ms ease,
-    color 120ms ease;
+      color 120ms ease;
   }
 
   .tabbed-panel-tab.active {
@@ -1276,12 +1242,10 @@
     content: "";
     position: absolute;
     inset: 4px 5px;
-    border: var(--chrome-border-width) dashed
-      color-mix(in srgb, var(--accent-blue) 62%, transparent);
+    border: var(--chrome-border-width) dashed color-mix(in srgb, var(--accent-blue) 62%, transparent);
     border-radius: 4px;
     background: color-mix(in srgb, var(--accent-blue) 13%, transparent);
-    box-shadow: inset 0 0 0 var(--chrome-border-width)
-      color-mix(in srgb, var(--accent-blue) 10%, transparent);
+    box-shadow: inset 0 0 0 var(--chrome-border-width) color-mix(in srgb, var(--accent-blue) 10%, transparent);
   }
 
   .tab-drop-placeholder::after {
@@ -1292,8 +1256,7 @@
     width: var(--chrome-active-accent-width);
     border-radius: 999px;
     background: var(--accent-blue);
-    box-shadow: 0 0 0 var(--chrome-border-width)
-      color-mix(in srgb, var(--accent-blue) 24%, transparent);
+    box-shadow: 0 0 0 var(--chrome-border-width) color-mix(in srgb, var(--accent-blue) 24%, transparent);
   }
 
   .tab-drop-placeholder.before::after {
@@ -1342,15 +1305,13 @@
     position: absolute;
     z-index: 4;
     inset: 0;
-    border: var(--chrome-border-width) solid
-      color-mix(in srgb, var(--accent-blue) 44%, transparent);
+    border: var(--chrome-border-width) solid color-mix(in srgb, var(--accent-blue) 44%, transparent);
     opacity: 0;
     pointer-events: none;
     background: color-mix(in srgb, var(--accent-blue) 14%, transparent);
     -webkit-backdrop-filter: blur(3px) saturate(1.05);
     backdrop-filter: blur(3px) saturate(1.05);
-    box-shadow: inset 0 0 0 var(--chrome-border-width)
-      color-mix(in srgb, var(--accent-blue) 18%, transparent);
+    box-shadow: inset 0 0 0 var(--chrome-border-width) color-mix(in srgb, var(--accent-blue) 18%, transparent);
     transition:
       opacity 90ms ease,
       inset 90ms ease;

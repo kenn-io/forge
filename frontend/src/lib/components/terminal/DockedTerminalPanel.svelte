@@ -18,16 +18,8 @@
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { nextAnimationFrameOrDocumentHidden } from "../../browser/animation-frame.js";
   import { observeMutation } from "../../browser/observers.js";
-  import {
-    clearActiveTerminalDrag,
-    readRuntimeSessionDrag,
-    startRuntimeSessionDrag,
-  } from "./terminal-drag";
-  import type {
-    PaneNode,
-    SplitDirection,
-    TerminalDock,
-  } from "./terminal-layout";
+  import { clearActiveTerminalDrag, readRuntimeSessionDrag, startRuntimeSessionDrag } from "./terminal-drag";
+  import type { PaneNode, SplitDirection, TerminalDock } from "./terminal-layout";
   import {
     MAX_TERMINAL_HEIGHT,
     MAX_TERMINAL_LEAVES,
@@ -36,10 +28,7 @@
     collectSessionKeys,
     countLeaves,
   } from "./terminal-layout";
-  import {
-    beginTerminalGeometryIntent,
-    extendTerminalGeometryIntent,
-  } from "./terminalGeometryIntent.js";
+  import { beginTerminalGeometryIntent, extendTerminalGeometryIntent } from "./terminalGeometryIntent.js";
 
   interface Props {
     workspaceId: string;
@@ -82,12 +71,7 @@
     onDropSession?: ((sessionKey: string) => void) | undefined;
     onRatioChange?: ((splitId: string, ratio: number) => void) | undefined;
     onSplitSession?:
-      | ((
-          sessionKey: string,
-          targetLeafID: string,
-          direction: SplitDirection,
-          placement: "before" | "after",
-        ) => void)
+      | ((sessionKey: string, targetLeafID: string, direction: SplitDirection, placement: "before" | "after") => void)
       | undefined;
   }
 
@@ -136,9 +120,7 @@
   let resizeIntentStarted = false;
 
   const visibleKeys = $derived(collectSessionKeys(tree));
-  const canSplit = $derived(
-    open && sessions.length > 0 && countLeaves(tree) < MAX_TERMINAL_LEAVES,
-  );
+  const canSplit = $derived(open && sessions.length > 0 && countLeaves(tree) < MAX_TERMINAL_LEAVES);
   const showSelector = $derived(sessions.length > 1);
   /**
    * The session a panel-level "move to a pane" acts on.
@@ -155,10 +137,7 @@
     return displayLabels[session.key] ?? session.label;
   }
 
-  function startSessionDrag(
-    event: DragEvent,
-    session: RuntimeSession,
-  ): void {
+  function startSessionDrag(event: DragEvent, session: RuntimeSession): void {
     if (disabled) return;
     startRuntimeSessionDrag(event, {
       workspaceId: session.workspace_id,
@@ -176,9 +155,7 @@
   }
 
   function readDroppedSession(event: DragEvent): string | null {
-    return readSessionDrag
-      ? readSessionDrag(event)
-      : readRuntimeSessionDrag(event, workspaceId);
+    return readSessionDrag ? readSessionDrag(event) : readRuntimeSessionDrag(event, workspaceId);
   }
 
   function handleDragOver(event: DragEvent): void {
@@ -246,12 +223,14 @@
     focusRecordExecution?.interrupt();
     focusRecordExecution = runtime.runCommand(
       nextAnimationFrameOrDocumentHidden.pipe(
-        Effect.andThen(Effect.sync(() => {
-          if (focusedInputElement === blurred && panel?.contains(blurred) === true) {
-            focusedInputElement = null;
-          }
-          focusRecordExecution = null;
-        })),
+        Effect.andThen(
+          Effect.sync(() => {
+            if (focusedInputElement === blurred && panel?.contains(blurred) === true) {
+              focusedInputElement = null;
+            }
+            focusRecordExecution = null;
+          }),
+        ),
       ),
       {
         operation: "release terminal dock focus record",
@@ -265,10 +244,12 @@
     focusExecution?.interrupt();
     focusExecution = runtime.runCommand(
       Effect.promise(() => tick()).pipe(
-        Effect.andThen(Effect.sync(() => {
-          focusExecution = null;
-          if (document.activeElement === document.body) panel?.focus();
-        })),
+        Effect.andThen(
+          Effect.sync(() => {
+            focusExecution = null;
+            if (document.activeElement === document.body) panel?.focus();
+          }),
+        ),
       ),
       {
         operation: "restore terminal dock focus",
@@ -334,7 +315,7 @@
     <button
       class="panel-title"
       aria-label={open ? "Close terminal panel" : "Open terminal panel"}
-      disabled={disabled}
+      {disabled}
       onclick={() => onToggle?.()}
     >
       <TerminalIcon size="14" strokeWidth="2" aria-hidden="true" />
@@ -375,7 +356,7 @@
           class="panel-action"
           title="Move to a pane"
           aria-label={`Move ${labelFor(soleSession)} to a pane`}
-          disabled={disabled}
+          {disabled}
           onclick={() => {
             if (disabled) return;
             onPromoteSession?.(soleSession.key);
@@ -388,7 +369,7 @@
         class="panel-action"
         title={dock === "bottom" ? "Move to workflow" : "Move to bottom"}
         aria-label={dock === "bottom" ? "Move terminal panel to workflow" : "Move terminal panel to bottom"}
-        disabled={disabled}
+        {disabled}
         onclick={() => onDock?.(dock === "bottom" ? "top" : "bottom")}
       >
         {#if dock === "bottom"}
@@ -401,7 +382,7 @@
         class="panel-action"
         title="Close panel"
         aria-label="Close terminal panel"
-        disabled={disabled}
+        {disabled}
         onclick={() => onToggle?.()}
       >
         <XIcon size="13" strokeWidth="2.2" aria-hidden="true" />
@@ -436,11 +417,7 @@
         {:else}
           <div class="empty-terminal">
             <span>{loading ? "Starting terminal..." : "No terminals"}</span>
-            <button
-              class="empty-action"
-              disabled={disabled || loading}
-              onclick={() => onNewTerminal?.()}
-            >
+            <button class="empty-action" disabled={disabled || loading} onclick={() => onNewTerminal?.()}>
               New terminal
             </button>
           </div>
@@ -464,7 +441,7 @@
                 if (disabled) return;
                 onSelect?.(session.key);
               }}
-              disabled={disabled}
+              {disabled}
               ondblclick={() => {
                 if (disabled) return;
                 onRename?.(session);
@@ -496,8 +473,7 @@
     position: absolute;
     inset: 0;
     z-index: 30;
-    border: var(--chrome-border-width) solid
-      color-mix(in srgb, var(--accent-blue) 48%, var(--border-default));
+    border: var(--chrome-border-width) solid color-mix(in srgb, var(--accent-blue) 48%, var(--border-default));
     pointer-events: none;
   }
 

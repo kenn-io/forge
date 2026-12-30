@@ -3,6 +3,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { Effect } from "effect";
 import { makeAppRuntime } from "../../app/runtime";
+import { discardDocsDraft, readDocsDraft, writeDocsDraft } from "../../stores/docs-drafts.svelte.js";
+import { dismissFlash, getFlashes } from "../../stores/flash.svelte.js";
 import DocsWorkspace from "./DocsWorkspaceTestHarness.svelte";
 import { createMockDocsBackend } from "./docsTestBackend";
 import { renderDocsMarkdown } from "../../api/docs/markdown";
@@ -674,6 +676,59 @@ describe("DocsWorkspace", () => {
     } finally {
       releaseCreate.resolve();
       await Effect.runPromise(runtime.disposeEffect);
+    }
+  });
+
+  test.each([
+    { open: ["New file"], dialog: "New file", submit: "Create", request: "createFile", input: "draft" },
+    { open: ["File actions", "Rename…"], dialog: "Rename file", submit: "Rename", request: "renameFile", input: "new" },
+    { open: ["File actions", "Delete…"], dialog: "Delete file", submit: "Delete", request: "deleteFile" },
+    { open: ["Rename Notes"], dialog: "Rename folder", submit: "Rename", request: "renameFolder", input: "New" },
+    { open: ["Remove Notes"], dialog: "Remove folder", submit: "Remove", request: "removeFolder" },
+  ])("$dialog ignores Escape while it saves", async ({ open, dialog: name, submit, request, input }) => {
+    const held = Promise.withResolvers<never>();
+    const api = { ...createMockDocsBackend(), [request]: () => held.promise };
+    const route: DocsRoute = { mode: "docs", folder: "notes", doc: "README.md" };
+    render(DocsWorkspace, { props: { route, onRouteChange: vi.fn(), api } });
+    await screen.findByRole("button", { name: "Edit" });
+    for (const label of open) {
+      await fireEvent.click(await screen.findByRole(label.endsWith("…") ? "menuitem" : "button", { name: label }));
+    }
+    const dialog = within(await screen.findByRole("dialog", { name }));
+    if (input) await fireEvent.input(dialog.getByRole("textbox"), { target: { value: input } });
+    await fireEvent.click(dialog.getByRole("button", { name: submit }));
+    await waitFor(() => {
+      const cancel = dialog.getByRole<HTMLButtonElement>("button", { name: "Cancel" });
+      expect(cancel.disabled || cancel.ariaDisabled === "true").toBe(true);
+    });
+
+    await fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name })).not.toBeNull();
+  });
+
+  test("renaming a note explains once how to recover a draft when storage is full", async () => {
+    for (const flash of getFlashes()) dismissFlash(flash.id);
+    const draft = { text: "unsaved", digest: "original" };
+    writeDocsDraft("notes", "README.md", draft);
+    const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Storage full", "QuotaExceededError");
+    });
+    try {
+      const { onRouteChange } = renderWorkspace({ folder: "notes", doc: "README.md" });
+      await fireEvent.click(await screen.findByRole("button", { name: "File actions" }));
+      await fireEvent.click(await screen.findByRole("menuitem", { name: "Rename…" }));
+      const dialog = within(await screen.findByRole("dialog", { name: "Rename file" }));
+      await fireEvent.input(dialog.getByRole("textbox"), { target: { value: "new.md" } });
+      await fireEvent.click(dialog.getByRole("button", { name: "Rename" }));
+      await waitFor(() => expect(onRouteChange).toHaveBeenCalled());
+      expect(readDocsDraft("notes", "README.md")).toEqual(draft);
+      expect(getFlashes().map((flash) => flash.message)).toEqual([
+        "Your draft stayed under README.md. Rename new.md back to README.md to edit it.",
+      ]);
+    } finally {
+      full.mockRestore();
+      discardDocsDraft("notes", "README.md");
+      for (const flash of getFlashes()) dismissFlash(flash.id);
     }
   });
 

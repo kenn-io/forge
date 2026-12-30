@@ -266,7 +266,9 @@
     padding: 2px;
     border-radius: var(--radius-sm);
     cursor: pointer;
-    transition: color 0.1s, background 0.1s;
+    transition:
+      color 0.1s,
+      background 0.1s;
   }
 
   .link-btn:hover {

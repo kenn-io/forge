@@ -44,7 +44,8 @@ for backend runtime rules.
 ## Lists, Filters, And Bulk Actions
 
 - Every PR and issue list ships with Shift/Cmd-click multi-selection
-  (`createRangeSelection`) and a right-click `ItemActionsMenu` acting on the
+  (`createRangeSelection`, whose Escape clears the selection before the open item
+  closes) and a right-click `ItemActionsMenu` acting on the
   selection, gated per eligible item (`stores/item-actions.ts`). Bulk label and
   assignee edits send deltas applied server-side under `LockItemMembership`
   (never full replacement). Bulk merge pins each head, defers pending CI, and
@@ -132,8 +133,9 @@ for backend runtime rules.
   and outrank modals; only `Ctrl/Cmd-Shift-K` (command palette) crosses.
   Otherwise modals/drawers/popovers outrank page shortcuts (kit `MediaViewer`
   pushes a `media-viewer` frame), and focused text inputs own printable keys.
-  Popovers close on Escape from window listeners rather than the shortcut
-  registry. Browser paste stays browser-owned inside xterm.
+  One Escape press closes one layer: popovers use kit-ui `dismissable`, which
+  claims the key so page shortcuts leave it alone. Browser paste stays
+  browser-owned inside xterm.
 - **List and detail focus (Activity, PRs, Issues):** `j`/`k` step whatever has DOM
   focus: list rows, conversation comments, or diff files; workspace panes keep their
   keys. An open PR diff also keeps them until the list has focus. Arrows step only the
@@ -159,6 +161,9 @@ for backend runtime rules.
     (never focus alone) and transfers only on trusted user gestures, arbitrated
     by the daemon (`session.resizeAttachment`). Focus Terminal reveals without
     maximizing.
+- **Leaving an edit:** Escape and Cancel close the editor and keep typed text as a
+  draft that Edit restores; only Discard drops it. If a draft can't be kept, ask in
+  the app's own dialog. While a save disables Cancel, Escape does nothing.
 - **Modals:** push modal frames before moving focus inside; pop only that frame
   on close; reclaim focus on unmount only if focus fell to `<body>` or stayed
   inside the unmounted subtree (`reclaimFocus`).

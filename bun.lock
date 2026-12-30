@@ -24,7 +24,7 @@
         "@codemirror/view": "^6.43.0",
         "@effect/platform-browser": "4.1.1",
         "@kenn-io/kata-ui": "github:kenn-io/kata#v0.28.0",
-        "@kenn-io/kit-ui": "github:kenn-io/kit-ui#6fe09e119669724d5ad79b4a5f9f84f727e77b70",
+        "@kenn-io/kit-ui": "github:kenn-io/kit-ui#0a3fe9fb845ff4b0330ef8eb3a8552772ca692ab",
         "@lucide/svelte": "1.66.0",
         "@modelcontextprotocol/ext-apps": "2.0.4",
         "@pierre/diffs": "1.6.2",
@@ -266,7 +266,7 @@
 
     "@kenn-io/kata-ui": ["kata@github:kenn-io/kata#a9ed24a", {}, "kenn-io-kata-a9ed24a", "sha512-03LYjTWZVhtfjrZ9NB60F8zX8QyMVvi3IcufhCLNlGyU0bvI6sWWenxd1T2FC+AMcz1kiLgTjayyBeTwxQ2Ucw=="],
 
-    "@kenn-io/kit-ui": ["@kenn-io/kit-ui@github:kenn-io/kit-ui#6fe09e1", { "dependencies": { "github-slugger": "^2.0.0" }, "peerDependencies": { "@lucide/svelte": ">=1.0.0", "@pierre/diffs": "^1.6.0", "@playwright/test": ">=1.45.0", "@videojs/html": "^10.1.0", "dompurify": "^3.2.0", "marked": "^18.0.0", "mermaid": "12.3.0", "shiki": "^4.0.0", "svelte": "^5.29.0" }, "optionalPeers": ["@pierre/diffs", "@playwright/test", "mermaid"], "bin": { "kit-ui-check": "./bin/kit-ui-check.mjs" } }, "kenn-io-kit-ui-6fe09e1", "sha512-U4oWGpqjzlwck4g0uCFTUYpQdrBcxa0RX9Wliuvq0Nk5aO7s/QX672vJ/hj0ZW/o7tlFKrMZT1M1P8nhWfTw5A=="],
+    "@kenn-io/kit-ui": ["@kenn-io/kit-ui@github:kenn-io/kit-ui#0a3fe9f", { "dependencies": { "github-slugger": "^2.0.0" }, "peerDependencies": { "@lucide/svelte": ">=1.0.0", "@pierre/diffs": "^1.6.0", "@playwright/test": ">=1.45.0", "@videojs/html": "^10.1.0", "dompurify": "^3.2.0", "marked": "^18.0.0", "mermaid": "12.3.0", "shiki": "^4.0.0", "svelte": "^5.29.0" }, "optionalPeers": ["@pierre/diffs", "@playwright/test", "mermaid"], "bin": { "kit-ui-check": "./bin/kit-ui-check.mjs" } }, "kenn-io-kit-ui-0a3fe9f", "sha512-va7ul3dS0WIDz9fObtZIb3UEJq/oqsfQNKaksYKkaNILIk6DQwW73/Xy34N/coQNj8auVB7CcoxNgKA2Eagv2g=="],
 
     "@lezer/common": ["@lezer/common@1.5.2", "", {}, "sha512-sxQE460fPZyU3sdc8lafxiPwJHBzZRy/udNFynGQky1SePYBdhkBl1kOagA9uT3pxR8K09bOrmTUqA9wb/PjSQ=="],
 

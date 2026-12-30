@@ -31,14 +31,17 @@ requires Roborev v0.65.0 or newer and a loopback HTTP endpoint. Remote Roborev
 endpoints still work for the Reviews panel when managed-clone initialization is
 off.
 
-For an authenticated daemon, supply `KENN_FORGE_ROBOREV_AUTH_KEY` in Forge's
-service environment and configure the endpoint explicitly. Use HTTPS remotely;
-see [configuration](configuration.md#roborev) for key format and restart/rotation.
-The daemon must see the repository paths used by Forge. Authentication does not
-make remote or cross-container managed-clone initialization work automatically.
-That initialization still requires an origin-only loopback HTTP endpoint and the
-native Roborev CLI's own credentials in its global configuration. Forge's HTTP
-key does not configure the CLI or installed hooks.
+If your Roborev daemon requires authentication, set
+`KENN_FORGE_ROBOREV_AUTH_KEY` in Forge's service environment and set the
+endpoint explicitly; use HTTPS for a remote daemon. For the key format and the
+restart and rotation steps, see [Roborev configuration](configuration.md#roborev).
+The daemon must be able to see the repository paths Forge uses.
+
+Authentication alone does not make managed-clone initialization work for a
+remote or cross-container daemon. That initialization still needs an
+origin-only loopback HTTP endpoint (no path, query, or user information) and
+the Roborev CLI's own credentials in its global configuration. Forge's HTTP key
+does not configure the Roborev CLI or the installed hooks.
 
 Initialization applies only to Forge's managed clones. A repository configured
 with `worktree_base_path`, a source-browser clone, or another user-owned

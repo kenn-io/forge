@@ -988,10 +988,11 @@ run workspaces. If it cannot, Forge says what to fix, such as starting the
 server with `rex server start`. `kenn-forge terminal status` reports the same
 check. Add `--json` to either command for scripts and agents.
 
-The switch applies to new workspaces without a restart. A workspace keeps the
-multiplexer it was created with. A remote workspace uses the setting on the
-machine that runs it. **Settings → Workspaces → Workspace machines** marks each
-machine that uses Rex, and flags one whose Rex server is down.
+The switch takes effect without a restart and applies to new workspaces, while
+existing workspaces keep the multiplexer they were created with. A remote
+workspace follows the setting on the machine that runs it. In **Settings →
+Workspaces → Workspace machines**, Forge marks each machine that uses Rex and
+flags any machine whose Rex server is down.
 
 To use a Rex server other than your account's own, enter its socket under
 **Rex socket**, pass `--rex-endpoint`, or set it in `config.toml`:
@@ -1004,17 +1005,20 @@ rex_endpoint = "/run/user/1000/rex/server.sock"
 
 The Rex server must run on the same machine as the workspace.
 
-Browser tabs and Rex apps share each terminal. Shells and terminal agents keep
-running in Rex while Forge restarts, and their tabs reconnect afterwards. If
-the connection to Rex drops or the Rex server stops, open tabs show an
-unreachable or reconnecting notice instead of a stale terminal, and Forge
-reconnects automatically when Rex returns. When the Rex server itself restarts
-(for example during a Rex upgrade), Forge detects the restart, closes the
-restored shell, and resumes saved agent conversations right away without
-restarting Forge while keeping open panes in place; agents without a saved
-conversation are cleared, and shell tabs reattach. Rex accepts UTF-8 input.
-Programs using legacy byte-encoded mouse coordinates can misread clicks in
-larger terminals.
+Browser tabs and Rex apps share each terminal. While Forge restarts, your
+shells and terminal agents keep running in Rex, and their tabs reconnect
+afterwards. If the connection to Rex drops or the Rex server stops, open tabs
+show an unreachable or reconnecting notice instead of a stale terminal, and
+Forge reconnects on its own when Rex returns.
+
+If the Rex server itself restarts (for example, during a Rex upgrade), Rex
+brings an agent's terminal back as a plain shell. Forge detects the restart,
+closes that restored shell, and resumes the saved agent conversation right
+away. Forge does not restart, and open panes stay in place; agents without a
+saved conversation are cleared, and shell tabs reattach.
+
+Rex accepts UTF-8 input. Programs that use legacy byte-encoded mouse
+coordinates can misread clicks in larger terminals.
 
 Deleting a workspace closes its whole Rex session, including windows added in
 a Rex app. If Forge cannot reach or identify the session, deletion keeps the
@@ -1116,9 +1120,10 @@ cannot contain a glob.
 
 ## Remote client
 
-Set `[remote]` to run API commands and `mcp serve` against another Forge
-daemon. You can [save or remove this table from the CLI](commands.md#save-a-remote-server).
-Daemon startup, service management and `mcp status` stay local.
+To point API commands and `mcp serve` at another Forge daemon, add a `[remote]`
+table or [save or remove it from the CLI](commands.md#save-a-remote-server).
+Only those commands use the remote; daemon startup, service management, and
+`mcp status` stay local.
 
 ```toml
 [remote]
@@ -1126,19 +1131,22 @@ url = "https://forge.example.test/forge"
 token_file = "forge.token"
 ```
 
-Use the server's base URL, including its path prefix. Leave out `/api/v1`,
-`/mcp`, user information, queries and fragments. Forge refuses redirects.
-Plain HTTP requires a loopback address or `allow_insecure = true`. Anyone
-who can observe a plain HTTP connection can read the token.
+Set `url` to the server's HTTP or HTTPS base URL, including its path prefix,
+and leave out `/api/v1`, `/mcp`, user information, queries, and fragments.
+Forge refuses redirects, and it accepts plain HTTP only for a loopback address
+or when you set `allow_insecure = true`. Anyone who can observe a plain HTTP
+connection can read the token.
 
 For a self-signed server or a private certificate authority, set `certificate`
-to the full PEM text of one or more X.509 certificates. In TOML, use a
-triple-quoted multiline string. In JSON, escape line breaks as `\n`.
-Forge trusts only those certificates for this HTTPS connection, checks the
-server name, and requires TLS 1.2 or later. Private keys are rejected.
-Omit `certificate` to use the system trust store.
+to the full PEM text of one or more X.509 certificates. Use a triple-quoted
+multiline string in TOML, or escape line breaks as `\n` in JSON. `certificate`
+requires an HTTPS `url` and accepts only certificates; Forge rejects private
+keys. When you set `certificate`, Forge trusts only those certificates for this
+connection instead of the system trust store, checks the server name, and
+requires TLS 1.2 or later. To use the system trust store, omit `certificate`.
 
-Choose at most one credential source.
+You can configure at most one of the following credential sources, or leave all
+of them unset.
 
 | Setting | Value |
 | --- | --- |
@@ -1149,36 +1157,44 @@ Choose at most one credential source.
 
 ### Renewable credentials
 
+To issue tokens with an external helper executable, set `credential_provider`
+to its command and arguments:
+
 ```toml
 [remote]
 url = "https://forge.example.test"
 credential_provider = ["forge-credential", "issue"]
 ```
 
-Forge executes the argument array directly without shell expansion. The
-helper inherits your environment, including any secrets it contains. Use
-a trusted executable and keep secrets out of its arguments. Forge sends
-one JSON line on stdin with the configured server URL in `endpoint`.
+Forge runs your helper directly with no shell, so it performs no shell
+expansion. The helper inherits your environment, including any secrets in it;
+use a trusted executable and keep secrets out of its arguments. When Forge
+requests a token, it writes one JSON line to the helper's stdin with the
+configured server URL in `endpoint`:
 
 ```json
 {"version":1,"endpoint":"https://forge.example.test"}
 ```
 
-Exit with code 0 and write one JSON object to stdout. The optional
-`expires_at` is an RFC3339 timestamp.
+Your helper writes one JSON object to stdout and exits with code 0. It can
+include an optional `expires_at` field as an RFC3339 timestamp:
 
 ```json
 {"version":1,"token":"example-token","expires_at":"2030-01-01T12:00:00Z"}
 ```
 
-Exit 1 signals a transient failure and exit 2 a configuration error.
-Forge limits stdout to 16 KiB and gives the helper up to 60 seconds.
-Concurrent requests share a renewal. Canceling a request or reaching its
-timeout stops only that request's wait. Forge renews shortly before
-expiry on the next request. Without an expiry the token lasts
-for the client session. A 401 discards only the rejected token lease. Forge
-returns that error and obtains a token for the next call without replaying
-the failed request.
+Your helper can signal a failure to Forge by exiting with code 1 for a
+transient failure or code 2 for a configuration error. Forge caps helper stdout
+at 16 KiB and gives each run up to 60 seconds to finish.
+
+When the helper includes `expires_at`, the token is due for renewal starting
+shortly before expiry, and Forge renews it on the next request rather than in
+the background; without an expiry, the token lasts for the client session.
+Requests that need a token at the same time share one renewal. If one request
+is canceled or times out, only that request stops waiting, and the renewal
+continues for the others. If the server returns a 401, Forge discards only the
+token lease the server rejected, returns the 401 error to the caller, and gets
+a new token for the next call without replaying the failed request.
 
 ## Server and storage
 

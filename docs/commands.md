@@ -158,9 +158,9 @@ reserves nothing, so edits can happen after each observation.
 
 ## Save a remote server
 
-To use a running Forge server for API commands and `mcp serve`, save its
-base URL and a credential source. This example reads the token from
-`FORGE_BEARER` when you connect.
+To point API commands and `mcp serve` at a running Forge server, save its base
+URL and a credential source. This example reads the token from `FORGE_BEARER`
+when you connect:
 
 ```sh
 echo '{"version":1,"url":"https://forge.example.test","token_env":"FORGE_BEARER"}' | kenn-forge remote configure
@@ -170,25 +170,32 @@ kenn-forge --local repos
 kenn-forge remote remove
 ```
 
-- `remote configure` reads one JSON object of at most 16 KiB from stdin.
-  Include `version` set to `1` and the [remote settings](configuration.md#remote-client).
-  It replaces the whole `[remote]` table atomically and preserves other
-  settings. Invalid input exits with status 2 and leaves the file untouched.
-- `remote show` prints the saved settings. Both commands accept `--json` and
-  redact inline tokens. File and variable names, certificates and helper
-  arguments are visible. Neither command fetches credentials.
-- `remote remove` clears the table and succeeds even when absent.
-  With no saved remote, `remote show --json` prints `null`. All three
-  commands accept `--config PATH`.
+- `remote configure` reads a single JSON object of up to 16 KiB from stdin. The
+  object must include `version` set to `1` and your
+  [remote settings](configuration.md#remote-client). `remote configure`
+  replaces the whole `[remote]` table in one atomic write and preserves your
+  other settings. If the input is invalid, the command exits with status 2 and
+  leaves the file untouched.
+- `remote show` prints the saved settings, or `null` when you pass `--json`
+  with no remote saved. Both `remote configure` and `remote show` accept
+  `--json` and redact an inline token, while leaving file names, variable
+  names, certificates, and helper arguments unredacted. Neither command fetches
+  credentials.
+- `remote remove` clears the `[remote]` table and succeeds even when no remote
+  is saved.
 
-For a single connection, use `--server URL` or `KENN_FORGE_SERVER`. Include
-any base path. A different base URL uses none of the saved credentials,
-certificates or HTTP permissions. To override authentication, use
-`KENN_FORGE_TOKEN` or `--token` (visible in process arguments). Flags take
-precedence over environment variables. If you set both environment variables,
-changing the server with `--server` also drops the environment token.
-`--local` ignores both environment overrides and the saved remote.
-A failed remote request never falls back to the local daemon.
+All three `remote` commands accept `--config PATH`.
+
+For a single connection, pass `--server URL` or set `KENN_FORGE_SERVER`,
+including any base path. If that base URL differs from your saved remote, Forge
+uses none of the saved credentials, certificates, or HTTP permissions. To
+override authentication, set `KENN_FORGE_TOKEN` or pass `--token`, though a
+`--token` value is visible in process arguments. Flags take precedence over
+environment variables; if both environment variables are set and `--server`
+changes the server, Forge drops `KENN_FORGE_TOKEN` too.
+
+To ignore both environment variables and your saved remote, pass `--local`. A
+failed remote request never falls back to the local daemon.
 
 ## Relay an API request
 
@@ -370,12 +377,12 @@ integration. The installed hooks report lifecycle activity to the running
 daemon. Codex prompts you once through `/hooks` to review the installed
 commands.
 
-On Windows, Claude hooks need Claude Code 2.1.139 or later. The Interrupt hook
-needs 2.1.335 or later. Versions 2.1.101 through 2.1.334 show a "Settings
-Warning" dialog at startup and skip that hook. Versions before 2.1.101 ignore
-the whole `settings.json`, including your permission rules. After upgrading
-Forge, rerun `kenn-forge agent-hook install --agent claude` so Esc marks the
-turn done.
+Claude hooks require Claude Code 2.1.139 or later on Windows, and the Interrupt
+hook requires 2.1.335 or later on every platform. Claude Code 2.1.101 through
+2.1.334 shows a "Settings Warning" dialog at startup and skips the Interrupt
+hook, while versions before 2.1.101 ignore the entire `settings.json` file,
+including your permission rules. After you upgrade Forge, rerun
+`kenn-forge agent-hook install --agent claude` so that Esc marks the turn done.
 
 With Codex 0.150.0 or later, also rerun
 `kenn-forge agent-hook install --agent codex` after upgrading Forge, then trust
@@ -398,15 +405,19 @@ before and after each tool use.
 `--dry-run` reports the files `install` or `uninstall` would change without
 writing them.
 
-`install` and `uninstall` leave alone a hook running Forge's command that Forge
-has no record of writing, unless the config has no Forge record and the hook
-matches today's and names no manager. They print a line naming each such hook
-and any manager it declares, and continue with the other agents. This includes
-hooks an older Forge wrote before it kept ownership records. To take such hooks
-over or remove them, pass `--replace` to `agent-hook install`,
-`agent-hook uninstall`, or `agent setup`. Pi, OpenCode, and omp load hooks
-from a generated module that `install` and `uninstall` rewrite or remove as a
-whole, so their hooks get no such check.
+Forge keeps a record of the hooks it wrote. If a hook runs Forge's command
+without appearing in that record, `install` and `uninstall` leave it alone,
+including hooks an older Forge wrote before it kept ownership records. The only
+exception requires all three conditions: the config has no Forge record at all,
+the hook matches the one Forge would write today, and the hook names no
+manager.
+
+For each hook left alone, `install` and `uninstall` print a line naming the
+hook and any manager it declares, then continue with the other agents. To take
+over or remove these hooks, pass `--replace` to `agent-hook install`,
+`agent-hook uninstall`, or `agent setup`. Pi, OpenCode, and omp load hooks from
+a generated module that `install` and `uninstall` rewrite or remove as a whole,
+so this check does not apply to their hooks.
 
 `status` reports whether each agent's hook registration is current or needs
 install. If you installed with `--config` or `--binary`, pass the same values

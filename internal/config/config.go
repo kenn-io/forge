@@ -993,6 +993,8 @@ type Detail struct {
 
 // Workspaces configures behavior shared by PR- and issue-backed workspaces.
 type Workspaces struct {
+	// Enabled is a startup policy. Only the config file can change it.
+	Enabled                *bool  `toml:"enabled,omitempty" json:"enabled,omitempty" nullable:"false"`
 	DefaultExecutionTarget string `toml:"default_execution_target,omitempty" json:"default_execution_target,omitempty"`
 	// ShowAgentStatusInLists displays linked agent states in item lists.
 	ShowAgentStatusInLists bool `toml:"show_agent_status_in_lists,omitempty" json:"show_agent_status_in_lists"`
@@ -1013,6 +1015,10 @@ type Workspaces struct {
 	// AdoptExternalAgents gives an agent started outside Forge a workspace once
 	// its worktree holds an open pull request's head.
 	AdoptExternalAgents bool `toml:"adopt_external_agents,omitempty" json:"adopt_external_agents"`
+}
+
+func (w Workspaces) Disabled() bool {
+	return w.Enabled != nil && !*w.Enabled
 }
 
 func (w Workspaces) withDefaults() Workspaces {

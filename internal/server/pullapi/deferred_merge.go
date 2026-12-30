@@ -112,6 +112,9 @@ func (s *Handler) deferMergePR(
 	ctx context.Context,
 	input *deferMergePRInput,
 ) (*deferMergePROutput, error) {
+	if s.workspacesDisabled && input.Body.DeleteWorkspaceID != "" {
+		return nil, httpapi.Forbidden("workspace cleanup is unavailable", nil)
+	}
 	body, err := s.enqueueDeferredMerge(ctx, input.Provider, input.PlatformHost, input.Owner, input.Name, input.Number, input.Body, s.deferredMergePollInterval, s.deferredMergeMaxWait)
 	if err != nil {
 		return nil, err

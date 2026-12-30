@@ -86,13 +86,15 @@ func (s *Server) registerSettingsAPI(api huma.API) {
 		OperationID: "restart-server", Method: http.MethodPost, Path: "/settings/restart",
 		DefaultStatus: http.StatusAccepted, Summary: "Restart Forge", Tags: []string{"Settings"},
 	}, s.restartServer)
-	huma.Register(api, huma.Operation{
-		OperationID: "test-acp-agent",
-		Method:      http.MethodPost,
-		Path:        "/settings/agents/test-acp",
-		Summary:     "Test an ACP executable on this host",
-		Tags:        []string{"Settings"},
-	}, s.testACPAgent)
+	if !s.bootCfgSnapshot.WorkspacesDisabled {
+		huma.Register(api, huma.Operation{
+			OperationID: "test-acp-agent",
+			Method:      http.MethodPost,
+			Path:        "/settings/agents/test-acp",
+			Summary:     "Test an ACP executable on this host",
+			Tags:        []string{"Settings"},
+		}, s.testACPAgent)
+	}
 	huma.Register(api, huma.Operation{
 		OperationID: "get-fleet-settings",
 		Method:      http.MethodGet,
@@ -107,14 +109,16 @@ func (s *Server) registerSettingsAPI(api huma.API) {
 		Summary:     "Update fleet settings",
 		Tags:        []string{"Settings"},
 	}, s.settingsapi.UpdateFleetSettings)
-	huma.Register(api, huma.Operation{
-		OperationID:   "set-active-worktree",
-		Method:        http.MethodPut,
-		Path:          "/ui/active-worktree",
-		DefaultStatus: http.StatusNoContent,
-		Summary:       "Set the focused worktree",
-		Tags:          []string{"Settings"},
-	}, s.setActiveWorktree)
+	if !s.bootCfgSnapshot.WorkspacesDisabled {
+		huma.Register(api, huma.Operation{
+			OperationID:   "set-active-worktree",
+			Method:        http.MethodPut,
+			Path:          "/ui/active-worktree",
+			DefaultStatus: http.StatusNoContent,
+			Summary:       "Set the focused worktree",
+			Tags:          []string{"Settings"},
+		}, s.setActiveWorktree)
+	}
 	huma.Register(api, huma.Operation{
 		OperationID: "get-settings",
 		Method:      http.MethodGet,
@@ -136,13 +140,15 @@ func (s *Server) registerSettingsAPI(api huma.API) {
 		Summary:     "Update settings",
 		Tags:        []string{"Settings"},
 	}, s.updateSettings)
-	huma.Register(api, huma.Operation{
-		OperationID: "get-terminal-rex-status",
-		Method:      http.MethodGet,
-		Path:        "/settings/terminal/rex",
-		Summary:     "Check Rex terminal server readiness on this host",
-		Tags:        []string{"Settings"},
-	}, s.getTerminalRexStatus)
+	if !s.bootCfgSnapshot.WorkspacesDisabled {
+		huma.Register(api, huma.Operation{
+			OperationID: "get-terminal-rex-status",
+			Method:      http.MethodGet,
+			Path:        "/settings/terminal/rex",
+			Summary:     "Check Rex terminal server readiness on this host",
+			Tags:        []string{"Settings"},
+		}, s.getTerminalRexStatus)
+	}
 	huma.Register(api, huma.Operation{
 		OperationID: "create-repo-preset",
 		Method:      http.MethodPost, Path: "/settings/repo-presets",
@@ -181,20 +187,22 @@ func (s *Server) registerSettingsAPI(api huma.API) {
 		Summary:     "Refresh repository",
 		Tags:        []string{"Settings"},
 	}, s.refreshConfiguredRepoOnHost)
-	huma.Register(api, huma.Operation{
-		OperationID: "update-repo-worktree-base",
-		Method:      http.MethodPut,
-		Path:        "/repo/{provider}/{owner}/{name}/worktree-base",
-		Summary:     "Update repository worktree base",
-		Tags:        []string{"Settings"},
-	}, s.updateConfiguredRepoWorktreeBase)
-	huma.Register(api, huma.Operation{
-		OperationID: "update-repo-worktree-base-on-host",
-		Method:      http.MethodPut,
-		Path:        "/host/{platform_host}/repo/{provider}/{owner}/{name}/worktree-base",
-		Summary:     "Update repository worktree base",
-		Tags:        []string{"Settings"},
-	}, s.updateConfiguredRepoWorktreeBaseOnHost)
+	if !s.bootCfgSnapshot.WorkspacesDisabled {
+		huma.Register(api, huma.Operation{
+			OperationID: "update-repo-worktree-base",
+			Method:      http.MethodPut,
+			Path:        "/repo/{provider}/{owner}/{name}/worktree-base",
+			Summary:     "Update repository worktree base",
+			Tags:        []string{"Settings"},
+		}, s.updateConfiguredRepoWorktreeBase)
+		huma.Register(api, huma.Operation{
+			OperationID: "update-repo-worktree-base-on-host",
+			Method:      http.MethodPut,
+			Path:        "/host/{platform_host}/repo/{provider}/{owner}/{name}/worktree-base",
+			Summary:     "Update repository worktree base",
+			Tags:        []string{"Settings"},
+		}, s.updateConfiguredRepoWorktreeBaseOnHost)
+	}
 	huma.Register(api, huma.Operation{
 		OperationID: "update-repo-ui-visibility",
 		Method:      http.MethodPut,

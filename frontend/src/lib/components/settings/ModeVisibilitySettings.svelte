@@ -113,7 +113,11 @@
 
 <div class={["mode-visibility-settings", compact && "compact"].filter(Boolean).join(" ")}>
   <div class="mode-grid">
-    {#each modeOptions as option (option.key)}
+    {#each
+      modeOptions.filter(
+        (option) => option.key !== "workspaces" || !settingsStore.workspacesDisabled,
+      ) as option (option.key)
+    }
       <Checkbox
         class="mode-toggle"
         checked={draft[option.key]}

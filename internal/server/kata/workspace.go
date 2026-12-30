@@ -184,6 +184,9 @@ func (h *Handler) kataExistingWorkspaceTargetForIssue(
 	ctx context.Context,
 	daemonID, issueUID string,
 ) (*KataWorkspaceTargetResponse, error) {
+	if h.workspaceAPI == nil {
+		return nil, nil
+	}
 	existing, err := h.db.GetKataWorkspaceByIssue(ctx, daemonID, issueUID)
 	if err != nil || existing == nil {
 		return nil, err

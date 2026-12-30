@@ -1916,6 +1916,9 @@ func (s *Handler) readyForReview(ctx context.Context, input *repoNumberInput) (*
 }
 
 func (s *Handler) mergePR(ctx context.Context, input *mergePRInput) (*mergePROutput, error) {
+	if s.workspacesDisabled && input.Body.DeleteWorkspaceID != "" {
+		return nil, httpapi.Forbidden("workspace cleanup is unavailable", nil)
+	}
 	result, err := s.mergePRWithBody(ctx, input.Provider, input.PlatformHost, input.Owner, input.Name, input.Number, input.Body)
 	if err != nil {
 		return nil, err

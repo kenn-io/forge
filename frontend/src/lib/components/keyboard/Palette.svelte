@@ -403,6 +403,7 @@
   // Merge workspaces attached to already-loaded Activity subjects (0 ms) with
   // the full workspace list fetched on demand for `ws:` or unified text search.
   const allWorkspaces = $derived.by<PaletteWorkspaceEntry[]>(() => {
+    if (stores?.settings?.workspacesDisabled) return [];
     const byId = new Map<string, PaletteWorkspaceEntry>();
     for (const ws of fetchedWorkspaces) {
       byId.set(ws.id, ws);
@@ -476,7 +477,7 @@
   // Discrete trigger so typing within a scope never restarts or aborts an
   // in-flight workspace fetch on each keystroke.
   const workspaceLoadTrigger = $derived<"none" | "background" | "explicit">(
-    !isPaletteOpen()
+    !isPaletteOpen() || stores?.settings?.workspacesDisabled
       ? "none"
       : parsed.scope === "workspace"
         ? "explicit"

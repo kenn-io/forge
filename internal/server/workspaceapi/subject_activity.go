@@ -33,7 +33,7 @@ func (s *Handler) WorkspaceSubjectSnapshot(
 	ctx context.Context,
 ) (WorkspaceSubjectSnapshot, error) {
 	snapshot := emptyWorkspaceSubjectSnapshot()
-	if s.db == nil {
+	if s == nil || s.db == nil {
 		return snapshot, nil
 	}
 	s.scheduleWorkspaceTmuxPrune()

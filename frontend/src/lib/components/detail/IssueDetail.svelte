@@ -771,7 +771,8 @@
   // on another machine comes from the fleet snapshot.
   const fleetWorkspaceItem = $derived.by((): FleetItemWorkspaceItem | null => {
     const detail = issues.getIssueDetail();
-    if (!detail || detail.workspace || !detailMatchesIdentity(detail, itemIdentity)) return null;
+    if (settings.workspacesDisabled || !detail || detail.workspace || !detailMatchesIdentity(detail, itemIdentity))
+      return null;
     return {
       kind: "issue",
       repo: {
@@ -1812,7 +1813,7 @@
               </Button>
             {/if}
           {/snippet}
-          {#if !workspace}
+          {#if !settings.workspacesDisabled && !workspace}
             <span id={createWorkspaceDescriptionId} class="kit-sr-only">
               {staleIssue
                 ? "Refresh details before creating a workspace."
@@ -1827,8 +1828,8 @@
             rowGap={4}
             columnGap={4}
             items={[
-              { id: "workspace", content: workspaceAction },
-              ...(workspace && inlineWorkspace
+              ...(!settings.workspacesDisabled ? [{ id: "workspace", content: workspaceAction }] : []),
+              ...(!settings.workspacesDisabled && workspace && inlineWorkspace
                 ? [{ id: "workspace-secondary", content: workspaceSecondaryAction }]
                 : []),
               ...(capabilities.state_mutation ? [{ id: "state", content: stateAction }] : []),

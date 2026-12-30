@@ -20,16 +20,20 @@ func (s *Server) registerAPI(api huma.API) {
 		Summary:     "Get server version",
 		Tags:        []string{"System"},
 	}, s.getVersion)
-	huma.Register(api, huma.Operation{
-		OperationID: "probe-acp-options",
-		Method:      http.MethodPost,
-		Path:        "/settings/agents/acp-options",
-		Summary:     "List the session options an ACP agent offers on this host",
-		Tags:        []string{"Settings"},
-	}, s.probeACPOptions)
+	if !s.bootCfgSnapshot.WorkspacesDisabled {
+		huma.Register(api, huma.Operation{
+			OperationID: "probe-acp-options",
+			Method:      http.MethodPost,
+			Path:        "/settings/agents/acp-options",
+			Summary:     "List the session options an ACP agent offers on this host",
+			Tags:        []string{"Settings"},
+		}, s.probeACPOptions)
+	}
 	if s.options.ExecutionWorker {
-		s.registerWorkerAPI(api)
-		s.workspaceAPI.RegisterExecution(api)
+		if !s.bootCfgSnapshot.WorkspacesDisabled {
+			s.registerWorkerAPI(api)
+			s.workspaceAPI.RegisterExecution(api)
+		}
 		return
 	}
 
@@ -39,7 +43,13 @@ func (s *Server) registerAPI(api huma.API) {
 		httpapi.DocumentOperation("list-activity-thread-events", "List activity thread events", "Activity"))
 	huma.Get(api, "/activity/authors", s.activityapi.ListActivityAuthors,
 		httpapi.DocumentOperation("list-activity-authors", "List activity authors", "Activity"))
-	s.kataAPI.Register(api)
+	if s.bootCfgSnapshot.WorkspacesDisabled {
+		s.kataAPI.RegisterTasks(api)
+		s.fleetAPI.RegisterManagement(api)
+	} else {
+		s.kataAPI.Register(api)
+		s.fleetAPI.Register(api)
+	}
 	s.docsAPI.Register(api)
 	s.registerMCPAppsAPI(api)
 	s.archiveapi.RegisterArchiveAPI(api)
@@ -86,12 +96,11 @@ func (s *Server) registerAPI(api huma.API) {
 	s.pullAPI.Register(api)
 	s.registerExternalContextAPI(api)
 	s.issueAPI.Register(api)
-	s.providerapi.RegisterProviderRepoAPI(api)
+	s.providerapi.RegisterProviderRepoAPI(api, !s.bootCfgSnapshot.WorkspacesDisabled)
 	s.accountsAPI.Register(api)
 	s.workflowAPI.Register(api)
 	s.worklistAPI.Register(api)
 	s.repoBrowserAPI.Register(api)
-	s.fleetAPI.Register(api)
 	s.registerSpokePreparationAPI(api)
 
 	huma.Register(api, huma.Operation{
@@ -215,8 +224,6 @@ func (s *Server) registerAPI(api huma.API) {
 		Tags:          []string{"Roborev"},
 	}, s.roborevapi.ListRoborevConfiguredRepositories)
 
-	s.workspaceAPI.Register(api)
-
 	huma.Register(api, huma.Operation{
 		OperationID: "complete-filesystem-path",
 		Method:      http.MethodGet,
@@ -252,6 +259,10 @@ func (s *Server) registerAPI(api huma.API) {
 		Summary:     "Report git/gh/glab availability, CLI auth, and active GitHub token readiness",
 		Tags:        []string{"System"},
 	}, s.repoapi.GetToolingStatus)
+	if s.bootCfgSnapshot.WorkspacesDisabled {
+		return
+	}
+	s.workspaceAPI.Register(api)
 	huma.Register(api, huma.Operation{
 		OperationID: "launch-host-runtime-session",
 		Method:      http.MethodPost,

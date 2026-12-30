@@ -601,7 +601,8 @@ func newServer(
 	}
 	// The T3 Code client must exist before wireHandlers and the runtime
 	// manager capture it. Execution workers never serve the embedded chat.
-	if !options.ExecutionWorker && options.WorktreeDir != "" {
+	workspacesEnabled := !s.bootCfgSnapshot.WorkspacesDisabled
+	if workspacesEnabled && !options.ExecutionWorker && options.WorktreeDir != "" {
 		s.t3Code = t3code.NewClient(filepath.Join(filepath.Dir(options.WorktreeDir), "t3code-session.json"))
 	}
 	s.wireHandlers()
@@ -782,7 +783,7 @@ func newServer(
 	if cfg != nil {
 		hideTmuxStatus = cfg.Terminal.HideTmuxStatus
 	}
-	tmuxAvailable := streamapi.TmuxCommandAvailable(tmuxCmd)
+	tmuxAvailable := workspacesEnabled && streamapi.TmuxCommandAvailable(tmuxCmd)
 	var workspaceProviderState func(context.Context, []fleet.RawWorkspace) ([]fleet.RawWorkspace, error)
 	if s.providerSource != nil {
 		workspaceProviderState = s.providerSource.WorkspaceProviderState
@@ -864,7 +865,7 @@ func newServer(
 	if err != nil {
 		panic(fmt.Errorf("configure repository worktrees: %w", err))
 	}
-	if options.WorktreeDir != "" {
+	if workspacesEnabled && options.WorktreeDir != "" {
 		s.workspaces = workspace.NewManager(database, options.WorktreeDir, repositoryWorktrees)
 		if options.ExecutionWorker {
 			executable, err := os.Executable()
@@ -1008,41 +1009,43 @@ func newServer(
 			resolveRepository = s.providerSource.ResolveRepositoryRoute
 		}
 	}
-	s.workspaceAPI = workspaceapi.New(workspaceapi.Deps{
-		RepositoryWorktrees: repositoryWorktrees,
-		ExecutionWorker:     executionWorker,
-		DaemonToken:         options.DaemonAccess.Token,
-		DB:                  database,
-		Resolver:            repoResolver,
-		Syncer:              syncer,
-		Config:              streamapi.WorkspaceConfigSnapshot(cfg, tmuxCmd),
-		Workspaces:          s.workspaces,
-		Runtime:             s.runtime,
-		T3Code:              s.t3Code,
-		TerminalClipboard:   terminalClipboard,
-		TerminalPasteImages: terminalPasteImages,
-		AgentActivity:       agentactivity.NewStore(agentActivityDir(options.WorktreeDir)),
-		TmuxCommand:         tmuxCmd,
-		Now:                 workspaceNow,
-		EnrichmentDisabled:  options.DisableWorkspaceEnrichment,
-		Broadcast: func(event workspaceapi.Event) uint64 {
-			return s.hub.Broadcast(syncevents.Event{Type: event.Type, Data: event.Data})
-		},
-		Subscribe:                   s.streamapi.SubscribeWorkspaceEvents,
-		Generation:                  s.hub.Generation,
-		RecomputeWorktreeLinks:      s.fleetAPI.RecomputeWorktreeLinks,
-		RefreshWorktreeStats:        s.fleetAPI.RefreshWorktreeStats,
-		RefreshProjectInventory:     s.fleetAPI.RefreshProjectInventory,
-		LookupRepo:                  repoResolver.LookupRoute,
-		ResolveRepository:           resolveRepository,
-		EnqueueDetailSync:           s.syncevents.EnqueueDetailSyncWithCompletion,
-		ProviderWriteGate:           s.providerWriteGate,
-		LaunchSpecResolver:          launchSpecResolver,
-		PullCandidates:              workspacePullCandidates,
-		ProviderWorkspaceAutomation: providerWorkspaceAutomation,
-		MergeRequestWorktreeSource:  mergeRequestWorktreeSource,
-		WorkspaceTargetSource:       workspaceTargetSource,
-	})
+	if workspacesEnabled {
+		s.workspaceAPI = workspaceapi.New(workspaceapi.Deps{
+			RepositoryWorktrees: repositoryWorktrees,
+			ExecutionWorker:     executionWorker,
+			DaemonToken:         options.DaemonAccess.Token,
+			DB:                  database,
+			Resolver:            repoResolver,
+			Syncer:              syncer,
+			Config:              streamapi.WorkspaceConfigSnapshot(cfg, tmuxCmd),
+			Workspaces:          s.workspaces,
+			Runtime:             s.runtime,
+			T3Code:              s.t3Code,
+			TerminalClipboard:   terminalClipboard,
+			TerminalPasteImages: terminalPasteImages,
+			AgentActivity:       agentactivity.NewStore(agentActivityDir(options.WorktreeDir)),
+			TmuxCommand:         tmuxCmd,
+			Now:                 workspaceNow,
+			EnrichmentDisabled:  options.DisableWorkspaceEnrichment,
+			Broadcast: func(event workspaceapi.Event) uint64 {
+				return s.hub.Broadcast(syncevents.Event{Type: event.Type, Data: event.Data})
+			},
+			Subscribe:                   s.streamapi.SubscribeWorkspaceEvents,
+			Generation:                  s.hub.Generation,
+			RecomputeWorktreeLinks:      s.fleetAPI.RecomputeWorktreeLinks,
+			RefreshWorktreeStats:        s.fleetAPI.RefreshWorktreeStats,
+			RefreshProjectInventory:     s.fleetAPI.RefreshProjectInventory,
+			LookupRepo:                  repoResolver.LookupRoute,
+			ResolveRepository:           resolveRepository,
+			EnqueueDetailSync:           s.syncevents.EnqueueDetailSyncWithCompletion,
+			ProviderWriteGate:           s.providerWriteGate,
+			LaunchSpecResolver:          launchSpecResolver,
+			PullCandidates:              workspacePullCandidates,
+			ProviderWorkspaceAutomation: providerWorkspaceAutomation,
+			MergeRequestWorktreeSource:  mergeRequestWorktreeSource,
+			WorkspaceTargetSource:       workspaceTargetSource,
+		})
+	}
 	if !options.ExecutionWorker {
 		s.kataAPI = kata.New(kata.Deps{
 			DB:                     database,
@@ -1055,7 +1058,9 @@ func newServer(
 			OnCatalogTokenEnvNames: s.streamapi.UpdateCatalogStripEnvVars,
 			Stop:                   s.streamCtx,
 		})
-		s.workspaceAPI.SetKataTargets(s.kataAPI)
+		if workspacesEnabled {
+			s.workspaceAPI.SetKataTargets(s.kataAPI)
+		}
 		// Kata catalogs load lazily per request; feed their token env names
 		// into stripping at boot too so terminals created before the first
 		// Kata route never see cataloged credentials. Decoded-but-invalid
@@ -1080,23 +1085,26 @@ func newServer(
 			pullProviderSource = s.providerSource
 			issueProviderSource = s.providerSource
 		}
-		s.pullAPI = pullapi.New(pullapi.Deps{
-			DB:                   database,
-			Semantic:             options.SemanticSearch,
-			Resolver:             repoResolver,
-			Syncer:               syncer,
-			Clones:               clones,
-			Config:               streamapi.PullConfigSnapshot(cfg),
-			Now:                  func() time.Time { return s.now() },
-			DeferredMergeMaxWait: deferredMergeMaxWait,
-			QueueWorkspaceDeletion: func(
-				ctx context.Context, hostKey, workspaceID string,
-			) error {
+		var queueWorkspaceDeletion func(context.Context, string, string) error
+		if workspacesEnabled {
+			queueWorkspaceDeletion = func(ctx context.Context, hostKey, workspaceID string) error {
 				if hostKey == "" || hostKey == s.fleetAPI.SelfKey("") {
 					return s.workspaceAPI.QueueWorkspaceDeletion(workspaceID)
 				}
 				return s.fleetAPI.RequestWorkspaceCleanup(ctx, hostKey, workspaceID)
-			},
+			}
+		}
+		s.pullAPI = pullapi.New(pullapi.Deps{
+			DB:                            database,
+			Semantic:                      options.SemanticSearch,
+			Resolver:                      repoResolver,
+			Syncer:                        syncer,
+			Clones:                        clones,
+			Config:                        streamapi.PullConfigSnapshot(cfg),
+			Now:                           func() time.Time { return s.now() },
+			DeferredMergeMaxWait:          deferredMergeMaxWait,
+			WorkspacesDisabled:            !workspacesEnabled,
+			QueueWorkspaceDeletion:        queueWorkspaceDeletion,
 			WorkspaceSubjects:             s.workspaceAPI.WorkspaceSubjectSnapshot,
 			ViewerLogins:                  s.authapi.ResolveAuthenticatedViewerLogins,
 			ResolveSearchTeams:            s.repoapi.EnsureSearchTeamsCached,
@@ -1195,17 +1203,19 @@ func newServer(
 	}
 	recoveryCtx, cancelRecovery := context.WithTimeout(s.workspaceLifecycleCtx, 30*time.Second)
 	s.repoapi.PruneUnconfiguredGitHubTeamCache(recoveryCtx)
-	if err := s.workspaceAPI.RestoreRuntimeSessions(recoveryCtx); err != nil {
-		slog.Warn("restore runtime tmux sessions", "err", err)
+	if workspacesEnabled {
+		if err := s.workspaceAPI.RestoreRuntimeSessions(recoveryCtx); err != nil {
+			slog.Warn("restore runtime tmux sessions", "err", err)
+		}
 	}
 	cancelRecovery()
 	s.workspaceAPI.Start(s.workspaceLifecycleCtx, options.DisableWorkspaceBackgroundMonitors)
 	s.fleetAPI.Start(
 		s.workspaceLifecycleCtx,
 		tmuxAvailable && s.workspaces != nil,
-		options.DisableWorkspaceBackgroundMonitors,
+		options.DisableWorkspaceBackgroundMonitors || !workspacesEnabled,
 	)
-	if syncer != nil && s.pullAPI != nil {
+	if workspacesEnabled && syncer != nil && s.pullAPI != nil {
 		s.pullAPI.StartMergeWorkspaceCleanup()
 	}
 	if s.spokeActivationLease != nil {
@@ -1262,7 +1272,7 @@ func newServer(
 	if !options.ExecutionWorker {
 		s.registerFederationTunnelAPI(api)
 	}
-	if s.workspaces != nil || options.Devboxes != nil {
+	if workspacesEnabled && (s.workspaces != nil || options.Devboxes != nil) {
 		s.registerTerminalAPI(api, tmuxCmd)
 		wsAPI := humago.NewWithPrefix(mux, "/ws/v1", authapi.TerminalAPIConfig())
 		wsAPI.UseMiddleware(otelmiddleware.OtelSpanMiddleware)

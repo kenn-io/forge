@@ -7,7 +7,7 @@
   import * as runtimeClient from "../../api/generated/index.js";
   import type { GeneratedClient } from "../../api/generated-api.js";
   import { kataTaskLinksEnabled, openKataTaskLink } from "../../browser/kenn-links.js";
-  import { getNavigate } from "../../context.js";
+  import { getNavigate, getStores } from "../../context.js";
   import {
     createKataLinksStore,
     deleteKataLink,
@@ -39,6 +39,7 @@
   let { subject, active, disabled = false, apiClient = runtimeClient, selection, onselectionchange }: Props = $props();
 
   const navigate = getNavigate();
+  const stores = getStores();
   const store = createKataLinksStore({
     client: untrack(() => apiClient),
     subject: untrack(() => subject),
@@ -413,7 +414,7 @@
             <Button size="sm" surface="soft" disabled={actionPending !== null} onclick={() => void openInKata()}>
               {actionPending === "open" ? "Opening…" : "Open in Kata"}
             </Button>
-            {#if effectiveWorkspace || selected.workspace?.available}
+            {#if !stores?.settings.workspacesDisabled && (effectiveWorkspace || selected.workspace?.available)}
               <Button
                 size="sm"
                 tone="info"
@@ -432,6 +433,7 @@
           </div>
 
           {#if
+            !stores?.settings.workspacesDisabled &&
             !effectiveWorkspace &&
             selected.workspace &&
             !selected.workspace.available &&

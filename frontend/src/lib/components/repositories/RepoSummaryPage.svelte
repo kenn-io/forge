@@ -669,6 +669,10 @@
 
   $effect(() => {
     if (!stores.settings.isSettingsLoaded() || stores.settings.hasConfiguredRepos()) return;
+    if (stores.settings.workspacesDisabled) {
+      hasLocalProjects = false;
+      return;
+    }
     untrack(loadLocalProjects);
     return () => localProjectsExecution?.interrupt();
   });

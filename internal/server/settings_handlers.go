@@ -64,8 +64,20 @@ func (s *Server) buildLocalSettingsResponse(
 	notificationSettings := spokeapi.NotificationsSettingsResponse{Mode: s.cfg.Notifications.Mode(), RestartRequired: s.cfg.NotificationPollingEnabled() != s.bootCfgSnapshot.NotificationPollingEnabled || s.cfg.Notifications.SyncInterval != s.bootCfgSnapshot.NotificationSyncInterval}
 	fleetSettings := s.settingsapi.BuildFleetSettingsResponseLocked()
 	s.cfgMu.Unlock()
-	launchTargets := localruntime.ResolveLaunchTargets(agents, tmuxCommand, nil)
-	localruntime.ApplyT3CodeAvailability(launchTargets, s.t3Code.CheckAvailable)
+	// Always report the boot policy, even if the file has a pending edit.
+	workspaces.Enabled = nil
+	var launchTargets []localruntime.LaunchTarget
+	if s.bootCfgSnapshot.WorkspacesDisabled {
+		workspaces.Enabled = new(false)
+		workspaces.DefaultExecutionTarget = ""
+		workspaces.ShowAgentStatusInLists = false
+		modes.Workspaces = new(false)
+		agents = []config.Agent{}
+		quickActions = []config.QuickAction{}
+	} else {
+		launchTargets = localruntime.ResolveLaunchTargets(agents, tmuxCommand, nil)
+		localruntime.ApplyT3CodeAvailability(launchTargets, s.t3Code.CheckAvailable)
+	}
 	if launchTargets == nil {
 		launchTargets = []localruntime.LaunchTarget{}
 	}
@@ -414,6 +426,13 @@ func (s *Server) commitLocalSettings(
 	if s.cfgPath == "" {
 		return httpapi.NotFound(httpapi.CodeSettingsUnavailable, "settings not available", nil)
 	}
+	if s.bootCfgSnapshot.WorkspacesDisabled {
+		update := input.Body
+		if update.Workspaces != nil || update.Agents != nil || update.QuickActions != nil ||
+			update.Terminal != nil || update.ACP != nil || update.Roborev != nil || update.KataProjects != nil {
+			return httpapi.Forbidden("workspaces are disabled on this host", nil)
+		}
+	}
 	if workspaces := input.Body.Workspaces; workspaces != nil && workspaces.DefaultExecutionTarget != nil {
 		target, err := config.NormalizeDefaultExecutionTarget(*workspaces.DefaultExecutionTarget)
 		if err != nil {
@@ -528,6 +547,9 @@ func (s *Server) commitLocalSettings(
 	}
 	if input.Body.Modes != nil {
 		s.cfg.Modes = spokeapi.CloneModeVisibility(*input.Body.Modes).WithDefaults()
+		if s.bootCfgSnapshot.WorkspacesDisabled {
+			s.cfg.Modes.Workspaces = prevModes.Workspaces
+		}
 	}
 	if input.Body.Agents != nil {
 		s.cfg.Agents = spokeapi.CloneConfigAgents(*input.Body.Agents)

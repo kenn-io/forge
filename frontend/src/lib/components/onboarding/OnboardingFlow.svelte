@@ -53,7 +53,7 @@
     onComplete: () => void;
   }
 
-  const steps: Array<{ id: StepId; label: string }> = [
+  const setupSteps: Array<{ id: StepId; label: string }> = [
     { id: "auth", label: "Repositories" },
     { id: "repos", label: "Choose repos" },
     { id: "sync", label: "First sync" },
@@ -63,6 +63,8 @@
 
   let { stores, iconSrc, onStart, onDismiss, onComplete }: Props = $props();
   const runtime = getAppRuntime();
+  const workspacesEnabled = $derived(!stores.settings.workspacesDisabled);
+  const steps = $derived(workspacesEnabled ? setupSteps : setupSteps.filter((step) => step.id !== "workspace"));
   let phase = $state<Phase>(untrack(() => stores.settings.hasConfiguredRepos()) ? "sync" : "repos");
   let hadConfiguredRepos = untrack(() => stores.settings.hasConfiguredRepos());
   let headingEl = $state<HTMLHeadingElement>();
@@ -599,11 +601,12 @@
 
   onMount(() => {
     onStart();
-    localExecution = runtime.runCommand(local.scan(), {
-      operation: "scan local repositories",
-      safeContext: {},
-      onFailure: () => {},
-    });
+    if (workspacesEnabled)
+      localExecution = runtime.runCommand(local.scan(), {
+        operation: "scan local repositories",
+        safeContext: {},
+        onFailure: () => {},
+      });
     hubExecution = runtime.runCommand(
       Effect.gen(function* () {
         const local = yield* (yield* SettingsWorkflow).readLocal;
@@ -709,17 +712,21 @@
         <div class="step-heading">
           <PageHeader
             title="Which repositories do you work on?"
-            description="Start with the ones on this computer. Connect a code host later to see pull requests."
+            description={
+              workspacesEnabled
+                ? "Start with the ones on this computer. Connect a code host later to see pull requests."
+                : "Connect a code host to see pull requests."
+            }
             focusable
             bind:titleElement={headingEl}
           >
-            {#snippet before()}<p class="step-number">STEP 1 OF 5</p>{/snippet}
+            {#snippet before()}<p class="step-number">STEP 1 OF {steps.length}</p>{/snippet}
           </PageHeader>
         </div>
-        <LocalRepositoriesStep {local} />
+        {#if workspacesEnabled}<LocalRepositoriesStep {local} />{/if}
         <ProviderReadinessStep
           {tooling}
-          busy={local.busy || local.loading || localRecovery}
+          busy={workspacesEnabled && (local.busy || local.loading || localRecovery)}
           retrying={toolingRetrying}
           retryError={toolingRetryError}
           onCheckAgain={() => void retryTooling()}
@@ -732,36 +739,38 @@
           {hub}
           {hubResolved}
         >
-          <div class="step-actions step-actions--in-step">
-            <Button
-              tone="info"
-              surface="solid"
-              disabled={local.busy || local.loading || (!localRecovery && localCount === 0)}
-              onclick={() =>
-                commitLocal(() => {
-                  if (localRecovery) localRecovery = false;
-                  else {
-                    onComplete();
-                    navigate("/workspaces");
-                  }
-                })
-              }
-              label={
-                localRecovery
-                  ? "Continue"
-                  : localCount === 0
-                    ? "Choose a repository"
-                    : `Continue with ${localCount} ${localCount === 1 ? "repository" : "repositories"}`
-              }
-            >
-              {#if local.busy}<Spinner size={13} />{/if}
-            </Button>
-          </div>
+          {#if workspacesEnabled}
+            <div class="step-actions step-actions--in-step">
+              <Button
+                tone="info"
+                surface="solid"
+                disabled={local.busy || local.loading || (!localRecovery && localCount === 0)}
+                onclick={() =>
+                  commitLocal(() => {
+                    if (localRecovery) localRecovery = false;
+                    else {
+                      onComplete();
+                      navigate("/workspaces");
+                    }
+                  })
+                }
+                label={
+                  localRecovery
+                    ? "Continue"
+                    : localCount === 0
+                      ? "Choose a repository"
+                      : `Continue with ${localCount} ${localCount === 1 ? "repository" : "repositories"}`
+                }
+              >
+                {#if local.busy}<Spinner size={13} />{/if}
+              </Button>
+            </div>
+          {/if}
         </ProviderReadinessStep>
       {:else if phase === "repos"}
         <div class="step-heading">
           <PageHeader title="Choose the repositories you maintain" focusable bind:titleElement={headingEl}>
-            {#snippet before()}<p class="step-number">STEP 2 OF 5</p>{/snippet}
+            {#snippet before()}<p class="step-number">STEP 2 OF {steps.length}</p>{/snippet}
             {#snippet description()}
               Kenn Forge found these through GitHub. Start small; you can add more later.
             {/snippet}
@@ -844,7 +853,7 @@
             focusable
             bind:titleElement={headingEl}
           >
-            {#snippet before()}<p class="step-number">STEP 3 OF 5</p>{/snippet}
+            {#snippet before()}<p class="step-number">STEP 3 OF {steps.length}</p>{/snippet}
           </PageHeader>
         </div>
 
@@ -881,11 +890,15 @@
         <div class="step-heading compact-heading">
           <PageHeader
             title="Open a pull request"
-            description="Choose one synced item to continue into its isolated workspace."
+            description={
+              workspacesEnabled
+                ? "Choose one synced item to continue into its isolated workspace."
+                : "Choose a pull request to open."
+            }
             focusable
             bind:titleElement={headingEl}
           >
-            {#snippet before()}<p class="step-number">STEP 4 OF 5</p>{/snippet}
+            {#snippet before()}<p class="step-number">STEP 4 OF {steps.length}</p>{/snippet}
           </PageHeader>
         </div>
 
@@ -925,7 +938,19 @@
         </div>
 
         <div class="step-actions step-actions--end">
-          {#if selectedPull}
+          {#if selectedPull && !workspacesEnabled}
+            {@const pull = selectedPull}
+            <Button
+              tone="info"
+              surface="solid"
+              onclick={() => {
+                onComplete();
+                openPullView(pull);
+              }}
+            >
+              Open PR #{pull.Number}
+            </Button>
+          {:else if selectedPull}
             <Button tone="info" surface="solid" onclick={() => void moveTo("workspace")}>
               Continue with PR #{selectedPull.Number}
             </Button>
@@ -941,7 +966,7 @@
             focusable
             bind:titleElement={headingEl}
           >
-            {#snippet before()}<p class="step-number">STEP 5 OF 5</p>{/snippet}
+            {#snippet before()}<p class="step-number">STEP 5 OF {steps.length}</p>{/snippet}
           </PageHeader>
         </div>
 

@@ -10,7 +10,7 @@
   import SettingsOwnerNotice from "./SettingsOwnerNotice.svelte";
   import type { SettingsOwner } from "./settingsOwnership.js";
 
-  const { activity: activityStore } = getStores();
+  const { activity: activityStore, settings } = getStores();
   const runtime = getAppRuntime();
 
   interface Props {
@@ -325,18 +325,20 @@
   </div>
 {/if}
 
-<div class="setting-row">
-  <span class="setting-label">Use workspace activity for recency</span>
-  <button
-    class="toggle-btn"
-    class:toggle-on={activity.use_workspace_activity_for_recency}
-    onclick={toggleUseWorkspaceActivityForRecency}
-    aria-label="Toggle use workspace activity for recency"
-    aria-pressed={activity.use_workspace_activity_for_recency}
-  >
-    <span class="toggle-track"><span class="toggle-thumb"></span></span>
-  </button>
-</div>
+{#if !settings?.workspacesDisabled}
+  <div class="setting-row">
+    <span class="setting-label">Use workspace activity for recency</span>
+    <button
+      class="toggle-btn"
+      class:toggle-on={activity.use_workspace_activity_for_recency}
+      onclick={toggleUseWorkspaceActivityForRecency}
+      aria-label="Toggle use workspace activity for recency"
+      aria-pressed={activity.use_workspace_activity_for_recency}
+    >
+      <span class="toggle-track"><span class="toggle-thumb"></span></span>
+    </button>
+  </div>
+{/if}
 
 <style>
   .filter-group {

@@ -101,7 +101,10 @@ export function createSettingsStore() {
     };
   }
 
+  const workspacesDisabled = $derived(workspaceSettings.enabled === false);
+
   function isModeVisible(mode: keyof ModeVisibility): boolean {
+    if (mode === "workspaces" && workspacesDisabled) return false;
     return modeVisibility[mode] ?? DEFAULT_MODE_VISIBILITY[mode];
   }
 
@@ -149,6 +152,7 @@ export function createSettingsStore() {
 
   function setWorkspaceSettings(value: Settings["workspaces"] | null | undefined): void {
     workspaceSettings = {
+      ...(value?.enabled === false && { enabled: false }),
       idle_runtime_stop_hours: value?.idle_runtime_stop_hours ?? 0,
       adopt_external_agents: value?.adopt_external_agents ?? false,
       issue_branch_style: value?.issue_branch_style ?? "slug",
@@ -250,6 +254,9 @@ export function createSettingsStore() {
     setLaunchTargets,
     getQuickActions,
     setQuickActions,
+    get workspacesDisabled() {
+      return workspacesDisabled;
+    },
     getWorkspaceSettings,
     setWorkspaceSettings,
     getRoborevSettings,

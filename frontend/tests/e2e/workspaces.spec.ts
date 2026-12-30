@@ -444,3 +444,38 @@ test("nested repository issue detail route loads matching detail content", async
   await detailRequest;
   await expect(page.getByText("Nested GitLab issue")).toBeVisible();
 });
+
+test("a disabled workspace runtime removes launch actions and settings even when the mode is visible", async ({
+  page,
+}) => {
+  await page.route(/\/api\/v1\/settings(?:\/local)?$/, (route) =>
+    route.fulfill({
+      json: { ...defaultSettings, workspaces: { ...defaultSettings.workspaces, enabled: false } },
+    }),
+  );
+  const snapshots: string[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/v1/snapshot") snapshots.push(request.url());
+  });
+  await page.goto("/settings?section=settings-modes");
+  const nav = page.getByRole("navigation", { name: "Settings" });
+  await expect(nav.getByRole("button", { name: "Fleet federation" })).toBeVisible();
+  await expect(
+    nav.getByRole("button", { name: /Workspaces|Workspace agents|Quick actions|Kata mappings/ }),
+  ).toHaveCount(0);
+  await expect(page.locator(".mode-grid")).toBeVisible();
+  await expect(page.getByText("Workspaces", { exact: true })).toHaveCount(0);
+
+  await page.goto("/pulls/github/acme/widgets/42");
+  await expect(page.getByText("Add browser regression coverage").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: /Create Workspace|Open Workspace/i })).toHaveCount(0);
+  await page.goto("/issues/github/acme/widgets/7");
+  await expect(page.getByText("Theme toggle does not stick").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: /Create Workspace|Open Workspace/i })).toHaveCount(0);
+
+  await page.goto("/m/workspaces");
+  await expect(page).toHaveURL(/\/m\/activity$/);
+  await page.goto("/terminal/example");
+  await expect(page).toHaveURL(/\/(activity)?$/);
+  expect(snapshots).toEqual([]);
+});

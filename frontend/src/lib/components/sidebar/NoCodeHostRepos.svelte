@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { getNavigate } from "../../context.js";
+  import { getNavigate, getStores } from "../../context.js";
   import {
     NO_CODE_HOST_REPOS_TITLE,
     OPEN_WORKSPACES_LABEL,
@@ -12,18 +12,22 @@
   }: { workspacesPath?: string; showSettingsLink?: boolean } = $props();
 
   const navigate = getNavigate();
+  const stores = getStores();
+  const workspacesEnabled = $derived(!stores?.settings.workspacesDisabled);
 </script>
 
 <p class="state-message">
   <span class="state-title">{NO_CODE_HOST_REPOS_TITLE}.</span>
-  <span class="state-guidance">{START_WORKSPACE_GUIDANCE}</span>
+  {#if workspacesEnabled}<span class="state-guidance">{START_WORKSPACE_GUIDANCE}</span>{/if}
   {#if showSettingsLink}
     <button class="settings-link" onclick={() => navigate("/settings?section=settings-repositories")}>
       Add one in Settings
     </button>
-    &middot;
+    {#if workspacesEnabled}&middot;{/if}
   {/if}
-  <button class="settings-link" onclick={() => navigate(workspacesPath)}>{OPEN_WORKSPACES_LABEL}</button>
+  {#if workspacesEnabled}
+    <button class="settings-link" onclick={() => navigate(workspacesPath)}>{OPEN_WORKSPACES_LABEL}</button>
+  {/if}
 </p>
 
 <style>

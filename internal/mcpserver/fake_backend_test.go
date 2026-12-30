@@ -13,6 +13,7 @@ import (
 func (b *fakeBackend) DispatchStore() DispatchStore { return b.dispatchStore }
 
 type fakeBackend struct {
+	workspacesDisabled           bool
 	lookupWorkspacesFn           func(context.Context, ItemIdentity) (WorkspaceLookupResult, error)
 	allAgentSessionsFn           func(context.Context) ([]WorkspaceAgentReports, error)
 	dispatchStore                DispatchStore
@@ -288,6 +289,8 @@ func testItemIdentity(itemType string, number int) ItemIdentity {
 		Owner:   "acme", Name: "widget", Number: number,
 	}
 }
+
+func (b *fakeBackend) WorkspacesDisabled() bool { return b.workspacesDisabled }
 
 func (b *fakeBackend) KataTargetsAvailable() bool {
 	return b.kataTargetsAvailableFn != nil && b.kataTargetsAvailableFn()

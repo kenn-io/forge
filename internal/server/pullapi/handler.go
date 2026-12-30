@@ -39,6 +39,7 @@ type Deps struct {
 	Now                       func() time.Time
 	DeferredMergePollInterval time.Duration
 	DeferredMergeMaxWait      time.Duration
+	WorkspacesDisabled        bool
 	QueueWorkspaceDeletion    func(context.Context, string, string) error
 	WorkspaceSubjects         func(context.Context) (workspaceapi.WorkspaceSubjectSnapshot, error)
 	ViewerLogins              func(context.Context, []db.RepoFilter) ([]db.RepoViewerLogin, error)
@@ -67,6 +68,7 @@ type Handler struct {
 	resolver               *httpapi.RepositoryResolver
 	syncer                 *ghclient.Syncer
 	clones                 *gitclone.Manager
+	workspacesDisabled     bool
 	queueWorkspaceDeletion func(context.Context, string, string) error
 	now                    func() time.Time
 	workspaceSubjects      func(context.Context) (workspaceapi.WorkspaceSubjectSnapshot, error)
@@ -131,6 +133,7 @@ func New(deps Deps) *Handler {
 		resolver:                      deps.Resolver,
 		syncer:                        deps.Syncer,
 		clones:                        deps.Clones,
+		workspacesDisabled:            deps.WorkspacesDisabled,
 		queueWorkspaceDeletion:        deps.QueueWorkspaceDeletion,
 		now:                           now,
 		workspaceSubjects:             deps.WorkspaceSubjects,

@@ -81,10 +81,15 @@
   let airplaneMode = $state(false);
   let savingAirplaneMode = $state(false);
   let airplaneModeError = $state<string | null>(null);
+  const panels = $derived(
+    !settingsStore.workspacesDisabled
+      ? SETTINGS_PANELS
+      : SETTINGS_PANELS.filter((panel) => panel.group !== "Workspace" || panel.id === "settings-fleet"),
+  );
   let active = $derived.by(() => {
     getRoute();
     const section = new URLSearchParams(window.location.search).get("section");
-    return SETTINGS_PANELS.find((panel) => panel.id === section)?.id ?? SETTINGS_PANELS[0]!.id;
+    return panels.find((panel) => panel.id === section)?.id ?? panels[0]!.id;
   });
 
   // The host owns search semantics: kit renders whatever category list it is
@@ -104,10 +109,8 @@
     const query = foldText(searchQuery.trim());
     const visible =
       query === ""
-        ? SETTINGS_PANELS
-        : SETTINGS_PANELS.filter((p) =>
-            foldText(`${p.label} ${p.group} ${p.description} ${p.keywords}`).includes(query),
-          );
+        ? panels
+        : panels.filter((p) => foldText(`${p.label} ${p.group} ${p.description} ${p.keywords}`).includes(query));
     return visible.map((p) => ({ id: p.id, label: p.label, group: p.group }));
   });
 
@@ -314,7 +317,7 @@
         <!-- Every panel stays mounted; only the active one is shown. Panel
              components keep unsaved edits in local draft state, so switching
              categories must hide, not unmount, or drafts are silently lost. -->
-        {#each SETTINGS_PANELS as meta (meta.id)}
+        {#each panels as meta (meta.id)}
           {@const panelVisible = categories.some((panel) => panel.id === meta.id)}
           <div class="settings-panel" hidden={!panelVisible || meta.id !== activeId}>
             <SettingsSection title={meta.title}>

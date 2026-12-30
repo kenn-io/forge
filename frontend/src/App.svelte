@@ -100,6 +100,7 @@
     replaceUrl,
     getBasePath,
     isMobilePage,
+    isWorkspacePage,
     getDetailTab,
     getSelectedPRFromRoute,
     buildItemRoute,
@@ -245,6 +246,10 @@
   $effect.pre(() => {
     const page = getPage();
     if (!appReady || onboardingState !== "complete" || stores?.settings.hasConfiguredRepos()) return;
+    if (!workspacesEnabled) {
+      onboardingHasLocalProjects = false;
+      return;
+    }
     if (untrack(() => onboardingHasLocalProjects)) return;
     onboardingHasLocalProjects = null;
     const execution = untrack(() =>
@@ -555,6 +560,14 @@
   }
 
   $effect(syncWorkflowActionsAvailability);
+
+  const workspacesEnabled = $derived(!stores?.settings.workspacesDisabled);
+  $effect.pre(() => {
+    const page = getPage();
+    if (!workspacesEnabled && (isWorkspacePage(page) || page === "project-intake")) {
+      untrack(() => replaceUrl(isMobilePage(page) ? "/m/activity" : getLastActivityRoute()));
+    }
+  });
 
   $effect(() => {
     if (getRoute().page === "docs") loadDocsFeature();
@@ -1518,7 +1531,7 @@
         {/if}
       </main>
     </MobileNavScope>
-    <SessionTerminalPool />
+    {#if workspacesEnabled}<SessionTerminalPool />{/if}
   </section>
 {:else}
   <AppHeader onheightchange={(height) => (renderedHeaderHeight = height)} />
@@ -1717,7 +1730,7 @@
            would sit in the error state until a manual retry.
            appReady only resets when the whole shell tears down, so this
            still never remounts across page switches. -->
-    {#if appReady}
+    {#if appReady && workspacesEnabled}
       <WorkspaceHost
         onWorkspaceTabChange={(workspace) => {
           workspaceTabs.terminal = workspace;
@@ -1780,20 +1793,22 @@
   />
   <Palette docsSearch={docsAPI.searchAll} onOpenDoc={openDoc} onOpenItem={handleItemReference} />
   <Cheatsheet />
-  <NewWorkspaceDialog
-    open={isNewWorkspaceDialogOpen()}
-    seedRepo={getNewWorkspaceSeedRepo()}
-    initialSource={getNewWorkspaceSource()}
-    onClose={closeNewWorkspaceDialog}
-    onCreated={(workspaceId, hostKey) => {
-      if (isMobilePage(getPage())) openCreatedMobileWorkspace(workspaceId, hostKey);
-      else if (hostKey) {
-        navigate(`/terminal/fleet/${encodeURIComponent(hostKey)}/${encodeURIComponent(workspaceId)}`);
-      } else {
-        navigate(`/terminal/${encodeURIComponent(workspaceId)}`);
-      }
-    }}
-  />
+  {#if workspacesEnabled}
+    <NewWorkspaceDialog
+      open={isNewWorkspaceDialogOpen()}
+      seedRepo={getNewWorkspaceSeedRepo()}
+      initialSource={getNewWorkspaceSource()}
+      onClose={closeNewWorkspaceDialog}
+      onCreated={(workspaceId, hostKey) => {
+        if (isMobilePage(getPage())) openCreatedMobileWorkspace(workspaceId, hostKey);
+        else if (hostKey) {
+          navigate(`/terminal/fleet/${encodeURIComponent(hostKey)}/${encodeURIComponent(workspaceId)}`);
+        } else {
+          navigate(`/terminal/${encodeURIComponent(workspaceId)}`);
+        }
+      }}
+    />
+  {/if}
 {/if}
 
 <!-- Handed to every detail view: the controls themselves come from the hosted
@@ -1804,7 +1819,7 @@
     <h1>Hub unavailable</h1>
     <p>
       Showing the last provider data loaded in this tab, when available. Sync and refresh are paused; provider changes
-      are unavailable. Local workspaces remain available.
+      are unavailable. {#if workspacesEnabled}Local workspaces remain available.{/if}
     </p>
   </section>
 {/snippet}

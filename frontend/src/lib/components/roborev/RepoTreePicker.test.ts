@@ -82,6 +82,18 @@ describe("RepoTreePicker", () => {
     expect(screen.queryByPlaceholderText("Filter repos...")).toBeNull();
   });
 
+  it("closes on Escape without passing the key on, and returns focus to its button", async () => {
+    render(RepoTreePicker);
+    const trigger = screen.getByRole("button", { name: /all repos/i });
+    await fireEvent.click(trigger);
+
+    const passedOn = await fireEvent.keyDown(screen.getByPlaceholderText("Filter repos..."), { key: "Escape" });
+
+    expect(passedOn).toBe(false);
+    expect(screen.queryByPlaceholderText("Filter repos...")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
   it("stays open on the Escape that cancels input method composition", async () => {
     render(RepoTreePicker);
     await fireEvent.click(screen.getByRole("button", { name: /all repos/i }));

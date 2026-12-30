@@ -152,7 +152,7 @@ describe("TerminalOptionsMenu", () => {
     });
     await vi.waitFor(() => expect(resolveSave).toBeTypeOf("function"));
 
-    await fireEvent.keyDown(window, { key: "Escape" });
+    await fireEvent.keyDown(document.body, { key: "Escape" });
     expect(screen.getByRole("dialog", { name: "Terminal options" })).toBeTruthy();
 
     resolveSave?.({
@@ -165,7 +165,7 @@ describe("TerminalOptionsMenu", () => {
       expect(screen.getByRole("button", { name: "Save" })).toBeTruthy();
     });
 
-    await fireEvent.keyDown(window, { key: "Escape" });
+    await fireEvent.keyDown(document.body, { key: "Escape" });
     await waitFor(() => {
       expect(screen.queryByRole("dialog", { name: "Terminal options" })).toBeNull();
     });
@@ -179,18 +179,15 @@ describe("TerminalOptionsMenu", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Choose" }));
     await screen.findByRole("dialog", { name: "Choose monospace font" });
 
-    // Both the popover and the kit modal listen for Escape on window; the
-    // popover's listener registered first, so without the modal-stack check
-    // it would close the whole popover (unmounting the font dialog with it).
-    await fireEvent.keyDown(window, { key: "Escape" });
+    // The dialog opened last, so it takes the first press. Closing the popover
+    // would unmount the dialog with it.
+    await fireEvent.keyDown(document.body, { key: "Escape" });
     await waitFor(() => {
       expect(screen.queryByRole("dialog", { name: "Choose monospace font" })).toBeNull();
     });
     expect(screen.getByRole("dialog", { name: "Terminal options" })).toBeTruthy();
 
-    // With the font dialog gone the stack is empty again, so Escape now
-    // closes the popover itself.
-    await fireEvent.keyDown(window, { key: "Escape" });
+    await fireEvent.keyDown(document.body, { key: "Escape" });
     await waitFor(() => {
       expect(screen.queryByRole("dialog", { name: "Terminal options" })).toBeNull();
     });

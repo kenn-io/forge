@@ -1,10 +1,12 @@
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { Effect } from "effect";
 import { makeAppRuntime, type OwnedAppRuntime } from "../../app/runtime.js";
 import { createSettingsStore } from "../../stores/settings.svelte.js";
 import { STORES_KEY } from "../../context.js";
+import type { WorkspaceDetail } from "./workspace-detail.js";
+import WorkspaceInfo from "./WorkspaceInfo.svelte";
 import XtermTerminalPaneTestHarness from "./XtermTerminalPaneTestHarness.svelte";
 
 const controlledSockets: ControlledWebSocket[] = [];
@@ -121,6 +123,61 @@ describe("XtermTerminalPane focus", () => {
       }
     },
   );
+
+  it("keeps Escape in a focused terminal while Workspace info is open", async () => {
+    vi.stubGlobal("WebSocket", ControlledWebSocket);
+    const target = document.createElement("div");
+    target.style.cssText = "width: 600px; height: 400px";
+    document.body.appendChild(target);
+    const terminal = mount(XtermTerminalPaneTestHarness, {
+      target,
+      props: { runtime, websocketPath: "/ws/v1/workspaces/ws-1/runtime/sessions/s1/terminal", active: true },
+      context: new Map([[STORES_KEY, { settings: createSettingsStore() }]]),
+    });
+    const info = mount(WorkspaceInfo, {
+      target,
+      props: {
+        workspace: {
+          repo_name: "widgets",
+          item_number: 7,
+          git_head_ref: "topic",
+          worktree_path: "/tmp/worktree",
+        } as WorkspaceDetail,
+      },
+    });
+    try {
+      await vi.waitFor(() => {
+        expect(controlledSockets).toHaveLength(1);
+        expect(target.querySelector(".xterm-helper-textarea")).not.toBeNull();
+      });
+      const socket = controlledSockets[0]!;
+      socket.receiveControl(JSON.stringify({ type: "replay_ready" }));
+      socket.receive("\x1b[?u");
+      await vi.waitFor(() => expect(socket.sentText()).toContain("\x1b[?0u"));
+      const trigger = page.getByRole("button", { name: "Workspace info" });
+      const dialog = page.getByRole("dialog", { name: "Workspace info" });
+      await trigger.click();
+      await expect.element(dialog).toBeVisible();
+
+      // Focus moves without a press, which would close the popover.
+      const input = target.querySelector<HTMLTextAreaElement>(".xterm-helper-textarea")!;
+      input.focus();
+      socket.sent.length = 0;
+      await userEvent.keyboard("{Escape}");
+      await vi.waitFor(() => expect(socket.sentText()).toContain("\x1b"));
+      expect(document.activeElement).toBe(input);
+      await expect.element(dialog).toBeVisible();
+
+      (dialog.element() as HTMLElement).focus();
+      await userEvent.keyboard("{Escape}");
+      await expect.element(dialog).not.toBeInTheDocument();
+      expect(document.activeElement).toBe(trigger.element());
+    } finally {
+      await unmount(info);
+      await unmount(terminal);
+      target.remove();
+    }
+  });
 
   it("claims resize authority and uses active terminal keyboard modes for semantic keys", async () => {
     vi.stubGlobal("WebSocket", ControlledWebSocket);

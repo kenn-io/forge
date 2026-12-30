@@ -1,7 +1,7 @@
 <script lang="ts">
 import * as roborevAPI from "../../api/roborev/generated/client.js";
 
-  import { Button, overlayScrollbars, SearchInput, foldText, isComposingKey } from "@kenn-io/kit-ui";
+  import { Button, dismissable, overlayScrollbars, SearchInput, foldText } from "@kenn-io/kit-ui";
   import { Effect } from "effect";
   import { onDestroy, onMount } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
@@ -208,16 +208,14 @@ import * as roborevAPI from "../../api/roborev/generated/client.js";
     if (open) loadRepos();
   }
 
-  function handleKeydown(e: KeyboardEvent): void {
-    if (e.key === "Escape" && !isComposingKey(e)) open = false;
-  }
-
-  function handleDocumentMousedown(e: MouseEvent): void {
+  $effect(() => {
     if (!open) return;
-    const target = e.target;
-    if (target instanceof Node && pickerRef?.contains(target)) return;
-    open = false;
-  }
+    return dismissable({
+      owners: () => [pickerRef],
+      dismiss: () => { open = false; },
+      escapeFocus: () => pickerRef?.querySelector("button"),
+    });
+  });
 
   // The closed label needs the catalog to tell repeated names apart.
   onMount(loadRepos);
@@ -236,9 +234,6 @@ import * as roborevAPI from "../../api/roborev/generated/client.js";
     );
   });
 </script>
-
-<svelte:window onkeydown={handleKeydown} />
-<svelte:document onmousedown={handleDocumentMousedown} />
 
 <div class="repo-picker" bind:this={pickerRef}>
   <button

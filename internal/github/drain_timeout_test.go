@@ -380,12 +380,15 @@ func TestRunOnceArchivedTimeoutDoesNotSkipOtherRepos(t *testing.T) { //nolint:pa
 		}
 		require.Len(t, syncer.Status().RepoErrors, 1)
 		require.Contains(t, syncer.Status().RepoErrors[0].Error, "no provider response headers")
+		require.Len(t, results, 1)
+		require.Equal(t, "healthy", results[0].Name)
+		require.Empty(t, results[0].Error)
+		stall.Store(false)
+		syncer.runOnce(t.Context(), true, nil, nil)
 		require.Len(t, results, 2)
 		for _, result := range results {
 			require.Empty(t, result.Error)
 		}
-		stall.Store(false)
-		syncer.RunOnce(t.Context())
 		require.Empty(t, syncer.Status().RepoErrors)
 		for i := range calls {
 			require.Positive(t, calls[i].Load())

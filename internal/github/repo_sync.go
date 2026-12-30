@@ -77,7 +77,19 @@ func (s *Syncer) syncRepoResolving(
 	ctx = WithSyncSpendKind(ctx, SyncSpendDiscovery)
 	resolvedRef, repoID, resolvedRepo, err := s.reconcileRepoIdentityObservation(ctx, repo, true)
 	if err != nil {
-		return fmt.Errorf("resolve repo identity %s/%s: %w", repo.Owner, repo.Name, err)
+		err = fmt.Errorf("resolve repo identity %s/%s: %w", repo.Owner, repo.Name, err)
+		if errors.Is(err, platform.ErrNotFound) || platformgithub.StatusCode(err) == 404 {
+			err = fmt.Errorf("%s: %w", missingRepo, err)
+		}
+		if repo.RepoID == 0 {
+			if stored, lookupErr := s.db.GetRepoByIdentity(ctx, platformdb.DBRepoIdentity(platformRepoRef(repo))); lookupErr == nil && stored != nil {
+				repo.RepoID = stored.ID
+			}
+		}
+		if repo.RepoID != 0 {
+			s.recordAbortedRepoSync(ctx, repo, repo.RepoID, err)
+		}
+		return err
 	}
 	*observation = repoObservation{tracked: repo, resolved: resolvedRef, id: repoID}
 	repo = resolvedRef
@@ -118,10 +130,12 @@ func (s *Syncer) syncRepoResolving(
 		}
 	}
 	initialClone := s.needsInitialClone(ctx, repo)
+	var cloneErr string
 	cloneFetchOK := false
 	fetchClone := func() {
 		if err := s.ensureClone(ctx, repo); err != nil {
 			if !isReportedGitAccessFailure(err) {
+				cloneErr = err.Error()
 				slog.Warn("bare clone fetch failed", "repo", repo.Owner+"/"+repo.Name, "err", err)
 			}
 			return
@@ -188,7 +202,7 @@ func (s *Syncer) syncRepoResolving(
 	if syncBudgetWait(syncErr) {
 		return syncErr
 	}
-	syncErrStr := ""
+	syncErrStr := cloneErr
 	if syncErr != nil {
 		syncErrStr = syncErr.Error()
 	}

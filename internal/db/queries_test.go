@@ -1688,6 +1688,35 @@ func TestObserveRepositoryCasefoldsOwnerAndName(t *testing.T) {
 	assert.Equal("foo", repos[0].Name)
 }
 
+func TestMarkReposCurrent(t *testing.T) {
+	ctx := t.Context()
+	d := openTestDB(t)
+	now := baseTime()
+	var ids []int64
+	for i, name := range []string{"healthy", "failed", "unfinished", "newer"} {
+		id, err := seedTestRepo(ctx, d, RepoIdentity{Platform: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(int64(i + 1)), Owner: "acme", Name: name})
+		require.NoError(t, err)
+		ids = append(ids, id)
+		started, completed, message := now, now, ""
+		switch name {
+		case "failed":
+			message = "failed"
+		case "unfinished":
+			started = now.Add(time.Minute)
+		case "newer":
+			completed = now.Add(2 * time.Minute)
+		}
+		require.NoError(t, d.UpdateRepoSyncStarted(ctx, id, started))
+		require.NoError(t, d.UpdateRepoSyncCompleted(ctx, id, completed, message))
+	}
+	require.NoError(t, d.MarkReposCurrent(ctx, ids, now.Add(time.Minute)))
+	for i, minutes := range []int{1, 0, 0, 2} {
+		row, err := d.GetRepoByID(ctx, ids[i])
+		require.NoError(t, err)
+		assert.Equal(t, now.Add(time.Duration(minutes)*time.Minute), *row.LastSyncCompletedAt, row.Name)
+	}
+}
+
 func TestUpdateRepoSync(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

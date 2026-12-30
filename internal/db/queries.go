@@ -1320,7 +1320,7 @@ func (d *DB) ListRepos(ctx context.Context) ([]Repo, error) {
 		        owner, name, repo_path,
 		        owner_key, name_key, repo_path_key,
 		        web_url, clone_url, default_branch, is_private,
-		        last_sync_started_at, last_sync_completed_at,
+		        issues_full_read_at, last_sync_started_at, last_sync_completed_at,
 		        last_sync_error, allow_squash_merge, allow_merge_commit,
 		        allow_rebase_merge, viewer_can_merge,
 		        label_catalog_synced_at, label_catalog_checked_at,
@@ -1344,7 +1344,7 @@ func (d *DB) ListRepos(ctx context.Context) ([]Repo, error) {
 			&r.Owner, &r.Name, &r.RepoPath,
 			&r.OwnerKey, &r.NameKey, &r.RepoPathKey,
 			&r.WebURL, &r.CloneURL, &r.DefaultBranch, &r.Private,
-			&r.LastSyncStartedAt, &r.LastSyncCompletedAt,
+			&r.IssuesFullReadAt, &r.LastSyncStartedAt, &r.LastSyncCompletedAt,
 			&r.LastSyncError,
 			&r.AllowSquashMerge, &r.AllowMergeCommit, &r.AllowRebaseMerge,
 			&r.ViewerCanMerge,
@@ -1358,6 +1358,22 @@ func (d *DB) ListRepos(ctx context.Context) ([]Repo, error) {
 		repos = append(repos, r)
 	}
 	return repos, rows.Err()
+}
+
+// MarkReposCurrent advances successful reads confirmed by an organization query.
+// A concurrent failed or unfinished read must still be retried.
+func (d *DB) MarkReposCurrent(ctx context.Context, ids []int64, at time.Time) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	payload, err := json.Marshal(ids)
+	if err != nil {
+		return err
+	}
+	_, err = d.execContext(ctx, `UPDATE forge_repos SET last_sync_completed_at = ?1
+		WHERE id IN (SELECT value FROM json_each(?2)) AND last_sync_error = ''
+		  AND last_sync_started_at <= last_sync_completed_at AND last_sync_completed_at < ?1`, canonicalUTCTime(at), string(payload))
+	return err
 }
 
 // UpdateRepoSyncStarted records the time a sync began.

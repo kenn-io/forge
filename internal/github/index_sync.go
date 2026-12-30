@@ -553,6 +553,18 @@ func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, observation *
 			}
 		}
 	}
+	if hasGitHubClient && (!caps.ReadIssues || !issueProbeDue || disabledScope&failIssues != 0) {
+		since, _, err := s.db.RepoIssueSyncTimes(ctx, repoID)
+		if err != nil {
+			return err
+		}
+		if !since.IsZero() {
+			now := s.nowUTC()
+			if err := s.db.UpdateRepoIssueSyncTimes(ctx, repoID, since, &now); err != nil {
+				return err
+			}
+		}
+	}
 	if attemptedScope&failIssues != 0 &&
 		failedScope&failIssues == 0 && disabledScope&failIssues == 0 {
 		issueProbe.clear()

@@ -12172,9 +12172,9 @@ func TestRunOnceRestoresLiveSyncForUnarchivedRepo(t *testing.T) {
 	})
 
 	syncer.RunOnce(t.Context())
-
-	require.Len(gotResults, 1,
-		"provider-unarchived repo should rejoin the live pass")
+	require.Empty(gotResults)
+	syncer.runOnce(t.Context(), true, nil, nil)
+	require.Len(gotResults, 1, "provider-unarchived repo should rejoin the next live pass")
 	assert.Equal("thawed", gotResults[0].Name)
 	assert.True(ghMock.listOpenPRsCalled.Load())
 	tracked := syncer.TrackedRepos()

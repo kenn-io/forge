@@ -1,3 +1,4 @@
+import { enqueuePrSync } from "./enqueue-pr-sync.js";
 import { sharedStoredText } from "../utils/stored-text.js";
 import { Effect, Exit, Result } from "effect";
 import type { CommitInfo, DiffFile, DiffHunk, DiffLine, DiffResult, FilePreview, FilesResult } from "../api/types.js";
@@ -719,7 +720,25 @@ export function createDiffStore(opts: DiffStoreOptions) {
 
   // Loads the shown diff again after a failed load, with a pull request's file
   // list and a commit list that failed too.
-  function retryDiff(): void {
+  function retryDiff(explicit = false): void {
+    if (explicit && currentNumber && currentOwner && currentName) {
+      const generation = workspaceLoadGeneration;
+      const program = enqueuePrSync(currentRouteRef(), currentNumber).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            if (generation === workspaceLoadGeneration) retryDiff();
+          }),
+        ),
+      );
+      runtime.runCommand(program, {
+        operation: "retry pull request download",
+        safeContext: { owner: currentOwner, name: currentName, number: currentNumber },
+        onFailure: (failure) => {
+          if (generation === workspaceLoadGeneration) storeError = diffReadErrorMessage(failure);
+        },
+      });
+      return;
+    }
     reloadShownDiff(() => loadDiff(currentOwner, currentName, currentNumber, currentRouteRef()));
     if (commitsError !== null) loadCommits({ force: true });
   }

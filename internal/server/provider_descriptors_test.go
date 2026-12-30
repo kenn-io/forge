@@ -410,6 +410,17 @@ func TestDiffDescriptorRoundTripSeedsNodeRepositoryCatalog(t *testing.T) {
 	})
 	t.Cleanup(func() { serverfake.GracefulShutdown(t, nodeServer) })
 
+	require.NoError(hubDB.UpdateDiffSHAs(t.Context(), repo.ID, 42, "", "", ""))
+	hubServer.providerapi.StartPullDownload = func(got db.Repo, number int) bool {
+		assert.Equal(repo.Key, got.Key)
+		assert.Equal(42, number)
+		return true
+	}
+	_, err = nodeServer.providerSource.GetDiffDescriptor(t.Context(), pullapi.ItemIdentity{Provider: "github", PlatformHost: "github.com", Owner: "acme", Name: "widget", Number: 42})
+	var problem *httpapi.ProblemError
+	require.ErrorAs(err, &problem)
+	require.Equal("repositoryDownloading", problem.Details["reason"])
+	require.NoError(hubDB.UpdateDiffSHAs(t.Context(), repo.ID, 42, "head-sha", "base-sha", "merge-base"))
 	descriptor, err := nodeServer.providerSource.GetDiffDescriptor(
 		t.Context(), pullapi.ItemIdentity{
 			Provider: "github", PlatformHost: "github.com",

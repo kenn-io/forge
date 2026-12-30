@@ -580,7 +580,7 @@ func (s *Syncer) refreshRelayRefs(ctx context.Context, repo RepoRef) error {
 		return err
 	}
 	ctx = withCloneRepositoryIdentity(ctx, repo)
-	if s.clones != nil {
+	if s.clones != nil && !s.defersDownload(ctx, repo) {
 		branch := s.defaultBranchForActivity(ctx, repoID, repo)
 		previous, err := s.db.GetBranchTip(ctx, repoID, branch)
 		if err != nil {

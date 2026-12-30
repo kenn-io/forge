@@ -16,6 +16,7 @@ import (
 // handlers use. The server package builds it in wireHandlers and shares
 // mutable server fields by pointer.
 type Handlers struct {
+	StartPullDownload                       func(dbpkg.Repo, int) bool
 	Db                                      *dbpkg.DB
 	MarkdownImages                          **MarkdownImageCache
 	Now                                     *func() time.Time

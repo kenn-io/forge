@@ -22,6 +22,8 @@ live in [`notifications-in-activity.md`](./notifications-in-activity.md).
   the default host only when omitted and allowed. GitHub owner/name keys
   case-fold (do not generalize that to nested/mixed-case providers).
 
+- Defer the first Git download for pattern matches until a reader opens a pull request, browses source, or creates a workspace. Keep refreshing existing clones.
+
 ## Freshness, ETags, And Probes
 
 - **Detail-fetched honesty:** marking an item detail-fetched requires comments,

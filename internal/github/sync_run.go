@@ -928,7 +928,7 @@ func (s *Syncer) runOnceWithSlot(
 	// are listed first.
 	var unlisted []int
 	for i, r := range repos {
-		if bucket, err := s.bucketKeyForRepo(r, false); err == nil && admitted(bucket, r) && s.needsInitialClone(ctx, r) {
+		if bucket, err := s.bucketKeyForRepo(r, false); err == nil && admitted(bucket, r) && s.needsInitialList(ctx, r) {
 			unlisted = append(unlisted, i)
 		}
 	}

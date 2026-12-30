@@ -186,10 +186,14 @@ func (s *Handlers) federationDiffDescriptor(
 		strings.TrimSpace(snapshot.DiffHeadSHA) == "" ||
 		strings.TrimSpace(snapshot.DiffBaseSHA) == "" ||
 		strings.TrimSpace(snapshot.MergeBaseSHA) == "" {
+		var details map[string]any
+		if s.StartPullDownload(snapshot.Repository, snapshot.PullNumber) {
+			details = map[string]any{"reason": "repositoryDownloading"}
+		}
 		return nil, httpapi.NotFound(
 			httpapi.CodeNotFound,
 			"diff metadata is not available for this pull request",
-			nil,
+			details,
 		)
 	}
 	descriptor, err := providerplane.BuildDiffDescriptor(providerplane.DiffSnapshot{

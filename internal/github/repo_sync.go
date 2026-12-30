@@ -61,9 +61,33 @@ func (s *Syncer) syncRepoWithObservation(ctx context.Context, repo RepoRef) (rep
 	return observedRepo, err
 }
 
-// needsInitialClone reports whether the next sync of repo downloads it first.
-func (s *Syncer) needsInitialClone(ctx context.Context, repo RepoRef) bool {
-	return s.clones != nil && s.existingRepoClonePath(ctx, repo) == ""
+func downloadsOnUse(repo RepoRef) bool {
+	return repoPlatform(repo) == platform.KindGitHub && !repo.Archived && repo.ConfiguredRepoPath == ""
+}
+
+// DownloadsOnUse reports whether a reader can start this tracked repository's download.
+func (s *Syncer) DownloadsOnUse(repo db.Repo) bool {
+	if s == nil || s.clones == nil {
+		return false
+	}
+	ref, ok := s.trackedRepoByProviderKey(platform.Kind(repo.Platform), repo.PlatformHost, repo.Key)
+	return ok && downloadsOnUse(ref)
+}
+
+func (s *Syncer) defersDownload(ctx context.Context, repo RepoRef) bool {
+	return s.clones != nil && IsSyncBudgetContext(ctx) && downloadsOnUse(repo) && s.existingRepoClonePath(ctx, repo) == ""
+}
+
+// A pattern match can finish its first list without ever downloading Git data.
+func (s *Syncer) needsInitialList(ctx context.Context, repo RepoRef) bool {
+	if s.clones == nil || s.existingRepoClonePath(ctx, repo) != "" {
+		return false
+	}
+	if !IsSyncBudgetContext(ctx) || !downloadsOnUse(repo) {
+		return true
+	}
+	stored, err := s.db.GetRepoByIdentity(ctx, platformdb.DBRepoIdentity(platformRepoRef(repo)))
+	return err != nil || stored == nil || stored.LastSyncCompletedAt == nil
 }
 
 // Keep the catalog ID with the resolved route for a final read if the repo was archived.
@@ -117,9 +141,12 @@ func (s *Syncer) syncRepoResolving(
 			previousTip = tip
 		}
 	}
-	initialClone := s.needsInitialClone(ctx, repo)
+	initialList := s.needsInitialList(ctx, repo)
 	cloneFetchOK := false
 	fetchClone := func() {
+		if s.defersDownload(ctx, repo) {
+			return
+		}
 		if err := s.ensureClone(ctx, repo); err != nil {
 			if !isReportedGitAccessFailure(err) {
 				slog.Warn("bare clone fetch failed", "repo", repo.Owner+"/"+repo.Name, "err", err)
@@ -131,7 +158,7 @@ func (s *Syncer) syncRepoResolving(
 	}
 
 	var syncErr, pauseErr error
-	if initialClone {
+	if initialList {
 		if _, held := s.firstReads.LoadOrStore(repoID, struct{}{}); !held {
 			defer s.firstReads.Delete(repoID)
 		}
@@ -166,7 +193,7 @@ func (s *Syncer) syncRepoResolving(
 	s.syncRepoLabelCatalog(ctx, repo, repoID)
 	s.syncRepoSecurity(ctx, repo, repoID)
 
-	if !initialClone {
+	if !initialList {
 		syncErr = s.indexSyncRepoWithInitialList(ctx, observation, cloneFetchOK, nil)
 	}
 	if first, ok := ctx.Value(repoResponseTimeoutKey{}).(*atomic.Pointer[error]); ok {

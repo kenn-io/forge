@@ -167,7 +167,7 @@ describe("DiffView", () => {
     expect(screen.getByText("Could not reach Kenn Forge")).toBeTruthy();
     await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 
-    expect(retryDiff).toHaveBeenCalledTimes(1);
+    expect(retryDiff).toHaveBeenCalledWith(true);
   });
 
   it("keeps separate line comment drafts for two PRs", async () => {
@@ -197,7 +197,7 @@ describe("DiffView", () => {
     expect(screen.getByText(repositoryDownloadingMessage)).toBeTruthy();
     await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 
-    expect(retryDiff).toHaveBeenCalledTimes(1);
+    expect(retryDiff).toHaveBeenCalledWith(true);
   });
 
   it.each([

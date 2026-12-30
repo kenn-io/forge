@@ -22,6 +22,7 @@ import (
 // handlers use. The server package builds it in wireHandlers and shares
 // mutable server fields by pointer.
 type Handlers struct {
+	StartDetailSyncOnce              func(string, []any, dbpkg.Repo, int, func(context.Context) error, bool) bool
 	Cfg                              **config.Config
 	CfgMu                            *sync.Mutex
 	Clones                           *gitclone.Manager

@@ -133,7 +133,7 @@ func (s *Syncer) fetchMRDetailWithRouteFence(
 	headSHA := normalized.PlatformHeadSHA
 	baseSHA := normalized.PlatformBaseSHA
 	cloneReady := false
-	if s.clones != nil {
+	if s.clones != nil && !s.defersDownload(ctx, repo) {
 		if cloneErr := s.ensureCloneHasCommits(ctx, repo, headSHA, baseSHA); cloneErr != nil {
 			if !isReportedGitAccessFailure(cloneErr) {
 				slog.Warn("detail drain: bare clone failed",

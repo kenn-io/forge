@@ -1,3 +1,4 @@
+import { enqueuePrSync } from "./enqueue-pr-sync.js";
 import { runCommentReaction } from "./comment-reaction-command.js";
 import { createAcknowledgedProjections } from "./acknowledged-projections.js";
 import { Effect, Result } from "effect";
@@ -1431,14 +1432,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
     return Effect.suspend(() => {
       const ref = detailRequestRef(owner, name, number, identity);
       if (gen === syncGeneration) syncing = ref;
-      return executeGeneratedApiRequest("POST asynchronous pull request synchronization", (client, signal) =>
-        providerUsesHostRoute(ref)
-          ? client.PullRequestsService.enqueuePrSyncOnHost(
-              { ...providerHostRouteParams(ref), number: ref.number },
-              { signal },
-            )
-          : client.PullRequestsService.enqueuePrSync({ ...providerRouteParams(ref), number: ref.number }, { signal }),
-      ).pipe(
+      return enqueuePrSync(ref, number).pipe(
         Effect.andThen(refreshAfterBackgroundDetailSyncEffect(owner, name, number, gen, previousFetchedAt, ref)),
         Effect.ensuring(
           Effect.sync(() => {

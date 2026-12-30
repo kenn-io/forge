@@ -132,6 +132,9 @@ function makeFilePreview(path: string, content: string): FilePreview {
 
 function testClient(): TestClient {
   return {
+    POST: vi.fn(async (path: string, options?: TestGetOptions) => ({
+      response: await globalThis.fetch(testURL(path, options), { method: "POST", signal: options?.signal ?? null }),
+    })),
     GET: vi.fn(async (path: string, options?: TestGetOptions) => {
       const response = await globalThis.fetch(
         testURL(path, options),
@@ -223,12 +226,13 @@ describe("createDiffStore loadDiff", () => {
     expect(calls.filter((url) => url.includes("/files"))).toHaveLength(2);
   });
 
-  it("retries a failed pull request diff with its file list", async () => {
+  it.each([true, false])("retries a failed diff and syncs only on explicit retry (%s)", async (explicit) => {
     const calls: string[] = [];
     let failing = true;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       calls.push(url);
+      if (url.includes("/sync/async")) return new Response(null, { status: 202 });
       if (failing) return Response.json({ title: "Internal Server Error", status: 500 }, { status: 500 });
       if (url.includes("/files")) return Response.json(makeFilesResult(["src/app.ts"]));
       if (url.includes("/diff")) return Response.json(makeDiffResult(["src/app.ts"]));
@@ -240,10 +244,12 @@ describe("createDiffStore loadDiff", () => {
     expect(store.getDiffError()).not.toBeNull();
     failing = false;
     calls.length = 0;
-    store.retryDiff();
+    store.retryDiff(explicit);
     await vi.waitFor(() => expect(store.getDiff()?.files.map((file) => file.path)).toEqual(["src/app.ts"]));
 
     expect(store.getDiffError()).toBeNull();
+    if (explicit) expect(calls[0]).toContain("/sync/async");
+    else expect(calls.some((url) => url.includes("/sync/async"))).toBe(false);
     expect(calls.some((url) => url.includes("/files"))).toBe(true);
     expect(calls.some((url) => url.includes("/diff"))).toBe(true);
   });

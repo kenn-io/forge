@@ -69,7 +69,8 @@
   const releaseStatus = $derived.by(() => {
     if (!release) return "No release";
     if (staleRelease) return "Stale";
-    return release.prerelease ? "Pre-release" : "Latest";
+    if (release.prerelease) return "Pre-release";
+    return summary.commits_since_release !== undefined ? "Latest" : null;
   });
   const releaseStatusTone: ChipTone = $derived.by(() => {
     if (!release) return "muted";
@@ -317,9 +318,11 @@
         <Chip size="sm" class="chip--release" uppercase={false}>
           {releaseLabel}
         </Chip>
-        <Chip size="xs" tone={releaseStatusTone} uppercase={false} title={staleReleaseReason(summary)}>
-          {releaseStatus}
-        </Chip>
+        {#if releaseStatus}
+          <Chip size="xs" tone={releaseStatusTone} uppercase={false} title={staleReleaseReason(summary)}>
+            {releaseStatus}
+          </Chip>
+        {/if}
         {#if releaseDate}
           <span title={localDateTimeLabel(releaseDate)}>
             {formatRelativeTime(releaseDate)}

@@ -706,11 +706,18 @@ describe("DocsWorkspace", () => {
     expect(screen.queryByRole("dialog", { name })).not.toBeNull();
   });
 
-  test("renaming a note explains once how to recover a draft when storage is full", async () => {
+  test.each([
+    { outcome: "moves the draft when storage holds one copy", capacity: 1 },
+    { outcome: "explains how to recover the draft when storage refuses writes", capacity: 0 },
+  ])("renaming a note $outcome", async ({ capacity }) => {
     for (const flash of getFlashes()) dismissFlash(flash.id);
     const draft = { text: "unsaved", digest: "original" };
+    const limit = localStorage.length + capacity;
     writeDocsDraft("notes", "README.md", draft);
-    const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    const setItem = Storage.prototype.setItem;
+    const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+      const size = this.length + (this.getItem(key) === null ? 1 : 0);
+      if (size <= limit) return setItem.call(this, key, value);
       throw new DOMException("Storage full", "QuotaExceededError");
     });
     try {
@@ -721,13 +728,15 @@ describe("DocsWorkspace", () => {
       await fireEvent.input(dialog.getByRole("textbox"), { target: { value: "new.md" } });
       await fireEvent.click(dialog.getByRole("button", { name: "Rename" }));
       await waitFor(() => expect(onRouteChange).toHaveBeenCalled());
-      expect(readDocsDraft("notes", "README.md")).toEqual(draft);
-      expect(getFlashes().map((flash) => flash.message)).toEqual([
-        "Your draft stayed under README.md. Rename new.md back to README.md to edit it.",
-      ]);
+      expect(readDocsDraft("notes", "new.md")).toEqual(capacity ? draft : undefined);
+      expect(readDocsDraft("notes", "README.md")).toEqual(capacity ? undefined : draft);
+      expect(getFlashes().map((flash) => flash.message)).toEqual(
+        capacity ? [] : ["Your draft stayed under README.md. Rename new.md back to README.md to edit it."],
+      );
     } finally {
       full.mockRestore();
       discardDocsDraft("notes", "README.md");
+      discardDocsDraft("notes", "new.md");
       for (const flash of getFlashes()) dismissFlash(flash.id);
     }
   });

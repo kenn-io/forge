@@ -270,7 +270,7 @@ func (w *failFirstWrite) Write(p []byte) (int, error) {
 }
 
 func TestDaemonProgress(t *testing.T) {
-	const setup = "Setting up the database (first run)…\n"
+	const starting = "Starting the daemon…\n"
 	const waiting = "Still waiting for daemon startup…\n"
 	const running = "kenn-forge running at http://127.0.0.1:8091 (pid 42)\n"
 	startupErr := errors.New("startup failed")
@@ -284,9 +284,9 @@ func TestDaemonProgress(t *testing.T) {
 	}{
 		{name: "immediate"},
 		{name: "fast", delay: time.Second},
-		{name: "slow", delay: 3 * time.Second, progress: setup},
-		{name: "repeated", delay: 23 * time.Second, progress: setup + waiting + waiting, restart: true},
-		{name: "failure", delay: 3 * time.Second, progress: setup, err: startupErr},
+		{name: "slow", delay: 3 * time.Second, progress: starting},
+		{name: "repeated", delay: 23 * time.Second, progress: starting + waiting + waiting, restart: true},
+		{name: "failure", delay: 3 * time.Second, progress: starting, err: startupErr},
 		{name: "progress write failure", delay: 23 * time.Second, writeFailure: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

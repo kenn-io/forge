@@ -847,6 +847,7 @@ test("merge queue rows multi-select and the row menu acts on the whole selection
   // Cmd/Ctrl-click toggles a row out; Escape clears; Cmd/Ctrl+A selects all.
   await rows.filter({ hasText: "Untouched cleanup" }).click({ modifiers: ["ControlOrMeta"] });
   await expect(selected).toHaveText(["Pin parser version", "Rename config loader"]);
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
   await page.keyboard.press("Escape");
   await expect(selected).toHaveCount(0);
   await rows.first().focus();
@@ -894,6 +895,9 @@ test("the focus list multi-selects pull requests and the row menu acts on the se
   await rows.filter({ hasText: "Pin parser version" }).click({ button: "right" });
   await expect(page.getByRole("menu", { name: "Actions for 3 PRs" })).toBeVisible();
   await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu", { name: "Actions for 3 PRs" })).toBeHidden();
+  await expect(page.locator(".pr-list-row.multi-selected")).toHaveCount(3);
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
   await page.keyboard.press("Escape");
   await expect(page.locator(".pr-list-row.multi-selected")).toHaveCount(0);
 });

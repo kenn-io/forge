@@ -44,7 +44,8 @@ for backend runtime rules.
 ## Lists, Filters, And Bulk Actions
 
 - Every PR and issue list ships with Shift/Cmd-click multi-selection
-  (`createRangeSelection`) and a right-click `ItemActionsMenu` acting on the
+  (`createRangeSelection`, whose Escape clears the selection before the open item
+  closes) and a right-click `ItemActionsMenu` acting on the
   selection, gated per eligible item (`stores/item-actions.ts`). Bulk label and
   assignee edits send deltas applied server-side under `LockItemMembership`
   (never full replacement). Bulk merge pins each head, defers pending CI, and

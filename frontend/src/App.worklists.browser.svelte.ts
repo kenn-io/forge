@@ -56,6 +56,22 @@ it("opens an agent's new list from the Worklists tab", async () => {
   await expect.element(strip.getByText("Review notes may cover an older head")).toBeVisible();
 });
 
+it("clears selected items with Escape while the open item has focus", async () => {
+  await page.viewport(1400, 900);
+  const server: WorklistServer = { lists: [worklistResponse(5, "Review queue")], requests: [] };
+  mounted = await mountBrowserApp("/worklists/5", { overrides: [worklistRoutes(server)] });
+  const row = page.getByText("Theme toggle does not stick");
+  await expect.element(row, { timeout: WAIT }).toBeVisible();
+  await row.click({ modifiers: ["ControlOrMeta"] });
+  await expect.element(page.getByText("2 selected")).toBeVisible();
+  const opened = window.location.search;
+
+  (document.activeElement as HTMLElement).blur();
+  pressKey("Escape");
+  await expect.element(page.getByText("2 selected")).not.toBeInTheDocument();
+  expect(window.location.search).toBe(opened);
+});
+
 it("does not loop or re-read the open list on the agent status poll", async () => {
   await page.viewport(1400, 900);
   const errors: unknown[] = [];

@@ -1,3 +1,4 @@
+import { registerScopedActions } from "../stores/keyboard/registry.svelte.js";
 import { shouldIgnoreGlobalShortcutTarget } from "./keyboardShortcuts.js";
 
 /**
@@ -6,6 +7,8 @@ import { shouldIgnoreGlobalShortcutTarget } from "./keyboardShortcuts.js";
  * selects every on-screen row, and a plain click clears the selection and
  * opens the row. The opened row is
  * route-owned; it only seeds the selection and anchors the first range.
+ * Escape clears the selection before it closes the opened row. Call this while
+ * the list component initializes.
  */
 export function createRangeSelection<T>(options: {
   /** Rows in on-screen order; rows hidden by collapse or filters are excluded. */
@@ -56,7 +59,7 @@ export function createRangeSelection<T>(options: {
 
   // Selection clicks keep the browser from moving focus (shift-click
   // suppresses text selection on mousedown), so focus the row: the list's
-  // Escape and select-all keys need focus inside it.
+  // select-all key needs focus inside it.
   function focusRow(event: MouseEvent | KeyboardEvent): void {
     if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus({ preventScroll: true });
   }
@@ -66,6 +69,23 @@ export function createRangeSelection<T>(options: {
     selectedKeys = new Set();
     anchorKey = null;
   }
+
+  $effect(() => {
+    if (selected.length === 0) return;
+    return registerScopedActions("list-selection", [
+      {
+        id: "list-selection.clear",
+        label: "Clear selection",
+        // Outranks the page's own Escape, which closes the opened row.
+        scope: "detail",
+        binding: { key: "Escape" },
+        priority: 0,
+        when: () => true,
+        visible: () => false,
+        handler: clear,
+      },
+    ]);
+  });
 
   return {
     /** Selected rows in on-screen order. */

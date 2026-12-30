@@ -564,7 +564,7 @@ describe("FocusListView search", () => {
     },
   );
 
-  it("keeps the multi-selection on a composing Escape from the phone repository picker", async () => {
+  it("keeps the multi-selection when Escape is used in the phone repository picker", async () => {
     listStatus.issueRows = [
       {
         ID: 1,
@@ -593,6 +593,7 @@ describe("FocusListView search", () => {
     expect(row.classList.contains("multi-selected")).toBe(true);
 
     await fireEvent.keyDown(filter, { key: "Escape" });
-    expect(row.classList.contains("multi-selected")).toBe(false);
+    expect(screen.queryByRole("textbox", { name: "Filter repos" })).toBeNull();
+    expect(row.classList.contains("multi-selected")).toBe(true);
   });
 });

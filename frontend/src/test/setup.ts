@@ -53,6 +53,15 @@ if (typeof Element !== "undefined" && typeof Element.prototype.scrollIntoView !=
   });
 }
 
+// BottomDock checks for active transitions when measuring its height.
+if (typeof Element !== "undefined" && typeof Element.prototype.getAnimations !== "function") {
+  Object.defineProperty(Element.prototype, "getAnimations", {
+    configurable: true,
+    writable: true,
+    value: () => [],
+  });
+}
+
 // jsdom also lacks ResizeObserver, which kit-ui's popover auto-reposition
 // (SelectDropdown, Tooltip, FilterDropdown) instantiates when a panel opens.
 if (typeof globalThis.ResizeObserver === "undefined") {

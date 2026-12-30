@@ -212,28 +212,13 @@ describe("buildMarkdownRichPreview", () => {
   });
 
   it("uses a coarse fallback for large block comparisons", () => {
-    const lines: DiffFile["hunks"][number]["lines"] = [];
-    for (let index = 0; index < 160; index++) {
-      lines.push({
-        type: "delete",
-        content: index % 20 === 0 ? "Shared paragraph" : `Old paragraph ${index}`,
-        old_num: index * 2 + 1,
-      });
-      lines.push({ type: "delete", content: "", old_num: index * 2 + 2 });
-    }
-    for (let index = 0; index < 160; index++) {
-      lines.push({
-        type: "add",
-        content: index % 20 === 0 ? "Shared paragraph" : `New paragraph ${index}`,
-        new_num: index * 2 + 1,
-      });
-      lines.push({ type: "add", content: "", new_num: index * 2 + 2 });
-    }
+    // After the common heading, 2,001 blocks per side exceed kit-ui's 4,000,000 comparison limit.
+    const page = (text: string) => {
+      const paragraphs = `${text}\n\n`.repeat(1_000);
+      return `# Title\n\n${paragraphs}Shared paragraph\n\n${paragraphs}`;
+    };
+    const preview = buildMarkdownRichPreview({ before: page("Old"), after: page("New") }, repo);
 
-    const preview = buildMarkdownRichPreview(documents(lines), repo);
-
-    // The equal leading block is preserved before the coarse fallback handles
-    // the remaining 159 x 159 (> 20,000) unmatched middle blocks.
     expect(preview.blocks[0]?.hasChanges).toBe(false);
     expect(preview.blocks.slice(1).some((block) => block.oldStart != null && block.newStart != null)).toBe(false);
     expect(preview.blocks.slice(1).some((block) => block.oldStart != null)).toBe(true);

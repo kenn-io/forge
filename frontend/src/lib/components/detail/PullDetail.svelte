@@ -83,7 +83,7 @@
     type MergeDialogContent,
     type MergeWarningEntry,
   } from "./merge-policy.js";
-  import { AdaptiveActionGrid, FitStages, copyToClipboard, escapeLayer, formatRelativeTime, isComposingKey } from "@kenn-io/kit-ui";
+  import { AdaptiveActionGrid, FitStages, copyToClipboard, dismissable, escapeLayer, formatRelativeTime, isComposingKey } from "@kenn-io/kit-ui";
   import EventTimeline from "./EventTimeline.svelte";
   import CollapsibleDescription from "./CollapsibleDescription.svelte";
   import ExternalContextCards from "./ExternalContextCards.svelte";
@@ -1987,6 +1987,8 @@
   const hasPrimaryPRActions = $derived(
     detailStore.getDetail()?.merge_request.State !== "merged" && !stalePR,
   );
+  // The Actions menu holds the buttons. A phone workspace's linked PR gets it too.
+  const actionsCollapsed = $derived(!phonePresentation && hasPrimaryPRActions && primaryActionStage === 2);
   const hasWorkflowActions = $derived(
     workflowCatalogDemandEnabled && (workflowCatalog.length > 0 || !workflowSnapshot?.catalog),
   );
@@ -2328,11 +2330,23 @@
     return `https://${host}/${login}.png?size=40`;
   }
 
-  function onActionMenuKeydown(e: KeyboardEvent): void {
-    if (actionMenuOpen && e.key === "Escape") {
-      actionMenuOpen = false;
+  $effect(() => {
+    if (!actionMenuOpen) return;
+    // An open menu that is not on screen would take the next Escape unseen: this
+    // detail stays mounted behind the Files tab, and a merge removes the actions.
+    if (!visible || !showActionSurface) {
+      closeActionMenu();
+      return;
     }
-  }
+    // The phone workflow menu is a modal, which dismisses itself.
+    if (phoneModals && !actionsCollapsed) return;
+    return dismissable({
+      // A phone modal opened from the menu leaves its markup, but not the menu.
+      owners: () => [actionMenuWrapEl, workflowActionControlEl, ...document.querySelectorAll("[data-phone-modal]")],
+      dismiss: closeActionMenu,
+      escapeFocus: () => actionMenuTriggerEl,
+    });
+  });
 
   function isLabelPickerControlTarget(target: Node): boolean {
     if (!(target instanceof Element)) return false;
@@ -2345,11 +2359,6 @@
   function onDocumentMousedown(e: MouseEvent): void {
     if (pressedInPhoneModal(e.target)) return;
     const target = e.target as Node;
-    if (actionMenuOpen
-      && !actionMenuWrapEl?.contains(target)
-      && !workflowActionControlEl?.contains(target)) {
-      closeActionMenu();
-    }
     if (labelPickerOpen) {
       if (
         !labelPickerPopover?.contains(target)
@@ -2856,7 +2865,6 @@
   });
 </script>
 
-<svelte:window onkeydown={onActionMenuKeydown} />
 <svelte:document onmousedown={onDocumentMousedown} />
 
 {#snippet retryButton()}
@@ -2987,7 +2995,7 @@
           <div
             class="pull-detail-content"
             class:pull-detail-content--has-compact-actions={showActionSurface}
-            class:pull-detail-content--actions-menu={!phonePresentation && hasPrimaryPRActions && primaryActionStage === 2}
+            class:pull-detail-content--actions-menu={actionsCollapsed}
           >
             {#if detailStore.isDetailSyncing() && !manualRefreshPending}
               <!-- Sits in the padding above the content's top-right corner so it never reflows the header. -->

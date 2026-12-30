@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { IconButton, SelectDropdown, SidebarToggle, Toggle } from "@kenn-io/kit-ui";
+  import { dismissable, IconButton, SelectDropdown, SidebarToggle, Toggle } from "@kenn-io/kit-ui";
   import ChevronsDownUp from "@lucide/svelte/icons/chevrons-down-up";
   import ChevronsUpDown from "@lucide/svelte/icons/chevrons-up-down";
   import MoreHorizontalIcon from "@lucide/svelte/icons/more-horizontal";
@@ -73,16 +73,14 @@
     menuOpen = false;
   }
 
-  function handleDocumentClick(event: MouseEvent): void {
+  $effect(() => {
     if (!menuOpen) return;
-    const target = event.target;
-    if (target instanceof Node && compactMenuRef?.contains(target)) return;
-    closeCompactMenu();
-  }
-
-  function handleDocumentKeydown(event: KeyboardEvent): void {
-    if (event.key === "Escape") closeCompactMenu();
-  }
+    return dismissable({
+      owners: () => [compactMenuRef],
+      dismiss: closeCompactMenu,
+      escapeFocus: () => compactMenuRef?.querySelector("button"),
+    });
+  });
 </script>
 
 {#snippet menuContent(showFileFilters: boolean)}
@@ -195,8 +193,6 @@
     {/if}
   </div>
 {/snippet}
-
-<svelte:document onclick={handleDocumentClick} onkeydown={handleDocumentKeydown} />
 
 <div
   class={[

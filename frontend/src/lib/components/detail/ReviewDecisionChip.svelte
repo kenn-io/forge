@@ -3,7 +3,7 @@
   import type { PREvent } from "../../api/types.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import type { AppExecution } from "../../app/runtime.js";
-  import { Chip, type ChipTone } from "@kenn-io/kit-ui";
+  import { Chip, dismissable, type ChipTone } from "@kenn-io/kit-ui";
   import { onDestroy } from "svelte";
 
   const runtime = getAppRuntime();
@@ -86,18 +86,14 @@
     popupOpen = !popupOpen;
   }
 
-  function onKeydown(e: KeyboardEvent): void {
-    if (popupOpen && e.key === "Escape") {
-      closePopup();
-    }
-  }
-
-  function onDocumentMousedown(e: MouseEvent): void {
-    if (!popupOpen) return;
-    const target = e.target;
-    if (!(target instanceof Node)) return;
-    if (!wrapEl?.contains(target)) closePopup();
-  }
+  $effect(() => {
+    if (!popupOpen || !canExpand) return;
+    return dismissable({
+      owners: () => [wrapEl],
+      dismiss: closePopup,
+      escapeFocus: () => wrapEl?.querySelector("button"),
+    });
+  });
 
   function onFocusout(): void {
     focusoutExecution?.interrupt();
@@ -114,9 +110,6 @@
 
   onDestroy(() => focusoutExecution?.interrupt());
 </script>
-
-<svelte:window onkeydown={onKeydown} />
-<svelte:document onmousedown={onDocumentMousedown} />
 
 {#if canExpand}
   <div

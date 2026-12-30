@@ -8,6 +8,12 @@
   export function setModalHostShown(shown: () => boolean): void {
     setContext(MODAL_HOST_SHOWN, shown);
   }
+
+  /** Whether the page around a dialog is shown. Call it while the dialog's component starts. */
+  export function modalHostShown(): () => boolean {
+    const shown = getContext<(() => boolean) | undefined>(MODAL_HOST_SHOWN);
+    return () => shown?.() ?? true;
+  }
 </script>
 
 <script lang="ts">
@@ -59,8 +65,8 @@
     footer = undefined,
   }: Props = $props();
 
-  const hostShown = getContext<(() => boolean) | undefined>(MODAL_HOST_SHOWN);
-  const open = $derived(requestedOpen && (hostShown?.() ?? true));
+  const hostShown = modalHostShown();
+  const open = $derived(requestedOpen && hostShown());
 
   let bodyEl: HTMLElement | null = $state(null);
   let footEl: HTMLElement | null = $state(null);

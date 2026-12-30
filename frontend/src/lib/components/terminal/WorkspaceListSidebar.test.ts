@@ -3343,7 +3343,9 @@ describe("WorkspaceListSidebar", () => {
     );
     const force = await screen.findByRole("dialog", { name: "Force delete workspace?" });
     expect(force.textContent).toContain("site · /work/site · feature");
-    await fireEvent.click(within(force).getByRole("button", { name: "Force delete workspace" }));
+    const forceDelete = within(force).getByRole<HTMLButtonElement>("button", { name: "Force delete workspace" });
+    await waitFor(() => expect(forceDelete.disabled).toBe(false));
+    await fireEvent.click(forceDelete);
     await waitFor(() =>
       expect(getFlashes().map((flash) => flash.message)).toContain("site · /work/site · feature: delete failed"),
     );
@@ -4159,7 +4161,9 @@ describe("WorkspaceListSidebar", () => {
     const forceDialog = await screen.findByRole("dialog", { name: "Force delete workspace?" });
     expect(forceDialog.textContent).toContain('Delete workspace "kenn-io/agentsview #2 Most recently active"?');
     expect(forceDialog.textContent).toContain("worktree has uncommitted changes: a.txt");
-    await fireEvent.click(within(forceDialog).getByRole("button", { name: "Force delete workspace" }));
+    const forceDelete = within(forceDialog).getByRole<HTMLButtonElement>("button", { name: "Force delete workspace" });
+    await waitFor(() => expect(forceDelete.disabled).toBe(false));
+    await fireEvent.click(forceDelete);
     await waitFor(() => expect(pending.has("ws-mid:force")).toBe(true));
     pending.get("ws-mid:force")!(204);
     await waitFor(() => expect(screen.queryByText("Most recently active")).toBeNull());

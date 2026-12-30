@@ -1,16 +1,18 @@
 <script lang="ts">
-  import type { Snippet } from "svelte";
-  import DialogButton from "./DialogButton.svelte";
-  import Modal from "./Modal.svelte";
+  import { ConfirmDialog } from "@kenn-io/kit-ui";
+  import { untrack, type Snippet } from "svelte";
+  import { pushModalFrame } from "../../stores/keyboard/modal-stack.svelte.js";
+  import { modalHostShown } from "./Modal.svelte";
 
-  // Shared confirmation dialog for simple cancel/confirm flows. Use this
-  // instead of rebuilding modal body copy, footer buttons, or destructive
-  // button treatment in feature components.
+  // kit-ui's ConfirmDialog on this app's keyboard modal stack. It leaves with a
+  // hidden page, as the shared Modal does.
   interface Props {
     open: boolean;
     title: string;
     message: string;
     hint?: string | undefined;
+    /** Why the last attempt failed. */
+    error?: string | undefined;
     confirmLabel: string;
     pendingLabel?: string | undefined;
     busy?: boolean;
@@ -26,10 +28,11 @@
   }
 
   let {
-    open,
+    open: requestedOpen,
     title,
     message,
     hint = undefined,
+    error = undefined,
     confirmLabel,
     pendingLabel = undefined,
     busy = false,
@@ -42,58 +45,28 @@
     children = undefined,
   }: Props = $props();
 
-  let cancelButton: ReturnType<typeof DialogButton> | undefined = $state();
+  const hostShown = modalHostShown();
+  const open = $derived(requestedOpen && hostShown());
 
-  export function focusCancel(): void {
-    cancelButton?.focus();
-  }
-
-  function closeDialog(): void {
-    if (busy) return;
-    onCancel();
-  }
+  $effect(() => {
+    if (!open) return;
+    return untrack(() => pushModalFrame(frameId ?? "confirm-dialog", []));
+  });
 </script>
 
-<Modal {open} {title} onClose={closeDialog} {width} {frameId}>
-  <div class="confirm-content">
-    <p class="confirm-message">{message}</p>
-    {@render children?.()}
-    {#if hint}
-      <p class="confirm-hint">{hint}</p>
-    {/if}
-  </div>
-
-  {#snippet footer()}
-    <DialogButton bind:this={cancelButton} disabled={busy} onclick={onCancel}>
-      Cancel
-    </DialogButton>
-    <DialogButton
-      tone={tone}
-      disabled={busy || confirmDisabled}
-      onclick={onConfirm}
-    >
-      {busy && pendingLabel ? pendingLabel : confirmLabel}
-    </DialogButton>
-  {/snippet}
-</Modal>
-
-<style>
-  .confirm-content {
-    display: grid;
-    gap: var(--space-4);
-  }
-
-  .confirm-message {
-    margin: 0;
-    color: var(--text-primary);
-    font-size: var(--font-size-md);
-    line-height: 1.45;
-  }
-
-  .confirm-hint {
-    margin: 0;
-    color: var(--text-muted);
-    font-size: var(--font-size-sm);
-    line-height: 1.45;
-  }
-</style>
+<ConfirmDialog
+  {open}
+  {title}
+  {message}
+  {hint}
+  {error}
+  {confirmLabel}
+  busyLabel={pendingLabel}
+  {busy}
+  {confirmDisabled}
+  tone={tone === "danger" ? "danger" : "info"}
+  maxWidth={`min(${width}px, calc(100vw - 40px))`}
+  onconfirm={onConfirm}
+  oncancel={onCancel}
+  {...children ? { children } : {}}
+/>

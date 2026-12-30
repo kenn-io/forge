@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { autoReposition, Button, dismissable, floatingPopoverStyle, overlayScrollbars } from "@kenn-io/kit-ui";
+  import { Button, overlayScrollbars, Popover } from "@kenn-io/kit-ui";
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import GitCommitHorizontalIcon from "@lucide/svelte/icons/git-commit-horizontal";
   import { getStores } from "../../context.js";
@@ -17,9 +17,9 @@
   const { diff: diffStore } = getStores();
 
   let open = $state(false);
-  let pickerRef = $state<HTMLDivElement>();
   let menuEl = $state<HTMLDivElement>();
-  let menuStyle = $state("");
+  let windowWidth = $state(window.innerWidth);
+  const narrow = $derived(windowWidth <= 760);
 
   const commits = $derived(diffStore.getCommits());
   const commitsLoading = $derived(diffStore.isCommitsLoading());
@@ -30,42 +30,6 @@
   $effect(() => {
     if (disabled) open = false;
   });
-
-  // The menu is fixed-positioned so a clipping ancestor (the phone Files
-  // view hides overflow) cannot cut it off, and clamped to the viewport.
-  $effect(() => {
-    if (!open || !menuEl) return;
-    positionMenu();
-    return autoReposition(() => [menuEl, pickerRef], positionMenu);
-  });
-
-  function positionMenu(): void {
-    if (!pickerRef || !menuEl) return;
-    const narrow = window.innerWidth <= 760;
-    menuStyle = floatingPopoverStyle({
-      trigger: pickerRef.getBoundingClientRect(),
-      viewportWidth: window.innerWidth,
-      viewportHeight: window.innerHeight,
-      popoverHeight: menuEl.offsetHeight,
-      align: narrow ? "start" : "end",
-      edgeGap: 8,
-      triggerGap: 4,
-      maxWidth: narrow ? 360 : 520,
-      constrainWidth: true,
-    });
-  }
-
-  function toggle(): void {
-    if (disabled) return;
-    open = !open;
-    if (open) {
-      void diffStore.loadCommits();
-    }
-  }
-
-  function close(): void {
-    open = false;
-  }
 
   function isActive(sha: string): boolean {
     if (scope.kind === "commit") return scope.sha === sha;
@@ -85,42 +49,45 @@
       diffStore.selectCommit(sha);
     }
   }
-
-  $effect(() => {
-    if (!open) return;
-    return dismissable({
-      owners: () => [pickerRef],
-      dismiss: close,
-      escapeFocus: () => pickerRef?.querySelector("button"),
-    });
-  });
 </script>
 
-<div
-  class={["diff-scope-picker", compact && "diff-scope-picker--compact"]}
-  bind:this={pickerRef}
->
-  <Button
-    class="diff-scope-picker__trigger"
-    size="sm"
-    ariaLabel={`Select commit range: ${scopeLabel}`}
-    ariaExpanded={open}
-    title="Commits"
-    disabled={disabled}
-    onclick={toggle}
-  >
-    <GitCommitHorizontalIcon size={14} strokeWidth={1.8} aria-hidden="true" />
-    <DiffScopeLabel {scope} />
-    <ChevronDownIcon
-      class="diff-scope-picker__chevron"
-      size={12}
-      strokeWidth={2}
-      aria-hidden="true"
-    />
-  </Button>
+<svelte:window bind:innerWidth={windowWidth} />
 
-  {#if open}
-    <div class="diff-scope-picker__menu" bind:this={menuEl} style={menuStyle}>
+<div class={["diff-scope-picker", compact && "diff-scope-picker--compact"]}>
+  <!-- Fixed in the viewport, so a clipping ancestor (the phone Files view
+       hides overflow) cannot cut it off. -->
+  <Popover
+    bind:open
+    ariaLabel="Commit range"
+    align={narrow ? "start" : "end"}
+    padding="none"
+    width={narrow ? "360px" : "520px"}
+    maxWidth="calc(100vw - 16px)"
+    class="diff-scope-picker__menu"
+    onopenchange={(next) => {
+      if (next) void diffStore.loadCommits();
+    }}
+  >
+    {#snippet trigger({ toggle })}
+      <Button
+        class="diff-scope-picker__trigger"
+        size="sm"
+        ariaLabel={`Select commit range: ${scopeLabel}`}
+        title="Commits"
+        {disabled}
+        onclick={toggle}
+      >
+        <GitCommitHorizontalIcon size={14} strokeWidth={1.8} aria-hidden="true" />
+        <DiffScopeLabel {scope} />
+        <ChevronDownIcon
+          class="diff-scope-picker__chevron"
+          size={12}
+          strokeWidth={2}
+          aria-hidden="true"
+        />
+      </Button>
+    {/snippet}
+    <div class="diff-scope-picker__body" bind:this={menuEl}>
       <div class="diff-scope-picker__menu-header">
         <span>Commit range</span>
         {#if scope.kind !== "head"}
@@ -159,12 +126,11 @@
         <div class="diff-scope-picker__state">No commits</div>
       {/if}
     </div>
-  {/if}
+  </Popover>
 </div>
 
 <style>
   .diff-scope-picker {
-    position: relative;
     min-width: 0;
     flex-shrink: 0;
   }
@@ -194,15 +160,19 @@
     overflow: hidden;
   }
 
-  .diff-scope-picker__menu {
-    position: fixed;
-    z-index: var(--z-popover);
-    max-height: min(460px, 70vh);
+  /* The list scrolls under the header, not the whole panel. */
+  .diff-scope-picker :global(.diff-scope-picker__menu) {
+    display: flex;
+    max-height: min(460px, var(--kit-popover-max-height, 70vh));
     overflow: hidden;
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-sm);
-    background: var(--bg-surface);
-    box-shadow: var(--shadow-md);
+  }
+
+  .diff-scope-picker__body {
+    position: relative;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
   }
 
   .diff-scope-picker__menu-header {
@@ -231,6 +201,7 @@
     display: grid;
     grid-template-columns: max-content max-content minmax(0, 1fr) max-content max-content max-content;
     column-gap: var(--space-3);
+    min-height: 0;
     max-height: 390px;
     overflow-y: auto;
     padding: 3px 0;

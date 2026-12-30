@@ -545,6 +545,7 @@
       const row = rows[highlightIndex - fixedRowCount];
       if (row) toggleRowSelect(row);
     } else if (e.key === "Escape") {
+      e.preventDefault();
       closeDropdown();
     }
   }

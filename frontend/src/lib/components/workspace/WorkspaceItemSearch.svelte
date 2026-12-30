@@ -184,6 +184,7 @@
 </script>
 
 {#if !disabled}
+  <!-- kit-ui-check-ignore: opens beside a trigger that another component renders -->
   <div class="item-search-popover kit-popover-card" role="dialog" aria-label="Search PRs and issues" {@attach mountSearchPopover}>
     <!-- kit-ui-check-ignore: this toolbar popover needs an icon trigger and an immediately focused search input, which Typeahead does not expose -->
     <SearchInput role="combobox"

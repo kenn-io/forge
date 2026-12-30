@@ -695,7 +695,10 @@ describe("DocsWorkspace", () => {
     const dialog = within(await screen.findByRole("dialog", { name }));
     if (input) await fireEvent.input(dialog.getByRole("textbox"), { target: { value: input } });
     await fireEvent.click(dialog.getByRole("button", { name: submit }));
-    await waitFor(() => expect(dialog.getByRole("button", { name: "Cancel" }).hasAttribute("disabled")).toBe(true));
+    await waitFor(() => {
+      const cancel = dialog.getByRole<HTMLButtonElement>("button", { name: "Cancel" });
+      expect(cancel.disabled || cancel.ariaDisabled === "true").toBe(true);
+    });
 
     await fireEvent.keyDown(document.body, { key: "Escape" });
     expect(screen.queryByRole("dialog", { name })).not.toBeNull();

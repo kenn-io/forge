@@ -193,6 +193,7 @@
     </IconButton>
   </span>
   {#if open}
+    <!-- kit-ui-check-ignore: a combobox picker whose trigger announces its listbox, not a dialog -->
     <div class="file-jump-menu" bind:this={menuEl} style={menuStyle} role="dialog" aria-label="Jump to file">
       <Card level="default" padding="none" class="file-jump-menu-card">
         <div class="file-jump-search">

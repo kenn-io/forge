@@ -1,11 +1,9 @@
 <script lang="ts">
-  import { dismissable, overlayScrollbars, StatusDot, type StatusDotStatus } from "@kenn-io/kit-ui";
+  import { Popover, StatusDot, type StatusDotStatus } from "@kenn-io/kit-ui";
   import type { RelayActivity, RelayEndpointStatus, RelayStatus } from "../../api/generated/models/index.js";
   import { localDateTimeLabel } from "../../utils/time.js";
 
   let { status }: { status: RelayStatus } = $props();
-  let open = $state(false);
-  let wrapper: HTMLDivElement | undefined = $state();
 
   let endpoints = $derived(status.endpoints ?? []);
   let multi = $derived(endpoints.length > 1);
@@ -29,15 +27,6 @@
     if (status.incompatible) return "Relay incompatible";
     if (partiallyConnected) return `Relays (${connectedCount}/${endpoints.length})`;
     return multi ? "Relays" : "Relay";
-  });
-
-  $effect(() => {
-    if (!open) return;
-    return dismissable({
-      owners: () => [wrapper],
-      dismiss: () => { open = false; },
-      escapeFocus: () => wrapper?.querySelector("button"),
-    });
   });
 
   function activityLabel(event: RelayActivity): string {
@@ -69,20 +58,14 @@
   }
 </script>
 
-<div class="relay-wrapper" bind:this={wrapper}>
-  <button
-    type="button"
-    class="relay-button"
-    aria-label="Show relay activity"
-    aria-haspopup="dialog"
-    aria-expanded={open}
-    onclick={() => { open = !open; }}
-  >
-    <StatusDot status={buttonDotStatus} label={buttonDotLabel} size={5} />
-    {buttonText}
-  </button>
-  {#if open}
-    <div class="relay-popover kit-popover-card" role="dialog" aria-label="Recent relay activity" {@attach overlayScrollbars({ axis: "y" })}>
+<Popover ariaLabel="Recent relay activity" align="end" placement="above" padding="none" width="300px" maxWidth="calc(100vw - 16px)" class="relay-popover">
+  {#snippet trigger({ toggle })}
+    <button type="button" class="relay-button" aria-label="Show relay activity" onclick={toggle}>
+      <StatusDot status={buttonDotStatus} label={buttonDotLabel} size={5} />
+      {buttonText}
+    </button>
+  {/snippet}
+    <div class="relay-details">
       <h2>Recent relay activity</h2>
       {#if status.incompatible}
         <p class="relay-error" role="alert">Forge cannot read the relay's message format. Ask the relay administrator to check that Forge and the relay run compatible versions. Normal syncing continues.</p>
@@ -128,13 +111,9 @@
       {/if}
       <p>Changes received by this Forge since startup. Refreshes may wait for API quota.</p>
     </div>
-  {/if}
-</div>
+</Popover>
 
 <style>
-  .relay-wrapper {
-    position: relative;
-  }
   .relay-button {
     display: flex;
     align-items: center;
@@ -150,19 +129,13 @@
   .relay-button:hover {
     background: var(--bg-hover);
   }
-  .relay-popover {
-    position: absolute;
-    right: 0;
-    bottom: calc(100% + 4px);
-    width: 300px;
-    max-width: calc(100vw - var(--space-4));
-    max-height: 360px;
-    overflow-y: auto;
+  :global(.kit-popover.kit-popover-card.relay-popover) {
+    max-height: min(360px, var(--kit-popover-max-height, 80vh));
+  }
+  .relay-details {
     padding: var(--space-5);
-    z-index: var(--z-popover);
     font-size: var(--font-size-xs);
     white-space: normal;
-    overflow-wrap: anywhere;
   }
   h2 {
     margin: 0;

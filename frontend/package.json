@@ -29,7 +29,7 @@
     "@codemirror/view": "^6.43.0",
     "@effect/platform-browser": "4.1.1",
     "@kenn-io/kata-ui": "github:kenn-io/kata#v0.28.0",
-    "@kenn-io/kit-ui": "github:kenn-io/kit-ui#6fe09e119669724d5ad79b4a5f9f84f727e77b70",
+    "@kenn-io/kit-ui": "github:kenn-io/kit-ui#628e5d745bdd1f5962757c7dc69aafe70f64d53f",
     "@lucide/svelte": "1.66.0",
     "@modelcontextprotocol/ext-apps": "2.0.4",
     "@pierre/diffs": "1.6.2",

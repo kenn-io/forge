@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { autoReposition, Button, floatingPopoverStyle, overlayScrollbars } from "@kenn-io/kit-ui";
+  import { autoReposition, Button, dismissable, floatingPopoverStyle, overlayScrollbars } from "@kenn-io/kit-ui";
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import GitCommitHorizontalIcon from "@lucide/svelte/icons/git-commit-horizontal";
   import { getStores } from "../../context.js";
@@ -86,19 +86,15 @@
     }
   }
 
-  function handleDocumentClick(event: MouseEvent): void {
+  $effect(() => {
     if (!open) return;
-    const target = event.target;
-    if (target instanceof Node && pickerRef?.contains(target)) return;
-    close();
-  }
-
-  function handleDocumentKeydown(event: KeyboardEvent): void {
-    if (event.key === "Escape") close();
-  }
+    return dismissable({
+      owners: () => [pickerRef],
+      dismiss: close,
+      escapeFocus: () => pickerRef?.querySelector("button"),
+    });
+  });
 </script>
-
-<svelte:document onclick={handleDocumentClick} onkeydown={handleDocumentKeydown} />
 
 <div
   class={["diff-scope-picker", compact && "diff-scope-picker--compact"]}

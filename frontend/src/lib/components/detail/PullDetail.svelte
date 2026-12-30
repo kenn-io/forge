@@ -83,7 +83,7 @@
     type MergeDialogContent,
     type MergeWarningEntry,
   } from "./merge-policy.js";
-  import { AdaptiveActionGrid, FitStages, copyToClipboard, formatRelativeTime, isComposingKey } from "@kenn-io/kit-ui";
+  import { AdaptiveActionGrid, FitStages, copyToClipboard, dismissable, formatRelativeTime, isComposingKey } from "@kenn-io/kit-ui";
   import EventTimeline from "./EventTimeline.svelte";
   import CollapsibleDescription from "./CollapsibleDescription.svelte";
   import ExternalContextCards from "./ExternalContextCards.svelte";
@@ -2321,11 +2321,22 @@
     return `https://${host}/${login}.png?size=40`;
   }
 
-  function onActionMenuKeydown(e: KeyboardEvent): void {
-    if (actionMenuOpen && e.key === "Escape") {
-      actionMenuOpen = false;
+  $effect(() => {
+    if (!actionMenuOpen) return;
+    // An open menu that is not on screen would take the next Escape unseen: this
+    // detail stays mounted behind the Files tab, and a merge removes the actions.
+    if (!visible || !showActionSurface) {
+      closeActionMenu();
+      return;
     }
-  }
+    // The phone menu is a modal, which dismisses itself.
+    if (phoneModals) return;
+    return dismissable({
+      owners: () => [actionMenuWrapEl, workflowActionControlEl],
+      dismiss: closeActionMenu,
+      escapeFocus: () => actionMenuTriggerEl,
+    });
+  });
 
   function isLabelPickerControlTarget(target: Node): boolean {
     if (!(target instanceof Element)) return false;
@@ -2338,11 +2349,6 @@
   function onDocumentMousedown(e: MouseEvent): void {
     if (pressedInPhoneModal(e.target)) return;
     const target = e.target as Node;
-    if (actionMenuOpen
-      && !actionMenuWrapEl?.contains(target)
-      && !workflowActionControlEl?.contains(target)) {
-      closeActionMenu();
-    }
     if (labelPickerOpen) {
       if (
         !labelPickerPopover?.contains(target)
@@ -2849,7 +2855,6 @@
   });
 </script>
 
-<svelte:window onkeydown={onActionMenuKeydown} />
 <svelte:document onmousedown={onDocumentMousedown} />
 
 {#snippet retryButton()}

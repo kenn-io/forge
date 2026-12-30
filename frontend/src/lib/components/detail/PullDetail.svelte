@@ -4,7 +4,7 @@
 
 <script lang="ts">
   import AddRepositoryAction from "./AddRepositoryAction.svelte";
-  import { prDraftKey, readPRDraft, writePRDraft, takePRDraft, isSendingPRDraft, sendPRDraft, readPRDraftBase } from "../../stores/pr-drafts.svelte.js";
+  import { prDraftKey, readPRDraft, writePRDraft, takePRDraft, closePRDraft, isPRDraftClosed, isSendingPRDraft, sendPRDraft, readPRDraftBase } from "../../stores/pr-drafts.svelte.js";
   import RepoPrivateIcon from "../shared/RepoPrivateIcon.svelte";
   import { getCommentNavigation, type RoutableItemRef } from "../../stores/router.svelte.js";
   import { openAfterAdd } from "./open-after-add.js";
@@ -874,6 +874,7 @@
     editingBody = false;
     savingTitle = false;
     savingBody = false;
+    confirmDiscard = null;
     stateSubmitting = null;
     titleDraft = "";
     bodyDraft = "";
@@ -888,7 +889,8 @@
   });
 
   // Reopen each editor for its unsent edit when a PR is selected, its repository
-  // key resolves after load, or its stored draft changes.
+  // key resolves after load, or its stored draft changes. A draft the user closed
+  // waits for Edit.
   const titleDraftKey = $derived(prDraftKey(mutationRef, number, "title"));
   const bodyDraftKey = $derived(prDraftKey(mutationRef, number, "body"));
   const storedTitle = $derived(readTitleDraft(titleDraftKey));
@@ -898,8 +900,9 @@
     const key = titleDraftKey;
     const stored = storedTitle;
     // Watch a pending send only while the editor is closed, so finishing one reopens it.
-    if (stored === undefined || untrack(() => editingTitle) || isSendingPRDraft(key)) return;
+    if (stored === undefined || untrack(() => editingTitle) || isSendingPRDraft(key) || isPRDraftClosed(key)) return;
     titleDraft = stored;
+    titleOrigin = stored;
     editingTitle = true;
   });
 
@@ -907,7 +910,7 @@
     const key = bodyDraftKey;
     const stored = storedBody;
     // Watch a pending send only while the editor is closed, so finishing one reopens it.
-    if (stored === undefined || untrack(() => editingBody) || isSendingPRDraft(key)) return;
+    if (stored === undefined || untrack(() => editingBody) || isSendingPRDraft(key) || isPRDraftClosed(key)) return;
     untrack(() => loadBodyDraft(stored, readPRDraftBase(key)));
     editingBody = true;
   });
@@ -950,6 +953,10 @@
   // Title editing
   let editingTitle = $state(false);
   let titleDraft = $state("");
+  // The title the editor opened with.
+  let titleOrigin = "";
+  // The editor whose text Cancel cannot keep, while the user decides.
+  let confirmDiscard = $state<"title" | "body" | null>(null);
   let savingTitle = $state(false);
   const titleSending = $derived(isSendingPRDraft(prDraftKey(mutationRef, number, "title")));
   const bodySending = $derived(isSendingPRDraft(prDraftKey(mutationRef, number, "body")));
@@ -987,13 +994,38 @@
     const mr = currentPR();
     if (!mr) return;
     titleDraft = readTitleDraft(prDraftKey(mutationRef, number, "title")) ?? mr.Title;
+    titleOrigin = titleDraft;
     editingTitle = true;
   }
 
+  // Typed text is stored as it is typed, unless the repository's identity is
+  // unknown or another tab has since stored its own.
   function cancelEditTitle(): void {
-    takePRDraft(prDraftKey(mutationRef, number, "title"));
+    const key = titleDraftKey;
+    if (titleDraft !== titleOrigin && titleDraft !== storedTitle) {
+      confirmDiscard = "title";
+      return;
+    }
+    if (storedTitle === currentPR()?.Title) takePRDraft(key);
+    else closePRDraft(key);
+    closeTitleEditor();
+  }
+
+  function discardTitle(): void {
+    // Different stored text is another tab's.
+    if (storedTitle === titleDraft) takePRDraft(titleDraftKey);
+    closeTitleEditor();
+  }
+
+  function closeTitleEditor(): void {
     editingTitle = false;
     titleDraft = "";
+  }
+
+  function discardUnkept(): void {
+    if (confirmDiscard === "title") closeTitleEditor();
+    else closeBodyEditor();
+    confirmDiscard = null;
   }
 
   function handleStarClick(): void {
@@ -1044,6 +1076,7 @@
       e.preventDefault();
       saveTitle();
     } else if (e.key === "Escape") {
+      e.preventDefault();
       cancelEditTitle();
     }
   }
@@ -1080,7 +1113,23 @@
   }
 
   function cancelEditBody(): void {
-    takePRDraft(prDraftKey(mutationRef, number, "body"));
+    const key = bodyDraftKey;
+    if (bodyDraft !== bodyOrigin && bodyDraft !== storedBody) {
+      confirmDiscard = "body";
+      return;
+    }
+    // "Show latest" also stores text nobody has changed.
+    if (storedBody === currentPR()?.Body || storedBody === readPRDraftBase(key)) takePRDraft(key);
+    else closePRDraft(key);
+    closeBodyEditor();
+  }
+
+  function discardBody(): void {
+    if (storedBody === bodyDraft) takePRDraft(bodyDraftKey);
+    closeBodyEditor();
+  }
+
+  function closeBodyEditor(): void {
     editingBody = false;
     bodyDraft = "";
   }
@@ -1151,6 +1200,7 @@
   function onBodyKeydown(e: KeyboardEvent): void {
     if (isComposingKey(e)) return;
     if (e.key === "Escape") {
+      e.preventDefault();
       cancelEditBody();
     }
   }
@@ -2852,6 +2902,17 @@
 <svelte:window onkeydown={onActionMenuKeydown} />
 <svelte:document onmousedown={onDocumentMousedown} />
 
+<ConfirmDialog
+  open={confirmDiscard !== null}
+  title={confirmDiscard === "title" ? "Discard title edit?" : "Discard description edit?"}
+  message="This text can't be kept as a draft."
+  confirmLabel="Discard"
+  tone="danger"
+  frameId="discard-pr-edit"
+  onCancel={() => { confirmDiscard = null; }}
+  onConfirm={discardUnkept}
+/>
+
 {#snippet retryButton()}
   <Button size="sm" onclick={retryDetailLoad}>Retry</Button>
 {/snippet}
@@ -3040,6 +3101,9 @@
             >
               Cancel
             </button>
+            {#if storedTitle !== undefined}
+              <button class="title-edit-cancel" onclick={discardTitle} disabled={savingTitle}>Discard</button>
+            {/if}
           </div>
         {:else if capabilities.state_mutation}
           <div class="title-line">
@@ -4340,6 +4404,9 @@
               >
                 Cancel
               </button>
+              {#if storedBody !== undefined}
+                <button class="title-edit-cancel" onclick={discardBody} disabled={savingBody}>Discard</button>
+              {/if}
             </div>
           </div>
         {:else if pr.Body}

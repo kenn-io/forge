@@ -11,6 +11,7 @@
   import Trash2 from "@lucide/svelte/icons/trash-2";
   import Upload from "@lucide/svelte/icons/upload";
   import { Effect, Option } from "effect";
+  import { discardDocsDraft, moveDocsDraft, readDocsDraft, writeDocsDraft } from "../../stores/docs-drafts.svelte.js";
   import { showFlash } from "../../stores/flash.svelte.js";
   import type { DocsRoute } from "../../api/docs/route.js";
   import {
@@ -40,6 +41,7 @@
   import DocMarkdownView, { type DocMarkdownState, type HeadingEntry } from "./DocMarkdownView.svelte";
   import DocOutline from "./DocOutline.svelte";
   import FolderTree from "./FolderTree.svelte";
+  import ConfirmDialog from "../shared/ConfirmDialog.svelte";
   import Modal, { setModalHostShown } from "../shared/Modal.svelte";
   import AddFolderDialog from "./AddFolderDialog.svelte";
   import { buildIssueCompletionSource } from "./issueCompletion";
@@ -197,6 +199,9 @@
   let editorLoading = $state(false);
   let editorLoadError: string | null = $state(null);
   let editorDraft = $state<string>("");
+  // The kept draft this edit opened with. Different stored text is another tab's.
+  let openedDraft: string | undefined;
+  let confirmDiscard = $state(false);
   let saving = $state(false);
   let saveError: string | null = $state(null);
   // Captured at beginEdit; saveEdit writes the buffer to this (folder,
@@ -873,8 +878,16 @@
     loadEditor(() => {
       if (!DocMarkdownEditor || pulling || !editReady || docContent === null) return;
       if (route.folder !== folderID || route.doc !== docPath) return;
-      editorDraft = docContent;
+      const draft = readDocsDraft(folderID, docPath);
+      openedDraft = draft?.text;
+      editorDraft = draft?.text ?? docContent;
       saveError = null;
+      if (draft && draft.text !== docContent && draft.digest !== docDigest) {
+        // Saving with the draft's own digest lets the server refuse to replace the newer file.
+        docFile = null;
+        docDigest = draft.digest;
+        saveError = "The file changed after this draft was written. Copy your text, then Discard.";
+      }
       editing = true;
       editTarget = { folder: folderID, doc: docPath };
     });
@@ -883,10 +896,32 @@
   function cancelEdit() {
     // Escape reaches here even while the Cancel button is disabled.
     if (saving) return;
-    if (editorDirty) {
-      const ok = confirm("Discard unsaved changes?");
-      if (!ok) return;
+    if (!editorDirty || !editTarget) {
+      discardEdit();
+      return;
     }
+    const stored = readDocsDraft(editTarget.folder, editTarget.doc)?.text;
+    if (stored !== undefined && stored !== openedDraft && stored !== editorDraft) {
+      confirmDiscard = true;
+      return;
+    }
+    writeDocsDraft(editTarget.folder, editTarget.doc, { text: editorDraft, digest: docDigest });
+    closeEditor();
+  }
+
+  function discardEdit(): void {
+    forgetOpenedDraft();
+    closeEditor();
+  }
+
+  function forgetOpenedDraft(): void {
+    if (!editTarget || openedDraft === undefined) return;
+    const { folder, doc } = editTarget;
+    if (readDocsDraft(folder, doc)?.text === openedDraft) discardDocsDraft(folder, doc);
+  }
+
+  function closeEditor(): void {
+    confirmDiscard = false;
     if (docContent === null && editTarget && !editHeld) loadDoc(editTarget.folder, editTarget.doc);
     editing = false;
     saveError = null;
@@ -950,7 +985,7 @@
           // whose response was lost, so the message names no cause.
           if (failure instanceof DocsRequestError && failure.code === "conflict") {
             docFile = null;
-            saveError = "Not saved: file on disk differs or is gone. Copy your text, then Cancel.";
+            saveError = "Not saved: file on disk differs or is gone. Copy your text, then Discard.";
             return;
           }
           const message = describeFileError(failure, "Failed to save");
@@ -966,6 +1001,7 @@
           }
           docFile = outcome.snapshot;
           docDigest = outcome.snapshot.digest;
+          forgetOpenedDraft();
           editing = false;
           editTarget = null;
         },
@@ -981,6 +1017,7 @@
   // undoes it.
   $effect(() => {
     if (!editHeld || editorDirty) return;
+    forgetOpenedDraft();
     editing = false;
     saveError = null;
     editTarget = null;
@@ -1192,6 +1229,7 @@
         },
         onSuccess: (reconciliation) => {
           applyTreeReconciliation(folderID, reconciliation);
+          moveDocsDraft(folderID, from, to);
           showReplacedFile(folderID, to);
           if (route.folder === folderID && route.doc === from) {
             changeRoute({ mode: "docs", folder: folderID, doc: to }, { replace: true });
@@ -1261,6 +1299,7 @@
         onSuccess: (reconciliation) => {
           applyTreeReconciliation(folderID, reconciliation);
           renameTarget = null;
+          moveDocsDraft(folderID, docPath, newPath);
           showReplacedFile(folderID, newPath);
           if (route.folder === folderID && route.doc === docPath) {
             changeRoute({ mode: "docs", folder: folderID, doc: newPath }, { replace: true });
@@ -1748,6 +1787,9 @@
                 onclick={cancelEdit}
                 disabled={saving}
               >Cancel</button>
+              {#if editorDirty}
+                <button type="button" class="toolbar-btn" onclick={discardEdit} disabled={saving}>Discard</button>
+              {/if}
               <button
                 type="button"
                 class="toolbar-btn primary"
@@ -1859,6 +1901,16 @@
     {/if}
   </section>
 </div>
+
+<ConfirmDialog
+  open={confirmDiscard}
+  title="Discard unsaved changes?"
+  message="Another tab already kept a draft of this note, so this text can't be kept."
+  confirmLabel="Discard"
+  tone="danger"
+  onCancel={() => (confirmDiscard = false)}
+  onConfirm={discardEdit}
+/>
 
 <Modal
   open={newFileOpen}

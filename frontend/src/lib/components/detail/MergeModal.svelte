@@ -516,15 +516,16 @@
           {stackLandingCount ? "the stack" : "it"}{mergeQueue ? " to the merge queue" : ""} once
           {stackLandingCount ? "every included pull request passes CI" : "CI passes"}, and stops waiting if it restarts.
         {:else if provider === "github" && !sendsBypass && mergeQueue}
-          Checks are pending or not read yet. If GitHub accepts auto-merge for this pull request, GitHub adds it to the merge queue
-          once the branch's required checks and reviews pass; otherwise Forge adds it only if the checks that are
-          pending now pass.
+          Checks are pending or not read yet. If GitHub accepts auto-merge for this pull request, GitHub adds it to the
+          merge queue once the branch's required checks and reviews pass; otherwise Forge adds it only if the checks
+          that are pending now pass.
         {:else if provider === "github" && !sendsBypass}
-          Checks are pending or not read yet. If GitHub accepts auto-merge for this pull request, GitHub merges it once the branch's
-          required checks and reviews pass; otherwise Forge merges it only if the checks that are pending now pass.
+          Checks are pending or not read yet. If GitHub accepts auto-merge for this pull request, GitHub merges it once
+          the branch's required checks and reviews pass; otherwise Forge merges it only if the checks that are pending
+          now pass.
         {:else if mergeQueue}
-          Checks are pending or not read yet. This adds the pull request to the merge queue only if the checks that are pending now
-          pass.
+          Checks are pending or not read yet. This adds the pull request to the merge queue only if the checks that are
+          pending now pass.
         {:else}
           Checks are pending or not read yet. This will merge only if the checks that are pending now pass.
         {/if}

@@ -3,6 +3,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { Effect } from "effect";
 import { makeAppRuntime } from "../../app/runtime";
+import { discardDocsDraft, readDocsDraft, writeDocsDraft } from "../../stores/docs-drafts.svelte.js";
+import { dismissFlash, getFlashes } from "../../stores/flash.svelte.js";
 import DocsWorkspace from "./DocsWorkspaceTestHarness.svelte";
 import { createMockDocsBackend } from "./docsTestBackend";
 import { renderDocsMarkdown } from "../../api/docs/markdown";
@@ -702,6 +704,32 @@ describe("DocsWorkspace", () => {
 
     await fireEvent.keyDown(document.body, { key: "Escape" });
     expect(screen.queryByRole("dialog", { name })).not.toBeNull();
+  });
+
+  test("renaming a note explains once how to recover a draft when storage is full", async () => {
+    for (const flash of getFlashes()) dismissFlash(flash.id);
+    const draft = { text: "unsaved", digest: "original" };
+    writeDocsDraft("notes", "README.md", draft);
+    const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Storage full", "QuotaExceededError");
+    });
+    try {
+      const { onRouteChange } = renderWorkspace({ folder: "notes", doc: "README.md" });
+      await fireEvent.click(await screen.findByRole("button", { name: "File actions" }));
+      await fireEvent.click(await screen.findByRole("menuitem", { name: "Rename…" }));
+      const dialog = within(await screen.findByRole("dialog", { name: "Rename file" }));
+      await fireEvent.input(dialog.getByRole("textbox"), { target: { value: "new.md" } });
+      await fireEvent.click(dialog.getByRole("button", { name: "Rename" }));
+      await waitFor(() => expect(onRouteChange).toHaveBeenCalled());
+      expect(readDocsDraft("notes", "README.md")).toEqual(draft);
+      expect(getFlashes().map((flash) => flash.message)).toEqual([
+        "Your draft stayed under README.md. Rename new.md back to README.md to edit it.",
+      ]);
+    } finally {
+      full.mockRestore();
+      discardDocsDraft("notes", "README.md");
+      for (const flash of getFlashes()) dismissFlash(flash.id);
+    }
   });
 
   test("renaming the active folder updates the selector", async () => {

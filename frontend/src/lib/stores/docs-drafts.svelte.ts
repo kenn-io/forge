@@ -31,6 +31,6 @@ export function discardDocsDraft(folder: string, doc: string): void {
   drafts.discard(draftKey(folder, doc));
 }
 
-export function moveDocsDraft(folder: string, from: string, to: string): void {
-  drafts.move(draftKey(folder, from), draftKey(folder, to));
+export function moveDocsDraft(folder: string, from: string, to: string): boolean {
+  return drafts.move(draftKey(folder, from), draftKey(folder, to));
 }

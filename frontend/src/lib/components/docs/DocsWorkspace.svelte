@@ -1166,6 +1166,12 @@
     );
   }
 
+  function moveRenamedDraft(folderID: string, from: string, to: string): void {
+    if (!moveDocsDraft(folderID, from, to) && readDocsDraft(folderID, from)) {
+      showFlash(`Your draft stayed under ${from}. Rename ${to} back to ${from} to edit it.`, { tone: "warning" });
+    }
+  }
+
   // Right-click → Rename in the file tree resolves here. The from/to
   // paths come straight from @pierre/trees' inline rename input, so
   // they're already scoped to the active folder and may target any
@@ -1196,7 +1202,7 @@
               requestedAPI.renameFile(folderID, from, to, signal),
             ).pipe(
               // The file has moved, even if reading the tree back fails.
-              Effect.tap(() => Effect.sync(() => moveDocsDraft(folderID, from, to))),
+              Effect.tap(() => Effect.sync(() => moveRenamedDraft(folderID, from, to))),
             ),
             readTree(folderID, requestedAPI, docsMutationOwner),
             (snapshot) => {
@@ -1204,6 +1210,7 @@
               return paths.includes(to) && !paths.includes(from) ? Option.some(undefined) : Option.none();
             },
           );
+          if (outcome.recovered) moveRenamedDraft(folderID, from, to);
           return { value: outcome.snapshot, error: null } satisfies TreeReconciliation;
         }),
       ),
@@ -1215,7 +1222,6 @@
         },
         onSuccess: (reconciliation) => {
           applyTreeReconciliation(folderID, reconciliation);
-          moveDocsDraft(folderID, from, to);
           showReplacedFile(folderID, to);
           if (route.folder === folderID && route.doc === from) {
             changeRoute({ mode: "docs", folder: folderID, doc: to }, { replace: true });
@@ -1264,7 +1270,7 @@
               requestedAPI.renameFile(folderID, docPath, newPath, signal),
             ).pipe(
               // The file has moved, even if reading the tree back fails.
-              Effect.tap(() => Effect.sync(() => moveDocsDraft(folderID, docPath, newPath))),
+              Effect.tap(() => Effect.sync(() => moveRenamedDraft(folderID, docPath, newPath))),
             ),
             readTree(folderID, requestedAPI, docsMutationOwner),
             (snapshot) => {
@@ -1272,6 +1278,7 @@
               return paths.includes(newPath) && !paths.includes(docPath) ? Option.some(undefined) : Option.none();
             },
           );
+          if (outcome.recovered) moveRenamedDraft(folderID, docPath, newPath);
           return { value: outcome.snapshot, error: null } satisfies TreeReconciliation;
         }),
       ),
@@ -1286,7 +1293,6 @@
         onSuccess: (reconciliation) => {
           applyTreeReconciliation(folderID, reconciliation);
           renameTarget = null;
-          moveDocsDraft(folderID, docPath, newPath);
           showReplacedFile(folderID, newPath);
           if (route.folder === folderID && route.doc === docPath) {
             changeRoute({ mode: "docs", folder: folderID, doc: newPath }, { replace: true });

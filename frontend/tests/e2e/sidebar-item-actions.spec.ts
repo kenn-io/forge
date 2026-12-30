@@ -877,6 +877,25 @@ test("merge queue rows multi-select and the row menu acts on the whole selection
   await expect(selected).toHaveCount(0);
 });
 
+test("Escape clears merge queue rows, then closes the open pull request", async ({ page }) => {
+  await mockQuickActions(page);
+  await mockMergeQueue(page);
+  await page.goto("/queues");
+  const rows = page.locator(".merge-queue__row");
+  await rows.filter({ hasText: "Pin parser version" }).click();
+  await expect(page).toHaveURL(/\/queues\/.*\/22$/);
+  await rows.filter({ hasText: "Rename config loader" }).click({ modifiers: ["ControlOrMeta"] });
+  await expect(page.locator(".merge-queue__row.multi-selected")).toHaveCount(2);
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".merge-queue__row.multi-selected")).toHaveCount(0);
+  await expect(page).toHaveURL(/\/queues\/.*\/22$/);
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/\/queues$/);
+  await expect(rows).toHaveCount(4);
+});
+
 test("the focus list multi-selects pull requests and the row menu acts on the selection", async ({ page }) => {
   await mockQuickActions(page);
   await page.goto("/focus/mrs");

@@ -56,7 +56,7 @@ it("opens an agent's new list from the Worklists tab", async () => {
   await expect.element(strip.getByText("Review notes may cover an older head")).toBeVisible();
 });
 
-it("clears selected items with Escape while the open item has focus", async () => {
+it("clears selected items with Escape, then closes the open item", async () => {
   await page.viewport(1400, 900);
   const server: WorklistServer = { lists: [worklistResponse(5, "Review queue")], requests: [] };
   mounted = await mountBrowserApp("/worklists/5", { overrides: [worklistRoutes(server)] });
@@ -70,6 +70,14 @@ it("clears selected items with Escape while the open item has focus", async () =
   pressKey("Escape");
   await expect.element(page.getByText("2 selected")).not.toBeInTheDocument();
   expect(window.location.search).toBe(opened);
+
+  pressKey("Escape");
+  await vi.waitFor(() => expect(window.location.search).toBe(""));
+  expect(window.location.pathname).toBe("/worklists/5");
+  await expect.element(row).toBeVisible();
+  // The list opens its first item on arrival, but not after the user closes it.
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(window.location.search).toBe("");
 });
 
 it("does not loop or re-read the open list on the agent status poll", async () => {

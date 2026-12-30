@@ -414,6 +414,15 @@
   $effect(() => {
     return registerScopedActions("worklist-view", [
       {
+        id: "worklists.close-item",
+        label: "Close worklist item",
+        scope: "view-worklists",
+        binding: { key: "Escape" },
+        priority: 0,
+        when: (ctx) => ctx.page === "worklists" && selected !== null,
+        handler: closeItem,
+      },
+      {
         id: "worklists.next",
         label: "Next worklist item",
         scope: "view-worklists",

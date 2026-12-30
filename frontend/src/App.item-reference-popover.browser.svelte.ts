@@ -183,6 +183,7 @@ describe("item reference hover popover", () => {
   afterEach(async () => {
     mounted?.unmount();
     mounted = null;
+    vi.useRealTimers();
     vi.restoreAllMocks();
     localStorage.clear();
     await resetKeyboardModuleState();
@@ -324,6 +325,8 @@ describe("item reference hover popover", () => {
   });
 
   it("associates keyboard-focused previews via aria-describedby after dwell and restores prior attributes on close", async () => {
+    // Browser-driver round trips must not consume the focus dwell time.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     mounted = await mountBrowserApp("/pulls/github/acme/widgets/205", { overrides: overrides() });
     await vi.waitFor(() => expect(detailTitle()).toContain("Enable shared retry policy"), WAIT);
 
@@ -349,9 +352,9 @@ describe("item reference hover popover", () => {
     const initialRequests = mounted.api.requests.filter((r) =>
       r.url.searchParams.getAll("numbers").includes("104"),
     ).length;
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await vi.advanceTimersByTimeAsync(100);
     await userEvent.tab();
-    await new Promise((resolve) => setTimeout(resolve, 450));
+    await vi.advanceTimersByTimeAsync(450);
     expect(popoverEl()).toBeNull();
     expect(mounted.api.requests.filter((r) => r.url.searchParams.getAll("numbers").includes("104")).length).toBe(
       initialRequests,
@@ -361,6 +364,7 @@ describe("item reference hover popover", () => {
     beforeBtn.focus();
     await userEvent.tab();
     expect(document.activeElement).toBe(link);
+    await vi.advanceTimersByTimeAsync(450);
     await vi.waitFor(() => expect(popoverEl()).not.toBeNull(), WAIT);
 
     const card = popoverEl()!;

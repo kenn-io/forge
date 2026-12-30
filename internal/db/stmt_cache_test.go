@@ -71,10 +71,14 @@ func TestOpenUpgradesWithoutFlushingEveryStep(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "upgrade.db")
 	openAtVersionForTest(t, path, 113, func(raw *sql.DB) {
 		_, err := raw.ExecContext(ctx, `
-			CREATE TABLE migration_sync (mode INTEGER NOT NULL);
-			CREATE TRIGGER record_migration_sync AFTER INSERT ON schema_migrations
+			CREATE TABLE migration_sync (step TEXT NOT NULL, mode INTEGER NOT NULL);
+			CREATE TRIGGER record_version_sync AFTER INSERT ON schema_migrations
 			BEGIN
-				INSERT INTO migration_sync SELECT synchronous FROM pragma_synchronous;
+				INSERT INTO migration_sync SELECT 'version', synchronous FROM pragma_synchronous;
+			END;
+			CREATE TRIGGER record_migration_sync AFTER UPDATE OF dirty ON schema_migrations
+			BEGIN
+				INSERT INTO migration_sync SELECT 'migration', synchronous FROM pragma_synchronous;
 			END;`)
 		require.NoError(err)
 	})
@@ -83,10 +87,13 @@ func TestOpenUpgradesWithoutFlushingEveryStep(t *testing.T) {
 	require.NoError(err)
 	t.Cleanup(func() { require.NoError(d.Close()) })
 
-	var total, normal, writerMode int
-	require.NoError(d.ReadDB().QueryRowContext(ctx, "SELECT count(*), count(*) FILTER (WHERE mode = 1) FROM migration_sync").Scan(&total, &normal))
-	require.Positive(total)
-	require.Equal(total, normal, "all migration commits should use NORMAL")
+	for _, step := range []string{"version", "migration"} {
+		var total, normal int
+		require.NoError(d.ReadDB().QueryRowContext(ctx, "SELECT count(*), count(*) FILTER (WHERE mode = 1) FROM migration_sync WHERE step = ?", step).Scan(&total, &normal))
+		require.Positive(total, step)
+		require.Equal(total, normal, "%s commits should use NORMAL", step)
+	}
+	var writerMode int
 	require.NoError(d.WriteDB().QueryRowContext(ctx, "PRAGMA synchronous").Scan(&writerMode))
 	require.Equal(2, writerMode, "restore FULL after migrations")
 }

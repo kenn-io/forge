@@ -1732,10 +1732,13 @@
     {/if}
   </main>
 
-  {#if appReady && !hasHostTheme()}
-    <PromoNotice />
-  {/if}
   <StatusBar />
+{/if}
+
+<!-- One mount for every layout, because resizing swaps the shell and a second
+     claim gets nothing. -->
+{#if appReady && !onboardingActive && getPage() !== "item-lookup" && !hasHostTheme()}
+  <PromoNotice />
 {/if}
 
 <!-- Docs outlives the shells: phone and focus layouts replace the desktop

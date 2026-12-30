@@ -29,8 +29,9 @@ func (s *Server) registerPromoNotice(api huma.API) {
 }
 
 func (s *Server) claimPromoNotice(r *http.Request) bool {
+	// The browser's own Origin catches a local proxy that rewrites Host.
 	host, err := config.ParseHostKey(r.Host)
-	if err != nil || !mcpapi.IsDirectLoopbackRequest(r, host.Port) {
+	if err != nil || !mcpapi.IsDirectLoopbackRequest(r, host.Port) || r.Header.Get("Origin") != "http://"+r.Host {
 		return false
 	}
 	s.cfgMu.Lock()

@@ -5,7 +5,9 @@ const mocks = vi.hoisted(() => ({ request: vi.fn(), report: vi.fn(), runtime: {}
 vi.mock("../../api/runtime.js", () => ({ orvalRequest: mocks.request }));
 vi.mock("../../app/runtime-context.js", () => ({ getAppRuntime: (): unknown => mocks.runtime }));
 vi.mock("../../app/telemetry.js", () => ({
-  reportPromo: (_runtime: unknown, event: string) => mocks.report(event),
+  reportPromo: (_runtime: unknown, event: string) => {
+    mocks.report(event);
+  },
 }));
 
 import PromoNotice from "./PromoNotice.svelte";

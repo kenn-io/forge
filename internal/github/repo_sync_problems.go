@@ -66,6 +66,7 @@ func (s *Syncer) recordRepoSync(repo RepoRef, err error) {
 		message = err.Error()
 	}
 	_, recheck := errors.AsType[repoRecheckError](err)
+	recheck = recheck || previous.recheck
 	changed := false
 	switch {
 	case err == nil && failing:

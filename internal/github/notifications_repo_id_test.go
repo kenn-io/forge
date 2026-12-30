@@ -1,6 +1,7 @@
 package github
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -155,6 +156,7 @@ func TestNotificationRepositoryIdentity(t *testing.T) {
      BEGIN SELECT RAISE(ABORT, 'reject settings'); END`)
 				require.NoError(err)
 				require.ErrorContains(s.syncRepo(ctx, repo), "reject settings")
+				s.recordRepoSync(repo, errors.New("connection reset"))
 				_, err = database.WriteDB().ExecContext(ctx, "DROP TRIGGER reject_settings")
 				require.NoError(err)
 				fullPass(s)
@@ -163,6 +165,9 @@ func TestNotificationRepositoryIdentity(t *testing.T) {
 				require.NoError(err)
 				require.NotNil(stored)
 				assert.False(stored.AllowMergeCommit)
+				s.recordRepoSync(repo, nil)
+				fullPass(s)
+				assert.Equal(int32(1), byName.Load())
 			}
 		})
 	}

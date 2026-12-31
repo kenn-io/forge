@@ -53,7 +53,11 @@ function urlOf(input: RequestInfo | URL): URL {
   return new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, "http://localhost");
 }
 
-function stubServer(options: { daemonAvailable: boolean; branch?: string | undefined }): URL[] {
+function stubServer(options: {
+  daemonAvailable: boolean;
+  branch?: string | undefined;
+  onLogClose?: () => void;
+}): URL[] {
   const calls: URL[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL) => {
     const url = urlOf(input);
@@ -96,6 +100,8 @@ function stubServer(options: { daemonAvailable: boolean; branch?: string | undef
       case "/api/roborev/api/job/cancel":
         jobStatus = "canceled";
         return Response.json({ success: true });
+      case "/api/roborev/api/job/output":
+        return new Response(new ReadableStream({ cancel: () => options.onLogClose?.() }));
       case "/api/roborev/api/stream/events":
         streamCount += 1;
         return new Response(
@@ -261,6 +267,30 @@ describe("PRReviewTimeline", () => {
     await waitFor(() => expect(screen.getByText("Local review found nothing")).toBeTruthy());
     if (panelShown) expect(screen.getAllByRole("listitem")[1]?.textContent).toContain("Clean");
     await waitFor(() => expect(closedStreamCount).toBe(1));
+  });
+
+  it("pauses the running review and log streams while the tab is hidden", async () => {
+    jobStatus = "running";
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const onLogClose = vi.fn();
+    const calls = stubServer({ daemonAvailable: true, onLogClose });
+    const logs = () =>
+      calls.filter((url) => url.pathname === "/api/roborev/api/job/output" && url.searchParams.has("stream"));
+    renderTimeline("ws-1");
+    await waitFor(() => expect(streamCount).toBe(1));
+    await fireEvent.click(within(screen.getAllByRole("listitem")[1] as HTMLElement).getByRole("button"));
+    await fireEvent.click(await screen.findByRole("button", { name: "Log" }));
+    await waitFor(() => expect(logs()).toHaveLength(1));
+
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await waitFor(() => expect(closedStreamCount).toBe(1));
+    await waitFor(() => expect(onLogClose).toHaveBeenCalledOnce());
+
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await waitFor(() => expect(streamCount).toBe(2));
+    await waitFor(() => expect(logs()).toHaveLength(2));
   });
 
   it("stops listening once neither the panel nor the drawer shows a running review", async () => {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { overlayScrollbars, StatusDot } from "@kenn-io/kit-ui";
+  import { overlayScrollbars, StatusDot, whileVisible } from "@kenn-io/kit-ui";
   import { getStores } from "../../context.js";
 
   interface Props {
@@ -27,11 +27,11 @@
   $effect(() => {
     if (!logStore) return;
     logStore.clear();
-    const logOwner =
-      logStatus === "running" || logStatus === "queued"
-        ? logStore.startStreaming(logJobId)
-        : logStore.loadSnapshot(logJobId);
-    return () => logStore.stopStreaming(logOwner);
+    const id = logJobId;
+    const cleanup = (owner: string) => () => logStore.stopStreaming(owner);
+    return logStatus === "running" || logStatus === "queued"
+      ? whileVisible(() => cleanup(logStore.startStreaming(id)))
+      : cleanup(logStore.loadSnapshot(id));
   });
 
   // Measure against the old content before the next batch of lines is rendered.

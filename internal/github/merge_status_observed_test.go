@@ -305,7 +305,7 @@ func TestListSyncCarriesGitHubMergeStatusTimes(t *testing.T) {
 			return s.indexSyncRepo(t.Context(), observedGitHubRepo, repoID, false)
 		},
 		"relay refs": func(s *Syncer, _ int64) error {
-			return s.refreshRelayRefs(t.Context(), observedGitHubRepo)
+			return s.refreshRelayPullIndex(t.Context(), observedGitHubRepo)
 		},
 	}
 	observedNoDecision := func(mr *db.MergeRequest) {

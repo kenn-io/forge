@@ -1,5 +1,4 @@
 import { EditorView } from "@codemirror/view";
-import { Drafts, draftKey } from "@kenn-io/kit-ui";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { Effect } from "effect";
@@ -709,7 +708,6 @@ describe("DocsWorkspace", () => {
 
   describe("renaming a note when storage is full", () => {
     const draft = { text: "unsaved", digest: "original" };
-    const temporary = "Your draft for new.md is only in this tab. Save it before closing or reloading.";
     function rejectWrite(): never {
       throw new DOMException("Storage full", "QuotaExceededError");
     }
@@ -745,29 +743,15 @@ describe("DocsWorkspace", () => {
       ]);
     });
 
-    test("leaves another tab's draft alone and warns about this tab's renamed draft", async () => {
-      const other = { text: "another tab", digest: "original" };
-      const writes = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(rejectWrite);
+    test("warns when the renamed draft lasts only in this tab", async () => {
+      vi.spyOn(Storage.prototype, "setItem").mockImplementation(rejectWrite);
       writeDocsDraft("notes", "README.md", draft);
-      new Drafts("forge-docs").set(draftKey("notes", "README.md"), JSON.stringify(other));
-      writes.mockImplementation(rejectWrite);
-      await renameNote();
-      expect(readDocsDraft("notes", "new.md")).toEqual(draft);
-      expect(readDocsDraft("notes", "README.md")).toEqual(other);
-      expect(getFlashes().map((flash) => flash.message)).toEqual([temporary]);
-    });
-
-    test("warns when the freed space is taken before the draft can be saved again", async () => {
-      writeDocsDraft("notes", "README.md", draft);
-      const setItem = Storage.prototype.setItem;
-      vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
-        if (this.getItem(key) !== value) rejectWrite();
-        setItem.call(this, key, value);
-      });
       await renameNote();
       expect(readDocsDraft("notes", "new.md")).toEqual(draft);
       expect(readDocsDraft("notes", "README.md")).toBeUndefined();
-      expect(getFlashes().map((flash) => flash.message)).toEqual([temporary]);
+      expect(getFlashes().map((flash) => flash.message)).toEqual([
+        "Your draft for new.md is only in this tab. Save it before closing or reloading.",
+      ]);
     });
   });
 

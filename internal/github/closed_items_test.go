@@ -1,6 +1,7 @@
 package github
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -267,7 +268,7 @@ func TestClosedItemsFailedSync(t *testing.T) {
 	s := newOrgRepos(t, 1, server.URL, &mockClient{})
 	closedQuota(s, time.Now(), "host")
 	r := s.repos[0]
-	s.recordAbortedRepoSync(ctx, r, r.RepoID, fmt.Errorf("repository unavailable"))
+	s.recordAbortedRepoSync(ctx, r, r.RepoID, errors.New("repository unavailable"))
 	require.False(t, s.loadClosedItems(ctx))
 	require.NoError(t, s.db.UpdateRepoSyncCompleted(ctx, r.RepoID, time.Now().UTC(), ""))
 	require.True(t, s.loadClosedItems(ctx))
@@ -279,23 +280,24 @@ func TestClosedItemsSameCreationSecond(t *testing.T) {
 	oldest := now.AddDate(-1, 0, 0)
 	through := oldest.Add(24 * time.Hour)
 	early, late := oldest.Add(time.Hour), through.Add(-time.Hour)
-	var nodes []string
-	for i := range 1000 {
-		nodes = append(nodes, closedNode("Issue", i+1, early))
-	}
+	const searchCap = 1000
 	last := strings.Replace(closedNode("Issue", 1001, late), late.AddDate(-10, 0, 0).Format(time.RFC3339), early.AddDate(-10, 0, 0).Format(time.RFC3339), 1)
 	server := newMemoryServer(t, orgHandler(t, func(req orgRequest) string {
 		from, to := closedRange(t, req)
 		if from.After(early) {
 			return fmt.Sprintf(`{"search":{"issueCount":1,"nodes":[%s]}}`, last)
 		}
-		count := len(nodes)
+		count := searchCap
 		if !to.Before(late) {
 			count++
 		}
 		start, _ := strconv.Atoi(req.Variables.Cursor)
-		end := min(start+50, len(nodes))
-		return fmt.Sprintf(`{"search":{"issueCount":%d,"nodes":[%s],"pageInfo":{"hasNextPage":%t,"endCursor":"%d"}}}`, count, strings.Join(nodes[start:end], ","), end < len(nodes), end)
+		var page [50]string
+		for i := range page {
+			page[i] = closedNode("Issue", start+i+1, early)
+		}
+		end := start + len(page)
+		return fmt.Sprintf(`{"search":{"issueCount":%d,"nodes":[%s],"pageInfo":{"hasNextPage":%t,"endCursor":"%d"}}}`, count, strings.Join(page[:], ","), end < searchCap, end)
 	}))
 	s := orgTestRepos(t, 1, server.URL, &mockClient{})
 	s.SetClock(func() time.Time { return now })

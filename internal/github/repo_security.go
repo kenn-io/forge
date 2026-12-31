@@ -118,11 +118,8 @@ func (s *Syncer) syncRepoSecurity(ctx context.Context, repo RepoRef, repoID int6
 			alerts = append(alerts, dbAlert)
 		}
 		if err := s.db.SaveRepoSecurityScan(ctx, repoID, scan, alerts); err != nil {
-			slog.Warn("save repo security scan failed",
-				"repo", repo.Owner+"/"+repo.Name,
-				"scanner", run.Descriptor.ID,
-				"err", err,
-			)
+			slog.Warn("save repo security scan failed", "repo", repo.Owner+"/"+repo.Name, "scanner", scan.ScannerID, "err", err)
+			complete = false
 		}
 	}
 	return complete

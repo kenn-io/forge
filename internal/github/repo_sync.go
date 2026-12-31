@@ -379,9 +379,9 @@ func (s *Syncer) syncRepoLabelCatalog(ctx context.Context, repo RepoRef, repoID 
 		}
 		return true
 	}
-	labels := platformdb.DBLabels(catalog.Labels, checkedAt)
-	if err := s.db.ReplaceRepoLabelCatalog(ctx, repoID, labels, checkedAt); err != nil {
+	if err := s.db.ReplaceRepoLabelCatalog(ctx, repoID, platformdb.DBLabels(catalog.Labels, checkedAt), checkedAt); err != nil {
 		slog.Warn("replace label catalog", "repo", repo.Owner+"/"+repo.Name, "err", err)
+		return false
 	}
 	return true
 }

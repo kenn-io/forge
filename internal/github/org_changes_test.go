@@ -302,10 +302,13 @@ func TestOrgChangesStoreRetry(t *testing.T) {
 func TestOrgChangesRepoRetry(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
+		write string
 		scan  security.ScanResult
 		retry bool
 	}{
-		{name: "overview write", retry: true},
+		{name: "overview write", write: "INSERT ON forge_repo_overviews", retry: true},
+		{name: "labels write", write: "UPDATE OF label_catalog_synced_at ON forge_repos", retry: true},
+		{name: "security write", write: "INSERT ON forge_repo_security_scans", scan: security.ScanResult{Status: security.StatusOK}, retry: true},
 		{name: "release denied"},
 		{name: "labels unavailable", retry: true},
 		{name: "security offline", scan: security.ScanResult{Status: security.StatusError, Err: errors.New("offline")}, retry: true},
@@ -319,24 +322,26 @@ func TestOrgChangesRepoRetry(t *testing.T) {
 			s := orgTestRepos(t, 101, server.URL, client)
 			repo := s.TrackedRepos()[90]
 			result := tc.scan
-			switch tc.name {
-			case "overview write":
-				_, err := s.db.WriteDB().ExecContext(ctx, "CREATE TRIGGER reject_write BEFORE INSERT ON forge_repo_overviews BEGIN SELECT RAISE(ABORT, 'reject write'); END")
+			if tc.write != "" {
+				_, err := s.db.WriteDB().ExecContext(ctx, "CREATE TRIGGER reject_write BEFORE "+tc.write+" BEGIN SELECT RAISE(ABORT, 'reject write'); END")
 				require.NoError(t, err)
+			}
+			switch tc.name {
 			case "release denied":
 				client.listReleasesErr = &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusForbidden}, Message: "Resource not accessible"}
 			case "labels unavailable":
 				client.listRepoLabelsFn = func(context.Context, string, string) ([]*gh.Label, error) {
 					return nil, errors.New("labels unavailable")
 				}
-			default:
+			}
+			if result.Status != "" {
 				require.NoError(t, s.RegisterSecurityScanner(security.FuncScanner{
 					Desc:   security.Descriptor{ID: "alerts", Name: "Alerts", Kind: platform.SecurityAlertKindDependency, Source: security.SourceProvider},
 					ScanFn: func(context.Context, security.Target) security.ScanResult { return result },
 				}))
 			}
 			require.NoError(t, s.syncRepo(ctx, repo))
-			if tc.name == "overview write" {
+			if tc.write != "" {
 				_, err := s.db.WriteDB().ExecContext(ctx, "DROP TRIGGER reject_write")
 				require.NoError(t, err)
 			}

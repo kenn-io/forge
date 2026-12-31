@@ -444,7 +444,11 @@ func TestOrgChangesDuringSlowRead(t *testing.T) {
 			}
 			_, after, _ := strings.Cut(req.Variables.Query, "updated:>=")
 			since, err := time.Parse(time.RFC3339, strings.Fields(after)[0])
-			if !assert.NoError(t, err) || opened.Before(since) {
+			if err != nil {
+				assert.Failf(t, "invalid updated cutoff", "%v", err)
+				return ""
+			}
+			if opened.Before(since) {
 				return ""
 			}
 			return fmt.Sprintf(`{"search":{"issueCount":1,"nodes":[{"updatedAt":%q,"repository":{"databaseId":%d}}]}}`, opened.Format(time.RFC3339), testRepoID("acme", "repo000"))

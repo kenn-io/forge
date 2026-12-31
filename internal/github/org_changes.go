@@ -202,11 +202,11 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 				fresh = append(fresh, orgCandidate{r, row})
 				continue
 			}
-			if row.LastSyncCompletedAt == nil || row.LastSyncError != "" {
+			if row.LastSyncCompletedAt == nil || row.LastSyncError != "" || repoMatchesAnyIntent(r, priority) || repoMatchesAnyIntent(r, bypass) {
 				continue
 			}
 			if row.LastSyncStartedAt != nil {
-				if repoMatchesAnyIntent(r, priority) || repoMatchesAnyIntent(r, bypass) || row.LastSyncCompletedAt.Before(*row.LastSyncStartedAt) {
+				if row.LastSyncCompletedAt.Before(*row.LastSyncStartedAt) {
 					continue
 				}
 				// Spread daily reads over 12 hours for repositories added together.

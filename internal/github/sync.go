@@ -195,6 +195,8 @@ type Syncer struct {
 	// firstReads holds the ID of each repository in its first sync, which reads
 	// the details of all its pull requests together.
 	firstReads sync.Map
+	// gitRetries holds a gitRetry by repository identity.
+	gitRetries sync.Map
 	// nativeStackConfirmations pairs the in-memory PR-list ETag lifecycle with
 	// the last native stack set confirmed from that exact representation.
 	nativeStackConfirmations sync.Map // map[string][]int

@@ -66,6 +66,47 @@ func (s *Syncer) needsInitialClone(ctx context.Context, repo RepoRef) bool {
 	return s.clones != nil && s.existingRepoClonePath(ctx, repo) == ""
 }
 
+// gitRetry is downloaded code whose last read failed.
+type gitRetry struct {
+	repo RepoRef
+	id   int64
+}
+
+// syncClone fetches repo's code and records its default branch activity, and
+// reports whether the fetch worked. A failed read of downloaded code stays
+// pending for passes that skip the repository.
+func (s *Syncer) syncClone(
+	ctx context.Context, repo RepoRef, repoID int64, branch string, previousTip *db.BranchTip, downloaded bool,
+) bool {
+	err := s.ensureClone(ctx, repo)
+	done := true
+	if err == nil {
+		done = s.syncDefaultBranchActivity(ctx, repo, repoID, branch, previousTip)
+	} else if !isReportedGitAccessFailure(err) {
+		slog.Warn("bare clone fetch failed", "repo", repo.Owner+"/"+repo.Name, "err", err)
+		done = !downloaded
+	}
+	if done {
+		s.gitRetries.Delete(repo.Identity())
+	} else {
+		s.gitRetries.Store(repo.Identity(), gitRetry{repo, repoID})
+	}
+	return err == nil
+}
+
+// retryGit retries the pending Git reads of the skipped repositories, without
+// reading their provider APIs, and returns quiet.
+func (s *Syncer) retryGit(ctx context.Context, quiet []RepoRef) []RepoRef {
+	for _, r := range quiet {
+		if pending, ok := s.gitRetries.Load(r.Identity()); ok {
+			p := pending.(gitRetry)
+			s.syncClone(withCloneRepositoryIdentity(ctx, p.repo), p.repo, p.id,
+				s.defaultBranchForActivity(ctx, p.id, p.repo), nil, true)
+		}
+	}
+	return quiet
+}
+
 // Keep the catalog ID with the resolved route for a final read if the repo was archived.
 // A new repository calls afterFirstList, if set, once its open pull requests are
 // stored. An error from it ends the sync, and the next one reads the list again.
@@ -124,16 +165,9 @@ func (s *Syncer) syncRepoResolving(
 		}
 	}
 	initialClone := s.needsInitialClone(ctx, repo)
-	var cloneFetchOK, retryActivity, retryOverview bool
+	var cloneFetchOK, retryOverview bool
 	fetchClone := func() {
-		err := s.ensureClone(ctx, repo)
-		cloneFetchOK = err == nil
-		if cloneFetchOK {
-			retryActivity = !s.syncDefaultBranchActivity(ctx, repo, repoID, defaultBranch, previousTip)
-		} else if !isReportedGitAccessFailure(err) {
-			slog.Warn("bare clone fetch failed", "repo", repo.Owner+"/"+repo.Name, "err", err)
-			retryActivity = !initialClone
-		}
+		cloneFetchOK = s.syncClone(ctx, repo, repoID, defaultBranch, previousTip, !initialClone)
 	}
 
 	var syncErr, pauseErr error
@@ -203,7 +237,7 @@ func (s *Syncer) syncRepoResolving(
 		slog.Error("mark sync completed", "repo", repo.Owner+"/"+repo.Name, "err", err)
 	}
 	// Retry incomplete reads even if GitHub reports no changes.
-	if !labelsOK || !securityOK || retryActivity || retryOverview {
+	if !labelsOK || !securityOK || retryOverview {
 		if err := s.db.UpdateRepoSyncStarted(ctx, repoID, time.Now().UTC()); err != nil {
 			slog.Warn("mark sync started after incomplete read", "repo", repo.Owner+"/"+repo.Name, "err", err)
 		}

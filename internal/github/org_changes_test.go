@@ -325,7 +325,15 @@ func TestOrgChangesStoreRetry(t *testing.T) {
 			require.NoError(t, s.syncRepo(ctx, repo))
 			_, err = s.db.WriteDB().ExecContext(ctx, "DROP TRIGGER reject_write")
 			require.NoError(t, err)
-			require.Equal(t, []string{repo.Name}, orgRun(t, s))
+			if table == "forge_branch_tips" {
+				// The Git retry stores the tip without reading GitHub.
+				require.Empty(t, orgRun(t, s))
+				tip, err := s.db.GetBranchTip(ctx, repo.RepoID, "main")
+				require.NoError(t, err)
+				require.NotNil(t, tip)
+			} else {
+				require.Equal(t, []string{repo.Name}, orgRun(t, s))
+			}
 			require.Empty(t, orgRun(t, s))
 		})
 	}
@@ -394,7 +402,10 @@ func TestOrgChangesLateIndex(t *testing.T) {
 			}
 			_, after, _ := strings.Cut(req.Variables.Query, "updated:>=")
 			since, err := time.Parse(time.RFC3339, strings.Fields(after)[0])
-			if !assert.NoError(t, err) || edit.Before(since) {
+			if !assert.NoError(t, err) {
+				return ""
+			}
+			if edit.Before(since) {
 				return ""
 			}
 			return fmt.Sprintf(`{"search":{"issueCount":1,"nodes":[{"updatedAt":%q,"repository":{"databaseId":%d}}]}}`, edit.Format(time.RFC3339), testRepoID("acme", "repo090"))
@@ -477,7 +488,9 @@ func TestOrgChangesPushRetry(t *testing.T) {
 		}
 		return ""
 	})
+	var reads atomic.Int32
 	client := &mockClient{getRepositoryFn: func(_ context.Context, owner, name string) (*gh.Repository, error) {
+		reads.Add(1)
 		return &gh.Repository{ID: new(testRepoID(owner, name)), Owner: &gh.User{Login: &owner}, Name: &name, CloneURL: &f.Remote, DefaultBranch: new("main")}, nil
 	}}
 	s := orgTestRepos(t, 101, server.URL, client)
@@ -491,9 +504,13 @@ func TestOrgChangesPushRetry(t *testing.T) {
 	pushed.Store(true)
 	require.NoError(t, os.Rename(f.Remote, f.Remote+".offline"))
 	require.Equal(t, []string{repo.Name}, orgRun(t, s))
-	require.NoError(t, os.Rename(f.Remote+".offline", f.Remote))
 	pushed.Store(false)
-	require.Equal(t, []string{repo.Name}, orgRun(t, s))
+	reads.Store(0)
+	orgRun(t, s)
+	assert.Zero(t, reads.Load(), "still offline")
+	require.NoError(t, os.Rename(f.Remote+".offline", f.Remote))
+	orgRun(t, s)
+	assert.Zero(t, reads.Load(), "recovered")
 	tip, err := s.db.GetBranchTip(ctx, repo.RepoID, "main")
 	require.NoError(t, err)
 	require.NotNil(t, tip)

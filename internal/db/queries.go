@@ -3296,7 +3296,6 @@ func insertNewMergeRequests(ctx context.Context, tx *sql.Tx, mrs []*MergeRequest
 		if err != nil {
 			return 0, err
 		}
-		mr.ID = id
 		// A new parent has no earlier merge event to reconcile.
 		if event := mergers[mr]; event != nil {
 			event.MergeRequestID = id

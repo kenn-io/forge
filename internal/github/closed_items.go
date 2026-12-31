@@ -32,9 +32,6 @@ func (s *Syncer) loadClosedItems(ctx context.Context) bool {
 		slog.Warn("list repositories for closed items", "err", err)
 		return false
 	}
-	if len(due) == 0 {
-		return false
-	}
 	tracked := s.trackedByIdentity()
 	ctx = WithArchiveSyncBudget(ctx)
 	groups := make(map[closedGroup]*closedBatch)
@@ -44,7 +41,6 @@ func (s *Syncer) loadClosedItems(ctx context.Context) bool {
 		if !ok || (!row.Synced && !r.Archived) || now.Before(s.closedRetry[row.ID]) {
 			continue
 		}
-		delete(s.closedRetry, row.ID)
 		fetcher := s.fetcherForContext(ctx, r)
 		if fetcher == nil {
 			continue

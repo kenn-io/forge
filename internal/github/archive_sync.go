@@ -159,7 +159,6 @@ func (s *Syncer) admitArchiveQuota(ctx context.Context, repo RepoRef, isMR bool,
 	var providerResetAt *time.Time
 	var providerPacingWindow *QuotaPacingWindow
 	var providerResources []QuotaResource
-
 	if kind == platform.KindGitHub && s.quotaRegistry != nil {
 		providerResources = []QuotaResource{QuotaResourceREST, QuotaResourceGraphQL}
 		pacingWindow, pacingKnown := s.quotaRegistry.PacingWindow(identity, providerResources)

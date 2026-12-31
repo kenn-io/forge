@@ -172,7 +172,9 @@ func (s *Syncer) splitUnchanged(ctx context.Context, all, repos, priority, bypas
 	counts := countGitHubRepos(all)
 	type groupKey struct {
 		githubOwner
-		bucket string
+		bucket     string
+		credential string
+		route      RouteKey
 	}
 	groups := make(map[groupKey][]RepoRef)
 	for _, r := range repos {
@@ -183,7 +185,18 @@ func (s *Syncer) splitUnchanged(ctx context.Context, all, repos, priority, bypas
 		if err != nil || !eligible[bucket] {
 			continue
 		}
-		key := groupKey{ownerOf(r), bucket}
+		key := groupKey{githubOwner: ownerOf(r), bucket: bucket}
+		// Two tokens can share a quota bucket but see different repositories.
+		if router := s.hosts().routers[repoHost(r)]; router != nil {
+			route, err := router.RouteForRepo(r.Owner, r.Name)
+			if err != nil {
+				continue
+			}
+			key.credential = route.CredentialKey
+			if key.credential == "" {
+				key.route = route.Key
+			}
+		}
 		groups[key] = append(groups[key], r)
 	}
 	if len(groups) == 0 {

@@ -377,3 +377,38 @@ func TestOrgChangesDisabledIssues(t *testing.T) {
 	require.Equal(t, old, through)
 	require.Equal(t, now, full)
 }
+
+func TestOrgChangesSameUserDifferentTokens(t *testing.T) {
+	for _, known := range []bool{true, false} {
+		t.Run("credentialKeys="+strconv.FormatBool(known), func(t *testing.T) {
+			now := time.Now().UTC()
+			narrow := orgServer(t, func(orgRequest) string { return "" })
+			owner := orgServer(t, func(req orgRequest) string {
+				if req.Variables.Query == "" {
+					return ""
+				}
+				return fmt.Sprintf(`{"search":{"issueCount":1,"nodes":[{"repository":{"databaseId":%d},"updatedAt":%q}]}}`, testRepoID("acme", "repo090"), now.Format(time.RFC3339))
+			})
+			client := &mockClient{}
+			s := orgTestRepos(t, 101, narrow.URL, client)
+			// Keep the daily sweep from finding the edit by accident.
+			_, err := s.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_repos SET last_sync_started_at = ?", now.Add(-4*time.Minute))
+			require.NoError(t, err)
+			identity := IdentityKey{Host: "github.com", Principal: "user:123"}
+			route := func(name, credential string, server *httptest.Server) *Route {
+				if !known {
+					credential = ""
+				}
+				return &Route{
+					Key:           RouteKey{Host: identity.Host, Owner: "acme", Name: name},
+					CredentialKey: credential, ReadIdentity: identity, Client: client,
+					Fetcher: NewGraphQLFetcherWithClient(githubv4.NewEnterpriseClient(server.URL, server.Client()), nil),
+				}
+			}
+			router, err := NewHostRouter(identity.Host, route("repo000", "single", narrow), route("", "owner", owner))
+			require.NoError(t, err)
+			s.SetGitHubRouters(map[string]*HostRouter{identity.Host: router})
+			require.Equal(t, []string{"repo090"}, orgRun(t, s))
+		})
+	}
+}

@@ -41,7 +41,8 @@ export GITLAB_READY_TIMEOUT_SECONDS="${GITLAB_READY_TIMEOUT_SECONDS:-1200}"
 "$ROOT_DIR/scripts/e2e/gitlab/wait.sh"
 "$ROOT_DIR/scripts/e2e/gitlab/bootstrap.sh" "$MANIFEST_PATH"
 
-docker exec "$CONTAINER_NAME" gitlab-ctl stop >/dev/null
+# After the bootstrap, Sidekiq can take longer than the default wait to stop.
+docker exec --env SVWAIT=60 "$CONTAINER_NAME" gitlab-ctl stop >/dev/null
 
 # Runs as root to read and record files that belong to root and to several
 # GitLab service users.

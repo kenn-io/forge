@@ -103,13 +103,8 @@ func (s *Syncer) searchClosedRange(ctx context.Context, b *closedBatch, oldest t
 		filter := "is:closed closed:" + since.Format(time.RFC3339) + ".." + through.Format(time.RFC3339)
 		ids, err := s.searchItems(ctx, b.fetcher, b.repos, filter, limit, time.Time{})
 		if count, ok := errors.AsType[errTooManyItems](err); ok {
-			// Keep the end touching stored coverage. GitHub includes both endpoints.
 			span := max(24*time.Hour, through.Sub(since)*time.Duration(limit)/time.Duration(count)).Truncate(time.Second)
-			if b.catchUp {
-				through = since.Add(span)
-			} else {
-				since = through.Add(-span)
-			}
+			since = through.Add(-span)
 			continue
 		}
 		if err != nil {
@@ -118,10 +113,15 @@ func (s *Syncer) searchClosedRange(ctx context.Context, b *closedBatch, oldest t
 		if ids == nil {
 			return errors.New("GitHub search returned an unknown repository")
 		}
+		// Catch-up coverage only touches the stored range after the oldest slice.
+		if b.catchUp && since.After(b.since) {
+			through, since = since, b.since
+			continue
+		}
 		routes := make(map[int64]string, len(b.repos))
 		for _, c := range b.repos {
 			routes[c.row.ID] = c.ref.Owner + "/" + c.ref.Name
 		}
-		return s.db.ExtendClosedItems(ctx, routes, oldest, since, through)
+		return s.db.ExtendClosedItems(ctx, routes, oldest, since, b.through)
 	}
 }

@@ -142,6 +142,8 @@ func TestClosedItemsCatchUp(t *testing.T) {
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Second)
 	start := now.Add(-72 * time.Hour)
+	oldest := now.AddDate(-1, 0, 0)
+	var s *Syncer
 	var ranges [][2]time.Time
 	server := newMemoryServer(t, orgHandler(t, func(req orgRequest) string {
 		from, to := closedRange(t, req)
@@ -152,26 +154,29 @@ func TestClosedItemsCatchUp(t *testing.T) {
 		if to.Equal(now) {
 			return fmt.Sprintf(`{"search":{"issueCount":2,"nodes":[%s,%s]}}`, closedNode("Issue", 1, now.Add(-time.Hour)), closedNode("PullRequest", 2, now.Add(-time.Hour)))
 		}
+		issue, err := s.db.GetIssueByRepoIDAndNumber(ctx, s.repos[0].RepoID, 1)
+		require.NoError(t, err)
+		require.NotNil(t, issue, "publish the newest closures before searching older ones")
+		due, err := s.db.DueClosedItems(ctx, oldest, now)
+		require.NoError(t, err)
+		require.Len(t, due, 2)
+		require.True(t, due[0].Through.Equal(start))
+		require.True(t, due[1].Through.Equal(now.Add(-6*time.Hour)))
 		return ""
 	}))
-	s := orgTestRepos(t, 2, server.URL, &mockClient{})
+	s = orgTestRepos(t, 2, server.URL, &mockClient{})
 	s.SetClock(func() time.Time { return now })
 	closedQuota(s, now, "host")
-	oldest := now.AddDate(-1, 0, 0)
 	for i, at := range []time.Time{start, now.Add(-6 * time.Hour)} {
 		require.NoError(t, s.db.ExtendClosedItems(ctx, map[int64]string{s.repos[i].RepoID: "acme/" + s.repos[i].Name}, oldest, oldest, at))
 	}
 	require.True(t, s.loadClosedItems(ctx))
-	due, err := s.db.DueClosedItems(ctx, oldest, now)
-	require.NoError(t, err)
-	require.Len(t, due, 2)
-	require.True(t, due[1].Through.Equal(now.Add(-6*time.Hour)))
-	require.True(t, s.loadClosedItems(ctx))
-	require.False(t, s.loadClosedItems(ctx))
 	require.Len(t, ranges, 2)
-	require.Equal(t, start.Add(-time.Hour), ranges[0][0])
+	require.Equal(t, now, ranges[0][1])
 	require.Equal(t, 73*time.Hour*500/1250, ranges[0][1].Sub(ranges[0][0]))
-	require.Equal(t, ranges[0][1].Add(-time.Hour), ranges[1][0])
+	require.Equal(t, ranges[0][0], ranges[1][1])
+	require.Equal(t, start.Add(-time.Hour), ranges[1][0])
+	require.False(t, s.loadClosedItems(ctx))
 	mr, err := s.db.GetMergeRequest(ctx, "github", "github.com", "acme", "repo000", 2)
 	require.NoError(t, err)
 	require.NotNil(t, mr)
@@ -182,9 +187,6 @@ func TestClosedItemsCatchUp(t *testing.T) {
 	missing, err := s.db.GetMergedMRNumbersMissingMergedActor(ctx, s.repos[0].RepoID, oldest, db.MergedMRMissingActorCursor{MergedAt: now}, 10)
 	require.NoError(t, err)
 	require.Empty(t, missing)
-	issue, err := s.db.GetIssueByRepoIDAndNumber(ctx, s.repos[0].RepoID, 1)
-	require.NoError(t, err)
-	require.NotNil(t, issue)
 }
 
 func TestClosedItemsIncomplete(t *testing.T) {

@@ -465,8 +465,9 @@ func TestConnectOrganizationTokenReachesReloadedConfig(t *testing.T) {
 
 func TestUnusedTangledStaysOutOfProviderListings(t *testing.T) {
 	require := require.New(t)
+	tangledCLI := func(context.Context, string, ...string) ([]byte, error) { return nil, tangled.ErrCLINotInstalled }
 	database := dbtest.Open(t)
-	client, err := tangled.NewClient("tangled.org", http.DefaultTransport, nil)
+	client, err := tangled.NewClient("tangled.org", http.DefaultTransport, nil, tangledCLI)
 	require.NoError(err)
 	registry, err := platform.NewRegistry(client)
 	require.NoError(err)

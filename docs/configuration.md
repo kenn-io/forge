@@ -334,9 +334,21 @@ Tangled does not report when an older pull request or issue gets a new comment.
 Forge picks those comments up when you open the item, or within a day. After you
 add a large repository, its comments and history fill in over several hours.
 
-Forge does not yet support signing in to Tangled, so private repositories and
-all changes, such as commenting, closing, and merging, stay on Tangled. CI
-results, review verdicts, and earlier rounds are not shown either.
+To comment, edit titles and descriptions, and close or reopen items from Forge,
+install [Tangled's CLI](https://tangled.org/tangled.org/core/tree/main/cli) on
+the machine that runs Forge and log in once:
+
+```sh
+tangled auth login handle.example
+```
+
+Forge runs the CLI for each change and never sees your Tangled login. Changes
+use the CLI's current account, which `tangled auth switch` changes. Within a
+minute of logging in, the actions become available in Forge. Tangled publishes
+the CLI for Linux and for Macs with Apple silicon.
+
+Merging, labels, assignees, reviews, and private repositories are not supported
+yet. CI results, review verdicts, and earlier rounds are not shown either.
 
 ### GitHub credentials by owner
 

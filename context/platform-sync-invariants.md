@@ -110,8 +110,9 @@ GitHub `node_id` is never identity; owner/name/`repo_path` is a mutable route.
   threads stay disabled until wire-verified; validate diff fetches against
   observed head). Scope Git credential parsing to Bitbucket (colons are valid
   in other providers' tokens).
-- **Tangled:** `tangled.org` only, read anonymously (`SourceKindAnonymous`), so
-  it has no mutations. Issues and pull requests share one number space. Tickets
+- **Tangled:** `tangled.org` only, read anonymously (`SourceKindAnonymous`).
+  Writes run the user's `tangled` CLI, which owns the login. Once it succeeds,
+  never report failure because the API has not caught up. Issues and pull requests share one number space. Tickets
   carry no update time: `UpdatedAt` is the newest patch, never a state change,
   because open lists omit reopen times and a regressing time is rejected as
   stale. A moderator can delete the newest patch, so pull requests set

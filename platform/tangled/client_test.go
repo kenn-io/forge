@@ -1,6 +1,7 @@
 package tangled_test
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"io"
@@ -125,9 +126,14 @@ func keepRequested(reply string, links []payloadLink) (string, error) {
 	return string(kept), err
 }
 
+// noCLI is a machine without the tangled CLI. Reads never need it.
+func noCLI(context.Context, string, ...string) ([]byte, error) {
+	return nil, tangled.ErrCLINotInstalled
+}
+
 func newClient(t *testing.T, api *fakeAPI) *tangled.Client {
 	t.Helper()
-	client, err := tangled.NewClient("tangled.org", api, nil)
+	client, err := tangled.NewClient("tangled.org", api, nil, noCLI)
 	require.NoError(t, err)
 	return client
 }
@@ -681,7 +687,7 @@ func TestOverlappingListKeepsThePatchADetailReadFound(t *testing.T) {
 		"org.tangled.temp.track.listTicketEvents": `{"output":{"events":[]},"data":{}}`,
 		"org.tangled.temp.review.listPatches":     patchList("1", headOne, "2026-01-02T04:00:00Z"),
 	}}}
-	client, err := tangled.NewClient("tangled.org", api, nil)
+	client, err := tangled.NewClient("tangled.org", api, nil, noCLI)
 	require.NoError(err)
 	_, err = client.ListOpenMergeRequests(t.Context(), repoRef(t))
 	require.NoError(err)

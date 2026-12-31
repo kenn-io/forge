@@ -304,6 +304,36 @@ type timelineEvent struct {
 	createdAt                                                        time.Time
 }
 
+// platformID identifies a comment to Forge's edit and delete routes. Ticket
+// history has no ID.
+func (e timelineEvent) platformID() int64 {
+	if e.eventType != "issue_comment" {
+		return 0
+	}
+	return commentID(e.externalID)
+}
+
+func (e timelineEvent) mergeRequest(ref platform.RepoRef, number int) platform.MergeRequestEvent {
+	return platform.MergeRequestEvent{
+		Repo: ref, PlatformID: e.platformID(), PlatformExternalID: e.externalID, MergeRequestNumber: number,
+		EventType: e.eventType, Author: e.author, Summary: e.summary, Body: e.body,
+		MetadataJSON: e.metadata, CreatedAt: e.createdAt, DedupeKey: e.externalID, ThreadID: e.threadID,
+	}
+}
+
+func (e timelineEvent) issue(ref platform.RepoRef, number int) platform.IssueEvent {
+	dedupeKey := e.externalID
+	if e.eventType == "closed" {
+		// Sync records a closure under this key when it notices one.
+		dedupeKey = "closed:" + e.createdAt.Format(time.RFC3339Nano)
+	}
+	return platform.IssueEvent{
+		Repo: ref, PlatformID: e.platformID(), PlatformExternalID: e.externalID, IssueNumber: number,
+		EventType: e.eventType, Author: e.author, Summary: e.summary, Body: e.body,
+		MetadataJSON: e.metadata, CreatedAt: e.createdAt, DedupeKey: dedupeKey, ThreadID: e.threadID,
+	}
+}
+
 func (e ticketEvent) normalize(uri, actor string, pull bool) (timelineEvent, bool) {
 	out := timelineEvent{author: actor, createdAt: e.CreatedAt.UTC()}
 	switch e.Type {

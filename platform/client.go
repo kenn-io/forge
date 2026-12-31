@@ -188,6 +188,13 @@ type CommentReactor interface {
 	ReactToComment(ctx context.Context, ref RepoRef, commentID int64, content string) error
 }
 
+// WriteLoginChecker reports why the user cannot write to a provider whose
+// writes use another login than its reads. ErrMissingToken means that the user
+// has to log in, and its Err may say how.
+type WriteLoginChecker interface {
+	CheckWriteLogin(ctx context.Context) error
+}
+
 type CommentMutator interface {
 	CreateMergeRequestComment(
 		ctx context.Context,

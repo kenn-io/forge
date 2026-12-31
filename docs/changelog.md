@@ -31,8 +31,9 @@ and release notes are published on
 
 - **Follow Tangled repositories.** Add a public `tangled.org` repository to read
   its pull requests, issues, comments, and diffs in Forge, and to create
-  workspaces from its pull requests. No token is needed. Commenting, merging,
-  and private repositories are not supported yet. See
+  workspaces from its pull requests. No token is needed. With Tangled's CLI
+  installed and logged in, you can also comment, edit, close, and reopen.
+  Merging and private repositories are not supported yet. See
   [Tangled](configuration.md#tangled).
 - **Turn search by meaning on and off without a restart.** **Turn on** and
   **Turn off** in Settings take effect right away, so the page, workspaces,

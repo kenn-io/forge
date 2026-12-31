@@ -381,6 +381,41 @@ describe("app store composition", () => {
     stores.detail.stopDetailPolling();
   });
 
+  it("loads the diff when data_changed arrives before the downloading response", async () => {
+    const pending = Promise.withResolvers<Response>();
+    let reads = 0;
+    const api = createMockApiFetch([
+      ({ url }) => {
+        if (!url.pathname.endsWith("/pulls/github/acme/widgets/42/diff")) return undefined;
+        if (++reads === 1) return pending.promise;
+        return Response.json({ stale: false, whitespace_only_count: 0, files: [] });
+      },
+    ]);
+    vi.stubGlobal("fetch", api.fetch);
+    const { stores } = createAppStores({ runtime, getPage: () => "pulls" });
+    runtime.runCommand(stores.events.streamEffect, {
+      operation: "test early download completion",
+      safeContext: {},
+      onFailure: () => {},
+    });
+    await vi.waitFor(() => expect(eventSources).toHaveLength(1));
+    stores.diff.loadDiff("acme", "widgets", 42, {
+      owner: "acme",
+      name: "widgets",
+      provider: "github",
+      platformHost: "github.com",
+      repoPath: "acme/widgets",
+    });
+    await vi.waitFor(() => expect(reads).toBe(1));
+    emit(eventSources[0]!, "data_changed", {});
+    await vi.waitFor(() => expect(stores.pulls.getPulls().length).toBeGreaterThan(0));
+    pending.resolve(
+      Response.json({ code: "serviceUnavailable", details: { reason: "repositoryDownloading" } }, { status: 503 }),
+    );
+    await vi.waitFor(() => expect(stores.diff.getDiff()?.files).toEqual([]));
+    expect(stores.diff.getDiffError()).toBeNull();
+  });
+
   it("loads a failed diff on the next data_changed", async () => {
     let cloning = true;
     const api = createMockApiFetch([

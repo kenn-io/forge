@@ -339,6 +339,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
   let commitsGeneration = 0;
   let activeCommitsLoad: AppExecution<void, ApiProblemError | TransientTransportError> | null = null;
   let workspaceLoadGeneration = 0;
+  let refreshDuringRead = false;
   let currentWorkspaceLoadToken: object | undefined;
   let scope = $state<DiffScope>({ kind: "head" });
   let filePreviewGeneration = $state(0);
@@ -646,6 +647,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
     options: ProviderDiffReadOptions,
   ): void {
     prepareProviderDiffRead(options.loadFiles);
+    refreshDuringRead = false;
     const key = providerDiffReadKey(ref, number, options.loadFiles);
     const request = providerDiffRequest(ref, number, generation, options.loadFiles);
     const program = Effect.gen(function* () {
@@ -680,6 +682,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
         storeError = diffReadErrorMessage(failure);
         diff = null;
         fileList = null;
+        if (refreshDuringRead && storeError === repositoryDownloadingMessage) retryDiff();
       },
     });
   }
@@ -714,6 +717,13 @@ export function createDiffStore(opts: DiffStoreOptions) {
     } else if (currentWorkspaceID) {
       reloadWorkspaceDiffOnly();
     }
+  }
+
+  // The download can finish before the first "still downloading" response arrives.
+  function rereadFailedDiff(): void {
+    refreshDuringRead = true;
+    if (storeError !== null && !(currentNumber && loading)) retryDiff();
+    else if (commitsError === repositoryDownloadingMessage) loadCommits();
   }
 
   // Loads the shown diff again after a failed load, with a pull request's file
@@ -1780,6 +1790,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
     setAllVisibleFilesCollapsed,
     loadDiff,
     retryDiff,
+    rereadFailedDiff,
     retryDiffWithSync,
     loadCommitDiff,
     loadFilePreview,

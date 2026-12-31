@@ -139,8 +139,7 @@ func (s *Syncer) listOpenItems(ctx context.Context, state *runState, groups [][]
 	return covered
 }
 
-func (s *Syncer) listOpenBatch(ctx context.Context, batch []orgCandidate) ([]int64, error) {
-	repo := batch[0].ref
+func (s *Syncer) orgFetcher(ctx context.Context, repo RepoRef) (*GraphQLFetcher, error) {
 	fetcher := s.fetcherForContext(ctx, repo)
 	if fetcher == nil {
 		return nil, errors.New("GitHub GraphQL unavailable")
@@ -148,7 +147,34 @@ func (s *Syncer) listOpenBatch(ctx context.Context, batch []orgCandidate) ([]int
 	if !s.graphQLReadAllowed(ctx, repo, fetcher) {
 		return nil, platform.ErrRateLimited
 	}
-	at := slices.MinFunc(batch, func(a, b orgCandidate) int { return a.row.CreatedAt.Compare(b.row.CreatedAt) }).row.CreatedAt
+	return fetcher, nil
+}
+
+// Only revisit items already open before the listing inserts new ones.
+func (s *Syncer) prepareOpenBatch(ctx context.Context, batch []orgCandidate) (time.Time, error) {
+	at := batch[0].row.CreatedAt
+	for _, c := range batch {
+		if c.row.CreatedAt.Before(at) {
+			at = c.row.CreatedAt
+		}
+		if c.ref.Archived {
+			if _, err := s.archivedWorklist(ctx, c.row.ID); err != nil {
+				return time.Time{}, err
+			}
+		}
+	}
+	return at, nil
+}
+
+func (s *Syncer) listOpenBatch(ctx context.Context, batch []orgCandidate) ([]int64, error) {
+	fetcher, err := s.orgFetcher(ctx, batch[0].ref)
+	if err != nil {
+		return nil, err
+	}
+	at, err := s.prepareOpenBatch(ctx, batch)
+	if err != nil {
+		return nil, err
+	}
 	return s.searchItems(ctx, fetcher, batch, "is:open", 0, at)
 }
 

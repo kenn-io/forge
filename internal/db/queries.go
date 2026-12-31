@@ -1437,7 +1437,7 @@ func (d *DB) EmptyUnreadRepos(ctx context.Context) (map[int64]bool, error) {
 type RepoCheck struct {
 	ID                   int64
 	Issues, PullRequests int
-	LatestRelease        string
+	LatestRelease        *string
 }
 
 func (d *DB) DueRepoChecks(ctx context.Context, ids []int64, before time.Time, limit int) ([]RepoCheck, error) {
@@ -1454,7 +1454,7 @@ func (d *DB) DueRepoChecks(ctx context.Context, ids []int64, before time.Time, l
           AND NOT EXISTS (SELECT 1 FROM forge_archive_items ai
             WHERE ai.repo_id = r.id AND ai.item_type = 'merge_request'
               AND ai.item_number = mr.number AND ai.lifecycle_state = 'removed_upstream')),
-        CASE WHEN o.latest_release_published_at IS NOT NULL AND NOT o.latest_release_prerelease THEN o.latest_release_tag ELSE '' END
+        CASE WHEN o.repo_id IS NULL THEN NULL WHEN o.latest_release_published_at IS NOT NULL AND NOT o.latest_release_prerelease THEN o.latest_release_tag ELSE '' END
         FROM forge_repos r LEFT JOIN forge_repo_overviews o ON o.repo_id = r.id
         WHERE r.id IN (SELECT value FROM json_each(?)) AND (issues_full_read_at IS NULL OR issues_full_read_at <= ?)
         ORDER BY issues_full_read_at, r.id LIMIT ?`, string(payload), canonicalUTCTime(before), limit)

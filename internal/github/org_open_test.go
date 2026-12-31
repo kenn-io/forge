@@ -513,3 +513,33 @@ func TestOrgOpenSharedBucket(t *testing.T) {
 	require.Empty(t, orgRun(t, s))
 	require.EqualValues(t, 1, calls.Load())
 }
+
+func TestOrgOpenArchiveBeforeDeadline(t *testing.T) {
+	var lists, lookups atomic.Int32
+	server := orgServer(t, func(req orgRequest) string {
+		if strings.Contains(req.Query, "fragment summary") {
+			return repoAnswers(req, func(i int, row map[string]any) { row["isArchived"] = i == 100 })
+		}
+		if strings.Contains(req.Variables.Query, "is:open") {
+			lists.Add(1)
+		}
+		return ""
+	})
+	client := &mockClient{getRepositoryFn: func(_ context.Context, o, n string) (*gh.Repository, error) {
+		if n == "repo100" {
+			lookups.Add(1)
+		}
+		return &gh.Repository{ID: new(testRepoID(o, n)), Owner: &gh.User{Login: &o}, Name: &n, Archived: new(n == "repo100")}, nil
+	}}
+	s := newOrgRepos(t, 101, server.URL, client)
+	repos := s.TrackedRepos()
+	repos[100].Archived = true
+	s.SetRepos(repos)
+	s.SetParallelism(1)
+	now := time.Now().UTC()
+	s.SetClock(func() time.Time { return now.Add(time.Duration(lists.Load()) * s.interval) })
+	for range 3 {
+		orgRun(t, s)
+	}
+	require.EqualValues(t, 1, lookups.Load())
+}

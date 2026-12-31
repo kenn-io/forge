@@ -1230,8 +1230,9 @@ base_path = "/"
   → Sync every** writes it; restart Forge to apply it.
 - When you follow more than 100 repositories from one GitHub account or
   organization, Forge checks for new pushes, issues, pull requests, and comments
-  across the account each sync. If GitHub can’t report changes, Forge checks each
-  repository. Forge keeps refreshing checks it saw running. Deleted issues,
+  across the account each sync. If GitHub can’t report changes, Forge checks
+  repositories in batches and uses spare requests for full reads. Updates can
+  then take up to a day. Forge keeps refreshing checks it saw running. Deleted issues,
   new releases, and checks that start or rerun after the last read can take
   up to a day to appear. Open a pull request or refresh a repository to check
   it right away.

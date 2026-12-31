@@ -7283,7 +7283,7 @@ func TestDueRepoChecks(t *testing.T) {
 	ids := []int64{pre, id, tag}
 	rows, err := d.DueRepoChecks(ctx, ids, now, 3)
 	require.NoError(t, err)
-	require.Equal(t, []RepoCheck{{ID: id, Issues: 1, PullRequests: 1, LatestRelease: "v1"}, {ID: tag}, {ID: pre}}, rows)
+	require.Equal(t, []RepoCheck{{ID: id, Issues: 1, PullRequests: 1, LatestRelease: new("v1")}, {ID: tag, LatestRelease: new("")}, {ID: pre, LatestRelease: new("")}}, rows)
 	require.NoError(t, d.UpdateRepoSyncCompleted(ctx, id, now.Add(-time.Hour), ""))
 	require.NoError(t, d.MarkReposChecked(ctx, []int64{id}, now.Add(-6*time.Hour), &now))
 	require.NoError(t, d.MarkReposChecked(ctx, []int64{tag}, now, nil))

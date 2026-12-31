@@ -247,10 +247,8 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 		// start of the search: items can move between pages while we read.
 		if len(candidates) > 0 {
 			repo := group[0]
-			fetcher = s.fetcherForContext(queryCtx, repo)
-			if fetcher == nil || !s.graphQLReadAllowed(queryCtx, repo, fetcher) {
-				queryErr = errors.New("GitHub GraphQL unavailable or out of quota")
-			} else {
+			fetcher, queryErr = s.orgFetcher(queryCtx, repo)
+			if queryErr == nil {
 				changes, queryErr = fetcher.fetchOrgChanges(queryCtx, repo.Owner, since.Add(-s.interval-time.Hour))
 			}
 			if queryErr != nil {
@@ -277,7 +275,7 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 		share := int((time.Duration(len(group))*s.interval + dailyRefetchInterval - 1) / dailyRefetchInterval)
 		budget, _ := s.BudgetForRepo(group[0])
 		var owed map[int64]bool
-		if queryErr == nil && len(unchanged) > 0 {
+		if fetcher != nil && len(unchanged) > 0 {
 			owed, err = s.checkRepos(queryCtx, fetcher, unchanged, at, budget)
 			if err != nil {
 				runErr = err
@@ -305,7 +303,7 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 			}
 			// Spread repositories added together across the second half of a day.
 			due := dailyRefetchInterval - time.Duration(c.row.ID%720)*time.Minute
-			if queryErr == nil && share > 0 && (c.row.LastSyncStartedAt == nil || at.Sub(*c.row.LastSyncStartedAt) >= due) {
+			if share > 0 && (c.row.LastSyncStartedAt == nil || at.Sub(*c.row.LastSyncStartedAt) >= due) {
 				daily = append(daily, c)
 			} else {
 				quiet = append(quiet, c.ref)
@@ -330,9 +328,6 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 	}
 	for _, r := range repos {
 		if !skip[r] {
-			if r.Archived {
-				r.RepoID = rows[r.Identity()].ID
-			}
 			read = append(read, r)
 		}
 	}
@@ -431,7 +426,7 @@ func (g *GraphQLFetcher) checkRepoBatch(ctx context.Context, batch []db.RepoChec
 		case json.Unmarshal(result.Data[alias], &repo) != nil || repo.ID == 0 || repo.Name == "" || repo.Issues == nil || repo.PRs == nil:
 			failed = append(failed, row.ID)
 		case repo.ID != id || !strings.EqualFold(repo.Name, ref.Owner+"/"+ref.Name) || repo.Archived != ref.Archived ||
-			repo.Issues.Total != row.Issues || repo.PRs.Total != row.PullRequests || !repo.Archived && repo.Release.Tag != row.LatestRelease:
+			repo.Issues.Total != row.Issues || repo.PRs.Total != row.PullRequests || !repo.Archived && row.LatestRelease != nil && repo.Release.Tag != *row.LatestRelease:
 			changed = append(changed, row.ID)
 		default:
 			checked = append(checked, row.ID)

@@ -861,7 +861,8 @@ func (s *Syncer) runOnceWithSlot(
 		archived = append(archived, observations...)
 		return live
 	}
-	repos = append(reconcileArchived(repos), deferredArchives...)
+	// List archives first so the deadline does not force repeated identity lookups.
+	repos = append(deferredArchives, reconcileArchived(repos)...)
 	deferredArchives = nil
 	repos = prioritizeRepos(repos, priorityRepos)
 
@@ -1092,8 +1093,6 @@ dispatch:
 	}
 
 	if !canceled.Load() && ctx.Err() == nil {
-		// An incomplete listing cannot tell the archive reader which items to revisit.
-		deferredArchives = slices.DeleteFunc(deferredArchives, func(r RepoRef) bool { return r.RepoID != 0 && !covered[r.RepoID] })
 		reconcileArchived(deferredArchives)
 		s.recordDrainTimeouts(ctx, state, results)
 		for _, repo := range append(archived, state.archived...) {

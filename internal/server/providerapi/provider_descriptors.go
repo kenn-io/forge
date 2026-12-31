@@ -14,6 +14,7 @@ import (
 	ghclient "go.kenn.io/forge/internal/github"
 	"go.kenn.io/forge/internal/providerplane"
 	"go.kenn.io/forge/internal/server/httpapi"
+	"go.kenn.io/forge/internal/server/pullapi"
 	"go.kenn.io/forge/platform"
 )
 
@@ -29,7 +30,17 @@ type federationDiffDescriptorRequest struct {
 }
 
 type federationDiffDescriptorInput struct {
-	Body federationDiffDescriptorRequest
+	// Matches providerplane.PullDownloadRetryHeader.
+	DownloadRetry bool `header:"X-Kenn-Forge-Pull-Download-Retry" hidden:"true"`
+	Body          federationDiffDescriptorRequest
+}
+
+// downloadContext restores the spoke reader's retry intent on the hub.
+func (input *federationDiffDescriptorInput) downloadContext(ctx context.Context) context.Context {
+	if input.DownloadRetry {
+		return pullapi.WithPullDownloadRetry(ctx)
+	}
+	return ctx
 }
 
 type federationDiffDescriptorOutput = httpapi.BodyOutput[providerplane.DiffDescriptor]
@@ -187,7 +198,7 @@ func (s *Handlers) federationDiffDescriptor(
 		strings.TrimSpace(snapshot.DiffBaseSHA) == "" ||
 		strings.TrimSpace(snapshot.MergeBaseSHA) == "" {
 		const detail = "diff metadata is not available for this pull request"
-		if s.StartPullDownload(ctx, snapshot.Repository, snapshot.PullNumber) {
+		if s.StartPullDownload(input.downloadContext(ctx), snapshot.Repository, snapshot.PullNumber) {
 			return nil, httpapi.RepositoryDownloading(detail)
 		}
 		return nil, httpapi.NotFound(httpapi.CodeNotFound, detail, nil)

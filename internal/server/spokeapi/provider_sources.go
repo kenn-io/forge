@@ -308,7 +308,7 @@ func (s *HubProviderSource) GetDiffDescriptor(
 	if err != nil {
 		return providerplane.DiffDescriptor{}, err
 	}
-	if err := s.exchange(ctx, federationauth.ScopeProviderRead, httpRequest, &descriptor); err != nil {
+	if err := s.exchange(ctx, federationauth.ScopeProviderRead, markPullDownloadRetry(ctx, httpRequest), &descriptor); err != nil {
 		return providerplane.DiffDescriptor{}, err
 	}
 	if err := descriptor.Validate(); err != nil {
@@ -326,6 +326,15 @@ func (s *HubProviderSource) GetDiffDescriptor(
 		return providerplane.DiffDescriptor{}, err
 	}
 	return descriptor, nil
+}
+
+// markPullDownloadRetry tells the hub an explicit MCP read is asking, so it may
+// retry a failed download. Older hubs ignore the header.
+func markPullDownloadRetry(ctx context.Context, request *http.Request) *http.Request {
+	if pullapi.PullDownloadRetry(ctx) {
+		request.Header.Set(providerplane.PullDownloadRetryHeader, "true")
+	}
+	return request
 }
 
 func (s *HubProviderSource) ObserveRepositoryDescriptor(

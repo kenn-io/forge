@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { Button, Spinner } from "@kenn-io/kit-ui";
+  import { Button, EmptyState, Spinner } from "@kenn-io/kit-ui";
+  import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
   import { Effect } from "effect";
   import { onMount, tick, untrack } from "svelte";
   import { getAppRuntime } from "../../app/runtime-context.js";
@@ -753,24 +754,31 @@
   {/if}
 
   <div class="diff-body">
-    {#if (loading && !diff) || error === repositoryDownloadingMessage}
-      {@const loadingLabel = error ?? "Loading diff"}
+    {#if loading && !diff && !error}
       <div class="diff-state">
-        <Spinner size={20} label={loadingLabel} />
-        <p class="diff-state-msg">{loadingLabel}</p>
-        {#if error}<Button size="sm" onclick={() => diffStore.retryDiffWithSync()}>Retry</Button>{/if}
+        <Spinner size={20} label="Loading diff" />
+        <p class="diff-state-msg">Loading diff</p>
       </div>
     {:else if error}
-      {#if reportErrors}
+      {@const downloading = error === repositoryDownloadingMessage}
+      {@const busy = downloading || loading || diffStore.isDiffRetrying()}
+      {#if reportErrors && !downloading}
         <ErrorShown
           kind="pr_viewed"
           scope={`${providerItemKey({ provider, platformHost: platformHost ?? "", owner, name, number })}:diff`}
         />
       {/if}
-      <div class="diff-state">
-        <p class="diff-state-msg diff-state-msg--error">{error}</p>
-        <Button size="sm" onclick={() => diffStore.retryDiffWithSync()}>Retry</Button>
-      </div>
+      <!-- The icon slot is always filled, so the message and Retry stay put. -->
+      <EmptyState role="status" title={error}>
+        {#snippet icon()}
+          {#if busy}
+            <Spinner size={24} label="Loading diff" />
+          {:else}
+            <TriangleAlertIcon size="24" />
+          {/if}
+        {/snippet}
+        <Button size="sm" disabled={busy} onclick={() => diffStore.retryDiffWithSync()}>Retry</Button>
+      </EmptyState>
     {:else if diff}
       <div class="diff-main">
         <ScrollBox
@@ -910,9 +918,5 @@
   .diff-state-msg {
     font-size: var(--font-size-md);
     color: var(--text-muted);
-  }
-
-  .diff-state-msg--error {
-    color: var(--accent-red);
   }
 </style>

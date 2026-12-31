@@ -316,6 +316,10 @@ export function createDiffStore(opts: DiffStoreOptions) {
   let diff = $state<DiffResult | null>(null);
   let loading = $state(false);
   let storeError = $state<string | null>(null);
+  // The failure a retry is rereading.
+  let retriedError = $state<string | null>(null);
+  // The pull request whose Retry is waiting on its sync request.
+  let retryingPull = $state("");
   let activeCommitLoad: AppExecution<void, ApiProblemError | TransientTransportError> | null = null;
   let activeWorkspaceLoad: AppExecution<void, ApiProblemError | TransientTransportError> | null = null;
 
@@ -386,7 +390,20 @@ export function createDiffStore(opts: DiffStoreOptions) {
     return loading;
   }
   function getDiffError(): string | null {
-    return storeError;
+    return storeError ?? retriedError;
+  }
+  function isDiffRetrying(): boolean {
+    return retryingPull !== "" && retryingPull === currentPullKey();
+  }
+  function currentPullKey(): string {
+    if (!currentOwner || !currentName || !currentNumber) return "";
+    return providerItemKey({
+      provider: currentProvider,
+      platformHost: resolvedPlatformHost(currentProvider, currentPlatformHost),
+      owner: currentOwner,
+      name: currentName,
+      number: currentNumber,
+    });
   }
   function getFileList(): FilesResult | null {
     if (currentWorkspaceID && fileList) {
@@ -691,6 +708,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
     loading = true;
     fileListLoading = includeFiles;
     storeError = null;
+    retriedError = null;
   }
 
   function reloadDiffOnly(): void {
@@ -719,15 +737,21 @@ export function createDiffStore(opts: DiffStoreOptions) {
 
   // Loads the shown diff again after a failed load, with a pull request's file
   // list and a commit list that failed too.
+  // The failure stays readable until the reread settles.
   function retryDiff(): void {
+    const failure = getDiffError();
     reloadShownDiff(() => loadDiff(currentOwner, currentName, currentNumber, currentRouteRef()));
+    retriedError = failure;
     if (commitsError !== null) loadCommits({ force: true });
   }
 
   // The Retry button. A read never restarts a failed first download, so a pull
   // request asks for the sync a page load asks for, then reads again.
   function retryDiffWithSync(): void {
-    if (!currentOwner || !currentName || !currentNumber) return retryDiff();
+    const pull = currentPullKey();
+    if (!pull) return retryDiff();
+    if (retryingPull === pull) return;
+    retryingPull = pull;
     const ref = currentRouteRef();
     const number = currentNumber;
     const sync = executeGeneratedApiRequest("POST asynchronous pull request synchronization", (client, signal) =>
@@ -735,7 +759,11 @@ export function createDiffStore(opts: DiffStoreOptions) {
         ? client.PullRequestsService.enqueuePrSyncOnHost({ ...providerHostRouteParams(ref), number }, { signal })
         : client.PullRequestsService.enqueuePrSync({ ...providerRouteParams(ref), number }, { signal }),
     );
-    runtime.runCommand(sync.pipe(Effect.ensuring(Effect.sync(retryDiff))), {
+    const reread = Effect.sync(() => {
+      if (retryingPull === pull) retryingPull = "";
+      if (currentPullKey() === pull) retryDiff();
+    });
+    runtime.runCommand(sync.pipe(Effect.ensuring(reread)), {
       operation: "retry pull request diff",
       safeContext: { owner: ref.owner, name: ref.name, number },
       onFailure: () => {},
@@ -1118,6 +1146,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
   }
 
   function applyDiffResult(data: DiffResponse): void {
+    retriedError = null;
     diff = normalizeDiffResult(data);
     setActiveIfNeeded(getVisibleDiffFiles());
   }
@@ -1171,6 +1200,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
     const generation = ++workspaceLoadGeneration;
     activeWorkspaceLoad?.interrupt();
     clearProviderDiffRead();
+    retriedError = null;
     const workspaceHostKey = options.workspaceHostKey;
     currentWorkspaceLoadToken = options.loadToken;
     const workspaceScopeChanged =
@@ -1320,6 +1350,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
             break;
           }
           if (preserveAttempt) {
+            retriedError = null;
             fileList = normalizeFilesResult(pendingFiles);
             diff = normalizeDiffResult(diffResult.success);
             setActiveIfNeeded(getVisibleDiffFiles());
@@ -1408,6 +1439,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
     fileList = null;
     loading = true;
     storeError = null;
+    retriedError = null;
 
     const ref = currentRouteRef();
     let settled = false;
@@ -1484,6 +1516,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
     diff = null;
     fileList = null;
     storeError = null;
+    retriedError = null;
     loading = false;
     fileListLoading = false;
     activeFile = null;
@@ -1525,6 +1558,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
     fileListLoading = false;
     commitsLoading = false;
     storeError = null;
+    retriedError = null;
     clearFilePreviewCache();
   }
 
@@ -1741,6 +1775,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
     getCurrentPR,
     isDiffLoading,
     getDiffError,
+    isDiffRetrying,
     getFileList,
     getVisibleFileList,
     getVisibleDiffFiles,

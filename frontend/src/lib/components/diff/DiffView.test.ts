@@ -99,6 +99,7 @@ function makeDiffStore(overrides: Partial<DiffStore> = {}): DiffStore {
     getVisibleFileList: () => fileList,
     isDiffLoading: () => false,
     getDiffError: () => null,
+    isDiffRetrying: () => false,
     getTabWidth: () => 4,
     getWordWrap: () => false,
     getRichPreview: () => false,
@@ -219,19 +220,56 @@ describe("DiffView", () => {
     expect(readPRDraft(await lineDraftKey(1))).toBe("for the first PR");
   });
 
-  it("shows a repository download as loading, with Retry", async () => {
-    const retryDiffWithSync = vi.fn();
-    const diff = makeDiffStore({
-      getDiff: () => null,
-      getDiffError: () => repositoryDownloadingMessage,
-      retryDiffWithSync,
-    });
+  it("disables Retry while the repository downloads", () => {
+    const diff = makeDiffStore({ getDiff: () => null, getDiffError: () => repositoryDownloadingMessage });
 
     renderDiffView(diff);
     expect(screen.getByText(repositoryDownloadingMessage)).toBeTruthy();
-    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(screen.getByRole("button", { name: "Retry" })).toHaveProperty("disabled", true);
+  });
 
-    expect(retryDiffWithSync).toHaveBeenCalledTimes(1);
+  it("keeps the failure and a disabled Retry in place until a retry settles", async () => {
+    let finishRead = () => {};
+    let held: Promise<void> | undefined;
+    const sync = Promise.withResolvers<void>();
+    const failure = { error: { title: "unavailable", status: 404 }, response: new Response(null, { status: 404 }) };
+    runtime = makeTestAppRuntime({
+      POST: vi.fn(async () => {
+        await sync.promise;
+        return { data: undefined, response: new Response(null, { status: 202 }) };
+      }),
+      GET: vi.fn(async () => {
+        await held;
+        return failure;
+      }),
+    });
+    const diff = createDiffStore({ runtime });
+    diff.loadDiff("acme", "widgets", 1, {
+      provider: "gitlab",
+      platformHost: "gitlab.com",
+      owner: "acme",
+      name: "widgets",
+      repoPath: "acme/widgets",
+    });
+    await waitFor(() => expect(diff.getDiffError()).not.toBeNull());
+    renderDiffView(diff);
+    const message = screen.getByText(diff.getDiffError()!);
+    const retry = screen.getByRole<HTMLButtonElement>("button", { name: "Retry" });
+    held = new Promise((resolve) => (finishRead = resolve));
+
+    await fireEvent.click(retry);
+    expect(retry.disabled).toBe(true);
+    expect(message.isConnected).toBe(true);
+
+    sync.resolve();
+    await waitFor(() => expect(diff.isDiffLoading()).toBe(true));
+    expect(retry.disabled).toBe(true);
+    expect(message.isConnected).toBe(true);
+
+    finishRead();
+    await waitFor(() => expect(retry.disabled).toBe(false));
+    expect(retry.isConnected).toBe(true);
+    expect(screen.getByText(message.textContent!)).toBe(message);
   });
 
   it.each([

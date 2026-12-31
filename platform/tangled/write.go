@@ -323,6 +323,9 @@ func (c *Client) SetMergeRequestState(ctx context.Context, ref platform.RepoRef,
 	if err != nil {
 		return platform.MergeRequest{}, err
 	}
+	// The CLI finished even if the caller has gone, and so must this.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeTimeout)
+	defer cancel()
 	if c.settle(ctx, record) {
 		if record.URI != "" {
 			if err := c.restoreMerge(ctx, record.URI); err != nil {

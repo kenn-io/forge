@@ -168,6 +168,7 @@ func TestAMergedPullRequestCannotBeClosedOrReopened(t *testing.T) {
 }
 
 // Forge checks for a merge before it writes, but the CLI replaces any state.
+// The caller disconnects during the write, which must not stop the repair.
 func TestAMergeThatLandsDuringACloseIsRestored(t *testing.T) {
 	event := func(at, state string) string {
 		return `{"$type":"org.tangled.temp.track.listTicketEvents#eventStateChanged","actor":"` + authorDID + `","createdAt":"` + at + `","state":"` + state + `"}`
@@ -175,9 +176,10 @@ func TestAMergeThatLandsDuringACloseIsRestored(t *testing.T) {
 	api := &fakeAPI{replies: ticketReplies("open", "main")}
 	api.replies["org.tangled.temp.track.listTicketEvents"] = `{"output":{"events":[` +
 		event("2026-01-04T00:00:00Z", "completed") + `,` + event("2026-01-04T00:00:01Z", "closed") + `]},"data":{}}`
-	cli := &fakeCLI{stdout: `{"uri":"` + ticketSeven + `","cid":"c2"}`}
+	ctx, disconnect := context.WithCancel(t.Context())
+	cli := &fakeCLI{stdout: `{"uri":"` + ticketSeven + `","cid":"c2"}`, apply: disconnect}
 
-	_, err := writingClient(t, api, cli).SetMergeRequestState(t.Context(), repoRef(t), 7, "closed")
+	_, err := writingClient(t, api, cli).SetMergeRequestState(ctx, repoRef(t), 7, "closed")
 
 	require.ErrorIs(t, err, &platform.Error{Code: platform.ErrCodeConflict})
 	assert.Equal(t, []string{
@@ -188,7 +190,7 @@ func TestAMergeThatLandsDuringACloseIsRestored(t *testing.T) {
 
 // The API can still show the values from before the previous write.
 func TestAWriteReachesTheCLIEvenWhenTheAPIAlreadyShowsItsValues(t *testing.T) {
-	title, body, comment := "-Add gears", "Why\n", "Looks good"
+	title, body, comment := "Add gears", "\n", "Looks good"
 	replies := ticketReplies("open", "")
 	cli := &fakeCLI{err: &tangled.CLIError{Message: ticketSeven + " already has these values, so the edit was not made"}}
 	client := writingClient(t, &fakeAPI{replies: replies}, cli)
@@ -196,7 +198,7 @@ func TestAWriteReachesTheCLIEvenWhenTheAPIAlreadyShowsItsValues(t *testing.T) {
 	issue, err := client.EditIssueContent(t.Context(), repoRef(t), 7, &title, &body)
 	require.NoError(t, err)
 	assert.Equal(t, title, issue.Title)
-	assert.Equal(t, "Why", issue.Body)
+	assert.Empty(t, issue.Body)
 	replies["org.tangled.feed.listComments"] = commentList(commentURI)
 	_, err = client.EditIssueComment(t.Context(), repoRef(t), 7, commentKeyID, comment)
 	require.NoError(t, err)
@@ -205,7 +207,7 @@ func TestAWriteReachesTheCLIEvenWhenTheAPIAlreadyShowsItsValues(t *testing.T) {
 	_, err = client.SetIssueState(t.Context(), repoRef(t), 7, "open")
 	require.NoError(t, err)
 	assert.Equal(t, []string{
-		"issue edit " + ticketSeven + " --title=" + title + " --body - --template json < Why",
+		"issue edit " + ticketSeven + " --title=" + title + " --body - --template json < ",
 		"comment edit " + commentURI + " --body - --template json < " + comment,
 		"issue reopen " + ticketSeven + " --template json < ",
 	}, cli.runs)

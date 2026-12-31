@@ -53,6 +53,9 @@ type fakeAPI struct {
 }
 
 func (f *fakeAPI) RoundTrip(r *http.Request) (*http.Response, error) {
+	if err := r.Context().Err(); err != nil {
+		return nil, err
+	}
 	name, ticket := strings.TrimPrefix(r.URL.Path, "/xrpc/"), ""
 	enriched := name == "org.tangled.query.enrichResponse"
 	var links []payloadLink

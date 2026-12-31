@@ -83,8 +83,14 @@ export function loadRecentItems(items: RecentsState["items"]) {
  * using exact number lookups (`numbers=[n]`) for `#n`, `repo#n`, and bare `n`
  * queries so jumping directly to any PR or issue stays fast even from Activity
  * when the Pulls and Issues lists have not been loaded.
+ *
+ * A bare number also scans titles, which takes far longer than the exact
+ * lookup, so `onExactMatches` receives the exact rows before the scans finish.
  */
-export const searchPaletteItems = Effect.fn("Palette.searchItems")(function* (query: PaletteItemSearchQuery) {
+export const searchPaletteItems = Effect.fn("Palette.searchItems")(function* (
+  query: PaletteItemSearchQuery,
+  onExactMatches: (matches: PaletteItemMatches) => void,
+) {
   const parsedNum = parseItemNumberQuery(query.query);
   const wantPulls = query.scope === "all" || query.scope === "items" || query.scope === "pr";
   const wantIssues = query.scope === "all" || query.scope === "items" || query.scope === "issue";
@@ -144,12 +150,19 @@ export const searchPaletteItems = Effect.fn("Palette.searchItems")(function* (qu
   if (parsedNum !== null) {
     const titleParams = { title_contains: query.query, state: "all", limit: PALETTE_GROUP_CAP };
     const textParams = { q: query.query, state: "all", limit: PALETTE_GROUP_CAP };
-    const [exactPulls, titlePulls, textPulls, exactIssues, titleIssues, textIssues] = yield* Effect.all(
+    const exactMatches = Effect.all(
+      {
+        pulls: wantPulls ? fetchNumberPulls(parsedNum.number, undefined) : Effect.succeed<PullRequest[]>([]),
+        issues: wantIssues ? fetchNumberIssues(parsedNum.number, undefined) : Effect.succeed<Issue[]>([]),
+      },
+      { concurrency: "unbounded" },
+    ).pipe(Effect.tap((matches) => Effect.sync(() => onExactMatches(matches))));
+    // The exact lookups go first: browsers queue requests past six per HTTP/1.1 host.
+    const [exact, titlePulls, textPulls, titleIssues, textIssues] = yield* Effect.all(
       [
-        wantPulls ? fetchNumberPulls(parsedNum.number, undefined) : Effect.succeed<PullRequest[]>([]),
+        exactMatches,
         wantPulls ? listPulls(titleParams) : Effect.succeed<PullRequest[]>([]),
         wantPulls ? listPulls(textParams) : Effect.succeed<PullRequest[]>([]),
-        wantIssues ? fetchNumberIssues(parsedNum.number, undefined) : Effect.succeed<Issue[]>([]),
         wantIssues ? listIssues(titleParams) : Effect.succeed<Issue[]>([]),
         wantIssues ? listIssues(textParams) : Effect.succeed<Issue[]>([]),
       ],
@@ -157,13 +170,13 @@ export const searchPaletteItems = Effect.fn("Palette.searchItems")(function* (qu
     );
     return {
       pulls: rankPaletteItems(
-        [...exactPulls, ...titlePulls, ...textPulls],
+        [...exact.pulls, ...titlePulls, ...textPulls],
         query.query,
         PALETTE_GROUP_CAP,
         query.activeRepoFilter,
       ),
       issues: rankPaletteItems(
-        [...exactIssues, ...titleIssues, ...textIssues],
+        [...exact.issues, ...titleIssues, ...textIssues],
         query.query,
         PALETTE_GROUP_CAP,
         query.activeRepoFilter,

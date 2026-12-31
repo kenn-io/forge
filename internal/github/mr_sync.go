@@ -142,7 +142,7 @@ func (s *Syncer) SyncMRForRepository(
 	number int,
 ) error {
 	return s.syncMRForRepoResolved(
-		ctx, repo, number, mrDetailFull, nil, nil, nil, nil, &repoID, nil,
+		ctx, repo, number, mrDetailFull, nil, nil, nil, nil, &repoID, nil, nil,
 	)
 }
 
@@ -212,7 +212,7 @@ func (s *Syncer) syncMRWithWatchedRefTracking(
 		return nil
 	}
 	return s.syncMRForRepoResolved(
-		ctx, repo, mr.Number, mrDetailBackground, providerAttempted, nil, nil, nil, nil, resolutions,
+		ctx, repo, mr.Number, mrDetailBackground, providerAttempted, nil, nil, nil, nil, resolutions, nil,
 	)
 }
 
@@ -224,7 +224,7 @@ func (s *Syncer) syncMRForRepo(
 	providerAttempted *bool,
 ) error {
 	return s.syncMRForRepoResolved(
-		ctx, repo, number, mode, providerAttempted, nil, nil, nil, nil, nil,
+		ctx, repo, number, mode, providerAttempted, nil, nil, nil, nil, nil, nil,
 	)
 }
 
@@ -410,6 +410,7 @@ func (s *Syncer) syncMRForRepoResolved(
 	lifecyclePersisted *bool,
 	expectedRepoID *int64,
 	resolutions repoResolutionCache,
+	onParentStored func(),
 ) (retErr error) {
 	if resolvedRepoID != nil {
 		*resolvedRepoID = 0
@@ -439,15 +440,6 @@ func (s *Syncer) syncMRForRepoResolved(
 		*resolvedRepoID = repoID
 	}
 	repo = resolvedRef
-	removed, err := s.removedUpstreamForLiveSync(
-		ctx, repoID, db.ArchiveItemTypeMergeRequest, number,
-	)
-	if err != nil {
-		return fmt.Errorf("check MR #%d visibility: %w", number, err)
-	}
-	if removed {
-		return nil
-	}
 	// Preserve derived fields that provider detail doesn't populate. CI is
 	// refreshed later in this sync path; keeping the previous values here
 	// prevents detail reads from briefly seeing "no CI" during refresh.
@@ -457,11 +449,21 @@ func (s *Syncer) syncMRForRepoResolved(
 	if err != nil {
 		return fmt.Errorf("get existing MR #%d: %w", number, err)
 	}
-	if repo.Archived && !IsArchiveSyncBudgetContext(ctx) && (mode != mrDetailFull || providerAttempted != nil) &&
-		(existing == nil || existing.State == db.MergeRequestStateOpen || existing.DetailFetchedAt != nil) {
-		slog.Debug("skipping MR detail sync for archived repo",
-			"repo", owner+"/"+name, "number", number,
-		)
+
+	if repo.Archived && !IsArchiveSyncBudgetContext(ctx) {
+		firstDiff := mode == mrDetailPage && s.clones != nil && downloadsOnUse(repo) && existing != nil && existing.DiffHeadSHA == ""
+		firstClosedDetail := mode == mrDetailPage && existing != nil && existing.State != db.MergeRequestStateOpen && existing.DetailFetchedAt == nil
+		if providerAttempted != nil || (mode != mrDetailFull && !firstDiff && !firstClosedDetail) {
+			return nil
+		}
+	}
+	removed, err := s.removedUpstreamForLiveSync(
+		ctx, repoID, db.ArchiveItemTypeMergeRequest, number,
+	)
+	if err != nil {
+		return fmt.Errorf("check MR #%d visibility: %w", number, err)
+	}
+	if removed {
 		return nil
 	}
 	ctx = withCloneRepositoryIdentity(ctx, repo)
@@ -682,6 +684,9 @@ func (s *Syncer) syncMRForRepoResolved(
 		if !applied {
 			return supersededDetailSync(ctx)
 		}
+	}
+	if onParentStored != nil && normalized.CIObservedAt != nil {
+		onParentStored()
 	}
 
 	var diffErr error

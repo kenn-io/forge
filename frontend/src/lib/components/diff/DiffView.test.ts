@@ -8,7 +8,6 @@ import { makeTestAppRuntime } from "../../testing/effect-layers.js";
 import { getAllCheatsheetEntries } from "../../stores/keyboard/registry.svelte.js";
 import {
   createDiffStore,
-  repositoryDownloadingMessage,
   type DiffScrollTarget,
   type DiffStore,
   type LoadWorkspaceDiffOptions,
@@ -160,14 +159,18 @@ describe("DiffView", () => {
   });
 
   it("loads the diff again from Retry after a failed load", async () => {
-    const retryDiff = vi.fn();
-    const diff = makeDiffStore({ getDiff: () => null, getDiffError: () => "Could not reach Kenn Forge", retryDiff });
+    const retryDiffWithSync = vi.fn();
+    const diff = makeDiffStore({
+      getDiff: () => null,
+      getDiffError: () => "Could not reach Kenn Forge",
+      retryDiffWithSync,
+    });
 
     renderDiffView(diff);
     expect(screen.getByText("Could not reach Kenn Forge")).toBeTruthy();
     await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 
-    expect(retryDiff).toHaveBeenCalledTimes(1);
+    expect(retryDiffWithSync).toHaveBeenCalledTimes(1);
   });
 
   it("keeps separate line comment drafts for two PRs", async () => {
@@ -183,21 +186,6 @@ describe("DiffView", () => {
 
     expect(readPRDraft(await lineDraftKey(2))).toBeUndefined();
     expect(readPRDraft(await lineDraftKey(1))).toBe("for the first PR");
-  });
-
-  it("shows a repository download as loading, with Retry", async () => {
-    const retryDiff = vi.fn();
-    const diff = makeDiffStore({
-      getDiff: () => null,
-      getDiffError: () => repositoryDownloadingMessage,
-      retryDiff,
-    });
-
-    renderDiffView(diff);
-    expect(screen.getByText(repositoryDownloadingMessage)).toBeTruthy();
-    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-
-    expect(retryDiff).toHaveBeenCalledTimes(1);
   });
 
   it.each([

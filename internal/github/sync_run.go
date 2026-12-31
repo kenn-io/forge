@@ -964,7 +964,7 @@ func (s *Syncer) runOnceWithSlot(
 		if i >= total-picked {
 			break
 		}
-		if bucket, err := s.bucketKeyForRepo(r, false); err == nil && admitted(bucket, r) && s.needsInitialClone(ctx, r) {
+		if bucket, err := s.bucketKeyForRepo(r, false); err == nil && admitted(bucket, r) && s.needsInitialList(ctx, r) {
 			unlisted = append(unlisted, i)
 		}
 	}

@@ -2667,12 +2667,9 @@ func pullClonePreparationProblem(
 
 // pullDiffUnavailable explains why a pull request has no diff yet. A
 // repository's first sync lists its pull requests before its clone finishes.
-func pullDiffUnavailable(repo *db.Repo, detail string) error {
-	if repo.LastSyncStartedAt != nil && repo.LastSyncCompletedAt == nil {
-		return httpapi.NotFound(
-			httpapi.CodeNotFound, detail,
-			map[string]any{"reason": "repositoryDownloading"},
-		)
+func (s *Handler) pullDiffUnavailable(ctx context.Context, repo *db.Repo, number int, detail string) error {
+	if (s.startPullDownload != nil && s.startPullDownload(ctx, *repo, number)) || (repo.LastSyncStartedAt != nil && repo.LastSyncCompletedAt == nil) {
+		return httpapi.RepositoryDownloading(detail)
 	}
 	return httpapi.NotFound(httpapi.CodeNotFound, detail, nil)
 }
@@ -2687,7 +2684,7 @@ func (s *Handler) getCommits(ctx context.Context, input *repoNumberInput) (*getC
 	}
 	repo, shas := resolved.repo, resolved.shas
 	if shas.DiffHeadSHA == "" || shas.MergeBaseSHA == "" {
-		return nil, pullDiffUnavailable(repo, "commits not available for this pull request")
+		return nil, s.pullDiffUnavailable(ctx, repo, input.Number, "commits not available for this pull request")
 	}
 
 	host := repoProviderHost(*repo)
@@ -2764,7 +2761,7 @@ func (s *Handler) resolveDiffRange(
 	}
 	repo, shas := resolved.repo, resolved.shas
 	if shas.DiffHeadSHA == "" || shas.MergeBaseSHA == "" {
-		return nil, pullDiffUnavailable(repo, "diff not available for this pull request")
+		return nil, s.pullDiffUnavailable(ctx, repo, input.Number, "diff not available for this pull request")
 	}
 
 	host := repoProviderHost(*repo)
@@ -3029,7 +3026,7 @@ func (s *Handler) getFilesRouteCore(ctx context.Context, input *getFilesInput) (
 	}
 	repo, shas := resolved.repo, resolved.shas
 	if shas.DiffHeadSHA == "" || shas.MergeBaseSHA == "" {
-		return nil, db.DiffSHAs{}, httpapi.NotFound(httpapi.CodeNotFound, "file list not available for this pull request", nil)
+		return nil, db.DiffSHAs{}, s.pullDiffUnavailable(ctx, repo, input.Number, "file list not available for this pull request")
 	}
 
 	host := repoProviderHost(*repo)

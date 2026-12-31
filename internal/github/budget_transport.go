@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/time/rate"
+
 	"go.kenn.io/forge/githubapp"
 	"go.kenn.io/forge/platform"
 )
@@ -21,12 +23,19 @@ type (
 	archiveProviderAttemptReservationKey struct{}
 	backgroundResponseTimeoutKey         struct{}
 	repoResponseTimeoutKey               struct{}
+	requestPaceKey                       struct{}
 )
 
 const backgroundResponseTimeout = 2 * time.Minute
 
 func withBackgroundResponseTimeout(ctx context.Context) context.Context {
 	return context.WithValue(ctx, backgroundResponseTimeoutKey{}, true)
+}
+
+// withRequestPace makes every provider request under ctx, including pages and
+// authentication retries, wait for its turn under pace.
+func withRequestPace(ctx context.Context, pace *rate.Limiter) context.Context {
+	return context.WithValue(ctx, requestPaceKey{}, pace)
 }
 
 // archiveAttemptAllowance is a shared, mutable counter of the provider capacity
@@ -309,6 +318,11 @@ func archiveAttemptProviderReserved(ctx context.Context) bool {
 func (t *budgetTransport) RoundTrip(
 	req *http.Request,
 ) (*http.Response, error) {
+	if pace, ok := req.Context().Value(requestPaceKey{}).(*rate.Limiter); ok {
+		if err := pace.Wait(req.Context()); err != nil {
+			return nil, fmt.Errorf("wait for a turn under the request pace: %w", err)
+		}
+	}
 	background := t.tracker != nil && req.Context().Value(userRefreshKey{}) == nil &&
 		(IsSyncBudgetContext(req.Context()) || req.Context().Value(backgroundDiscoveryKey{}) != nil)
 	if background {

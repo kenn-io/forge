@@ -235,6 +235,8 @@ func (s *Server) wireHandlers() {
 	}
 	s.activityapi.DefaultPlatformHost = s.settingsapi.DefaultPlatformHost
 	s.activityapi.EnqueueDetailSync = s.syncevents.EnqueueDetailSync
+	s.providerapi.StartPullDownload = s.activityapi.StartPullDownload
+	s.activityapi.StartDetailSyncOnce = s.syncevents.StartDetailSyncOnce
 	s.activityapi.EnqueueDetailSyncOrRerun = s.syncevents.EnqueueDetailSyncOrRerun
 	s.activityapi.FilterConfiguredRepoSummaries = s.repoapi.FilterConfiguredRepoSummaries
 	s.activityapi.FilterConfiguredRepos = s.repoapi.FilterConfiguredRepos

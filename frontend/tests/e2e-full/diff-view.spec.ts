@@ -3079,9 +3079,8 @@ test.describe("diff view", () => {
     await mockDiffApiError(page, 404, "diff not available for this pull request");
     await navigateToDiff(page);
 
-    await expect(page.locator(".diff-state-msg--error")).toHaveText("diff not available for this pull request", {
-      timeout: 10_000,
-    });
+    const status = page.locator(".diff-body").getByRole("status");
+    await expect(status.getByText("diff not available for this pull request", { exact: true })).toBeVisible();
   });
 
   test("diff content shows hunk headers and line types", async ({ page }) => {

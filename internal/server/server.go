@@ -1114,6 +1114,7 @@ func newServer(
 			FilterRepos:                   s.filterTrackedRepos,
 			RepoOperations:                s.operationapi.RepoOperations,
 			RepoOperationsForMergeRequest: s.operationapi.RepoOperationsForMergeRequest,
+			StartPullDownload:             s.activityapi.StartPullDownload,
 			EnqueueDetailSyncOrRerun:      s.syncevents.EnqueueDetailSyncOrRerunWithCompletion,
 			Broadcast: func(event pullapi.Event) uint64 {
 				return s.hub.Broadcast(syncevents.Event{Type: event.Type, Data: event.Data})

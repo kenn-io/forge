@@ -456,6 +456,10 @@ func ServiceUnavailable(detail string) huma.StatusError {
 	return NewProblem(http.StatusServiceUnavailable, CodeServiceUnavailable, detail, nil)
 }
 
+func RepositoryDownloading(detail string) *ProblemError {
+	return NewProblem(http.StatusServiceUnavailable, CodeServiceUnavailable, detail, map[string]any{"reason": "repositoryDownloading"})
+}
+
 // HubUnavailable reports that a spoke cannot reach its federation's
 // provider owner. Callers may retry, but must not read local provider tables.
 func HubUnavailable(detail string) *ProblemError {

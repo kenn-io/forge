@@ -223,56 +223,118 @@ describe("createDiffStore loadDiff", () => {
     expect(calls.filter((url) => url.includes("/files"))).toHaveLength(2);
   });
 
-  it("retries a failed pull request diff with its file list", async () => {
-    const calls: string[] = [];
-    let failing = true;
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      calls.push(url);
-      if (failing) return Response.json({ title: "Internal Server Error", status: 500 }, { status: 500 });
-      if (url.includes("/files")) return Response.json(makeFilesResult(["src/app.ts"]));
-      if (url.includes("/diff")) return Response.json(makeDiffResult(["src/app.ts"]));
-      return Response.json({}, { status: 404 });
-    });
+  it("clears the previous pull request's error while loading another", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json({ title: "Unavailable" }, { status: 404 }),
+    );
     const store = createDiffStore({ client: testClient() });
-
     await loadDiff(store, "owner", "repo", 1, ownerRepoRef);
     expect(store.getDiffError()).not.toBeNull();
-    failing = false;
-    calls.length = 0;
-    store.retryDiff();
-    await vi.waitFor(() => expect(store.getDiff()?.files.map((file) => file.path)).toEqual(["src/app.ts"]));
 
+    store.loadDiff("owner", "repo", 2, ownerRepoRef);
+    expect(store.isDiffLoading()).toBe(true);
     expect(store.getDiffError()).toBeNull();
-    expect(calls.some((url) => url.includes("/files"))).toBe(true);
-    expect(calls.some((url) => url.includes("/diff"))).toBe(true);
+    await vi.waitFor(() => expect(store.isDiffLoading()).toBe(false));
   });
 
-  it("retries a failed commit list with the failed pull request diff", async () => {
+  it("rereads the diff when the download finishes before the downloading response", async () => {
+    const pending = Promise.withResolvers<Response>();
+    let reads = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/files")) return Response.json(makeFilesResult([]));
+      if (++reads === 1) return pending.promise;
+      return Response.json(makeDiffResult([]));
+    });
+    const store = createDiffStore({ client: testClient() });
+    store.loadDiff("owner", "repo", 1, ownerRepoRef);
+    await vi.waitFor(() => expect(reads).toBe(1));
+    store.rereadFailedDiff();
+    pending.resolve(
+      Response.json({ code: "serviceUnavailable", details: { reason: "repositoryDownloading" } }, { status: 503 }),
+    );
+    await vi.waitFor(() => expect(store.getDiff()?.files).toEqual([]));
+    expect(store.getDiffError()).toBeNull();
+  });
+
+  // The server never restarts a failed first download for a read, only for the
+  // pull request sync a page load asks for.
+  it("downloads a diff again from Retry after a failed first download", async () => {
+    let downloaded = false;
+    const post = vi.fn(async () => {
+      downloaded = true;
+      return { data: undefined, response: new Response(null, { status: 202 }) };
+    });
+    const data = makeDiffResult(["a.ts"]);
+    const failure = { error: { title: "unavailable", status: 404 }, response: new Response(null, { status: 404 }) };
+    runtime = makeTestAppRuntime({
+      POST: post,
+      GET: vi.fn(async () => (downloaded ? { data, response: new Response() } : failure)),
+    });
+    const diff = createRuntimeDiffStore({ runtime });
+    await loadDiff(diff, "owner", "repo", 1, ownerRepoRef);
+    expect(diff.getDiffError()).not.toBeNull();
+    expect(post).not.toHaveBeenCalled();
+    diff.retryDiffWithSync();
+    await vi.waitFor(() => expect(diff.getDiff()?.files[0]?.path).toBe("a.ts"));
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { failedDiff: true, requests: ["commits", "diff", "files"] },
+    { failedDiff: false, requests: ["commits"] },
+  ])("rereads $requests after a download finishes", async ({ failedDiff, requests }) => {
+    const retried: string[] = [];
     let cloning = true;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      if (cloning) {
+      const endpoint = new URL(url, "http://kenn-forge.test").pathname.split("/").at(-1)!;
+      if (!cloning) retried.push(endpoint);
+      if (cloning && (failedDiff || endpoint === "commits")) {
         return Response.json(
-          { code: "notFound", detail: "not available", details: { reason: "repositoryDownloading" } },
-          { status: 404 },
+          { code: "serviceUnavailable", detail: "not available", details: { reason: "repositoryDownloading" } },
+          { status: 503 },
         );
       }
-      if (url.includes("/commits")) return Response.json({ commits: [] });
-      if (url.includes("/files")) return Response.json(makeFilesResult(["src/app.ts"]));
+      if (endpoint === "commits") return Response.json({ commits: [{ sha: "abc123" }] });
+      if (endpoint === "files") return Response.json(makeFilesResult(["src/app.ts"]));
       return Response.json(makeDiffResult(["src/app.ts"]));
     });
     const store = createDiffStore({ client: testClient() });
 
     await loadDiff(store, "owner", "repo", 1, ownerRepoRef);
     await loadCommits(store);
-    expect(store.getDiffError()).toBe(repositoryDownloadingMessage);
+    expect(store.getDiffError()).toBe(failedDiff ? repositoryDownloadingMessage : null);
     expect(store.getCommitsError()).toBe(repositoryDownloadingMessage);
     cloning = false;
-    store.retryDiff();
+    store.rereadFailedDiff();
 
-    await vi.waitFor(() => expect(store.getCommits()).toEqual([]));
+    await vi.waitFor(() => expect(store.getCommits()?.map((commit) => commit.sha)).toEqual(["abc123"]));
+    await vi.waitFor(() => expect(store.isDiffLoading()).toBe(false));
+    expect(store.getDiff()?.files.map((file) => file.path)).toEqual(["src/app.ts"]);
     expect(store.getCommitsError()).toBeNull();
+    expect(store.getDiffError()).toBeNull();
+    expect(retried.sort()).toEqual(requests);
+  });
+
+  it("keeps a commit diff retry running when a live update arrives", async () => {
+    const retry = Promise.withResolvers<Response>();
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json({ detail: "unavailable" }, { status: 404 }))
+      .mockReturnValueOnce(retry.promise)
+      .mockImplementation(async () => Response.json(makeDiffResult(["src/app.ts"])));
+    const store = createDiffStore({ client: testClient() });
+    store.loadCommitDiff(ownerRepoRef, "abc123");
+    await vi.waitFor(() => expect(store.getDiffError()).not.toBeNull());
+
+    store.retryDiff();
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    store.rereadFailedDiff();
+    retry.resolve(Response.json(makeDiffResult(["src/app.ts"])));
+
+    await vi.waitFor(() => expect(store.getDiff()?.files[0]?.path).toBe("src/app.ts"));
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
   it("shares individual and bulk collapse state within each repository commit", async () => {

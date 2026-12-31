@@ -3,10 +3,12 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -16,14 +18,177 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/gitclone"
 	ghclient "go.kenn.io/forge/internal/github"
+	"go.kenn.io/forge/internal/mcpserver"
+	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/server/itemapi"
 	"go.kenn.io/forge/internal/server/syncevents"
+	"go.kenn.io/forge/internal/testutil"
+	"go.kenn.io/forge/internal/testutil/dbtest"
+	"go.kenn.io/forge/internal/testutil/gitfixture"
 	"go.kenn.io/forge/internal/testutil/tokenauthtest"
+	"go.kenn.io/forge/platform"
 	platformgithub "go.kenn.io/forge/platform/github"
 
 	serverfake "go.kenn.io/forge/internal/testutil/serverfake"
 )
+
+func TestPullDownloadRetries(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		pageFirst, mcp bool
+		failures       int32
+	}{
+		{name: "page first", pageFirst: true, failures: 2},
+		{name: "diff first", failures: 2},
+		{name: "MCP", mcp: true, failures: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			serverfake.RunParallelServerTest(t)
+			acquireRootWorkspaceGitSlot(t)
+			ctx := t.Context()
+			database := dbtest.Open(t)
+			remote, head := gitfixture.ForkPullRemote(t, "feature", 1)
+			base := gitfixture.SHA(t, remote, "main")
+			serverfake.SeedPR(t, database, "acme", "widget", 1)
+			id := testutil.FixtureRepoID("acme", "widget")
+			ref := ghclient.RepoRef{Platform: "github", PlatformHost: "github.com", Owner: "acme", Name: "widget", RepoPath: "acme/widget", Key: platform.RepositoryIDKey(id), CloneURL: remote}
+			var calls atomic.Int32
+			hold := make(chan struct{})
+			release := sync.OnceFunc(func() { close(hold) })
+			mock := &serverfake.MockGH{
+				GetRepositoryFn: func(context.Context, string, string) (*gh.Repository, error) {
+					return &gh.Repository{ID: &id, Name: &ref.Name, Owner: &gh.User{Login: &ref.Owner}, CloneURL: &remote, DefaultBranch: new("main")}, nil
+				},
+				GetPullRequestFn: func(ctx context.Context, _, _ string, number int) (*gh.PullRequest, error) {
+					call := calls.Add(1)
+					if call <= tc.failures {
+						select {
+						case <-hold:
+						case <-ctx.Done():
+							return nil, ctx.Err()
+						}
+						return nil, errors.New("provider unavailable")
+					}
+					when := gh.Timestamp{Time: time.Now().UTC().Add(time.Minute)}
+					pr := &gh.PullRequest{ID: new(int64(number * 1000)), Number: &number, Title: new("Change"), State: new("open"), CreatedAt: &when, UpdatedAt: &when, Head: &gh.PullRequestBranch{SHA: &head, Ref: new("feature")}, Base: &gh.PullRequestBranch{SHA: &base, Ref: new("main")}}
+					return pr, nil
+				},
+			}
+			mock.KnowRoute(id, "acme", "widget")
+			clones := gitclone.New(t.TempDir(), nil)
+			t.Cleanup(clones.Wait)
+			syncer := ghclient.NewSyncer(map[string]ghclient.Client{"github.com": mock}, database, clones, []ghclient.RepoRef{ref}, time.Minute, nil, nil)
+			t.Cleanup(syncer.Stop)
+			srv := New(database, syncer, nil, "/", nil, ServerOptions{Clones: clones})
+			t.Cleanup(func() { serverfake.GracefulShutdown(t, srv) })
+			t.Cleanup(release)
+			events, _ := srv.hub.Subscribe(ctx, false)
+			page := func() {
+				_, err := srv.activityapi.EnqueuePRSync(ctx, &itemapi.RepoNumberInput{Provider: "github", Owner: "acme", Name: "widget", Number: 1})
+				require.NoError(t, err)
+			}
+			reason := func(endpoint string, status int) any {
+				t.Helper()
+				resp := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/pulls/gh/acme/widget/1/"+endpoint, nil)
+				require.Equal(t, status, resp.Code, resp.Body.String())
+				var problem httpapi.ProblemError
+				require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &problem))
+				return problem.Details["reason"]
+			}
+			item := mcpserver.ItemIdentity{Type: "pr", Provider: "github", PlatformHost: "github.com", RepoKey: ref.Key, Owner: "acme", Name: "widget", Number: 1}
+			if tc.pageFirst {
+				page()
+			}
+			if tc.mcp {
+				_, err := srv.MCPBackend().GetPullDiff(ctx, item, false)
+				var problem *mcpserver.Error
+				require.ErrorAs(t, err, &problem)
+				require.True(t, problem.Retryable, problem.Kind)
+				require.Equal(t, "repositoryDownloading", problem.Details["reason"])
+			}
+			for _, endpoint := range []string{"diff", "files", "commits"} {
+				require.Equal(t, "repositoryDownloading", reason(endpoint, http.StatusServiceUnavailable))
+			}
+			if !tc.pageFirst && !tc.mcp {
+				page()
+			}
+			release()
+			waitForFailure := func() {
+				t.Helper()
+				select {
+				case event := <-events:
+					require.Equal(t, "data_changed", event.Event.Type)
+				case <-time.After(5 * time.Second):
+					require.FailNow(t, "no notification after provider failure")
+				}
+			}
+			waitForFailure()
+			if tc.pageFirst {
+				// Joining the page sync didn't consume the reader's attempt.
+				require.Equal(t, "repositoryDownloading", reason("diff", http.StatusServiceUnavailable))
+				waitForFailure()
+			}
+			for _, endpoint := range []string{"diff", "files", "commits"} {
+				require.Nil(t, reason(endpoint, http.StatusNotFound))
+			}
+			srv.bg.Wait()
+			require.Equal(t, tc.failures, calls.Load())
+			if tc.mcp {
+				_, err := srv.MCPBackend().GetPullDiff(ctx, item, true)
+				var problem *mcpserver.Error
+				require.ErrorAs(t, err, &problem)
+				require.False(t, problem.Retryable, problem.Kind)
+				srv.bg.Wait()
+				require.Equal(t, tc.failures, calls.Load())
+			}
+			page()
+			srv.bg.Wait()
+			require.Equal(t, tc.failures+1, calls.Load())
+			if tc.mcp {
+				diff, err := srv.MCPBackend().GetPullDiff(ctx, item, true)
+				require.NoError(t, err)
+				require.Len(t, diff.Files, 1)
+				require.Equal(t, tc.failures+1, calls.Load())
+			}
+			resp := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/pulls/gh/acme/widget/1/diff", nil)
+			require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
+			require.Contains(t, resp.Body.String(), "fork.txt")
+			if tc.mcp {
+				serverfake.SeedPR(t, database, "acme", "widget", 2)
+				item.Number = 2
+				_, err := srv.MCPBackend().GetPullDiff(ctx, item, false)
+				var problem *mcpserver.Error
+				require.ErrorAs(t, err, &problem)
+				require.True(t, problem.Retryable, problem.Kind)
+				srv.bg.Wait()
+				diff, err := srv.MCPBackend().GetPullDiff(ctx, item, false)
+				require.NoError(t, err)
+				require.Len(t, diff.Files, 1)
+			}
+		})
+	}
+}
+
+func TestFailedPageSyncWithoutWaitingReaderDoesNotNotify(t *testing.T) {
+	srv, database, _ := setupTestServer(t)
+	serverfake.SeedPR(t, database, "acme", "widget", 1)
+	repo, err := database.GetRepoByIdentity(t.Context(), serverfake.VerifiedGitHubRepoIdentity("github.com", "acme", "widget"))
+	require.NoError(t, err)
+
+	const key = "pr:github:github.com:acme/widget#1"
+	events, _ := srv.hub.Subscribe(t.Context(), false)
+	require.True(t, srv.syncevents.EnqueueDetailSyncOrRerun(key, nil, repo.Repo, 1, func(context.Context) error {
+		return errors.New("provider unavailable")
+	}))
+	srv.bg.Wait()
+	select {
+	case event := <-events:
+		require.FailNow(t, "unexpected event without a waiting reader", "%s", event.Event.Type)
+	default:
+	}
+}
 
 func TestEnqueueDetailSyncOrRerunRunsPendingAfterInFlight(t *testing.T) {
 	serverfake.RunParallelServerTest(t)

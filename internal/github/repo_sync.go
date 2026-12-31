@@ -78,6 +78,9 @@ func (s *Syncer) syncRepoResolving(
 	resolvedRef, repoID, resolvedRepo, err := s.reconcileRepoIdentityObservation(ctx, repo, true)
 	if err != nil {
 		err = fmt.Errorf("resolve repo identity %s/%s: %w", repo.Owner, repo.Name, err)
+		if !s.usesOrgChanges(repo) {
+			return err
+		}
 		if errors.Is(err, platform.ErrNotFound) || platformgithub.StatusCode(err) == 404 {
 			err = fmt.Errorf("%s: %w", missingRepo, err)
 		}
@@ -135,7 +138,9 @@ func (s *Syncer) syncRepoResolving(
 	fetchClone := func() {
 		if err := s.ensureClone(ctx, repo); err != nil {
 			if !isReportedGitAccessFailure(err) {
-				cloneErr = err.Error()
+				if s.usesOrgChanges(repo) {
+					cloneErr = err.Error()
+				}
 				slog.Warn("bare clone fetch failed", "repo", repo.Owner+"/"+repo.Name, "err", err)
 			}
 			return

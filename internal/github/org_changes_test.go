@@ -37,7 +37,7 @@ func orgTestRepos(t *testing.T, n int, serverURL string, client Client) *Syncer 
 		require.NoError(t, err)
 		at := time.Now().UTC().Add(-7 * time.Hour)
 		require.NoError(t, d.UpdateRepoSyncStarted(ctx, id, at))
-		require.NoError(t, d.UpdateRepoSyncCompleted(ctx, id, at, ""))
+		require.NoError(t, d.UpdateRepoSyncCompleted(ctx, id, time.Now().UTC().Add(-time.Minute), ""))
 		repos = append(repos, RepoRef{Owner: "acme", Name: name, PlatformHost: "github.com", RepoID: id, Key: identity.Key})
 	}
 	s := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos, 5*time.Minute, nil, nil)
@@ -148,9 +148,29 @@ func TestOrgChangesSearchWindows(t *testing.T) {
 	}
 }
 
-func TestOrgChangesRetry(t *testing.T) {
+func TestOrgChangesAfterWeekAway(t *testing.T) {
+	server := orgServer(t, func(req orgRequest) string {
+		assert.Empty(t, req.Variables.Query, "a week of changes needs a direct read")
+		return ""
+	})
+	s := orgTestRepos(t, 101, server.URL, &mockClient{})
+	s.SetClock(func() time.Time { return time.Now().Add(7 * 24 * time.Hour) })
+	require.Len(t, orgRun(t, s), 101)
+}
+
+func TestOrgChangesSmallOwnerLookupFailure(t *testing.T) {
 	ctx := t.Context()
-	now := time.Now().UTC().Truncate(time.Second)
+	client := &mockClient{getRepositoryFn: func(context.Context, string, string) (*gh.Repository, error) { return nil, mockNotFound() }}
+	s := orgTestRepos(t, 100, "", client)
+	repo := s.TrackedRepos()[0]
+	require.Error(t, s.syncRepo(ctx, repo))
+	row, err := s.db.GetRepoByID(ctx, repo.RepoID)
+	require.NoError(t, err)
+	require.Empty(t, row.LastSyncError)
+}
+
+func TestOrgChangesRetry(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second).Add(4 * time.Minute)
 	var pass atomic.Int32
 	server := orgServer(t, func(req orgRequest) string {
 		if req.Variables.Query == "" {
@@ -178,20 +198,15 @@ func TestOrgChangesRetry(t *testing.T) {
 	s := orgTestRepos(t, 101, server.URL, client)
 	s.SetClock(func() time.Time { return now })
 	repo := s.TrackedRepos()[90]
-	before, err := s.db.GetRepoByID(ctx, repo.RepoID)
-	require.NoError(t, err)
 	for i := range 2 {
 		pass.Store(int32(i))
-		require.Len(t, orgRun(t, s), 1)
+		require.Len(t, orgRun(t, s), 101)
 		require.NotEmpty(t, s.Status().LastError)
-		after, err := s.db.GetRepoByID(ctx, repo.RepoID)
-		require.NoError(t, err)
-		require.Equal(t, before.LastSyncCompletedAt, after.LastSyncCompletedAt)
 	}
 	pass.Store(2)
 	require.NotContains(t, orgRun(t, s), repo.Name)
 	pass.Store(3)
-	require.Equal(t, []string{repo.Name, "repo003"}, orgRun(t, s))
+	require.Equal(t, []string{repo.Name}, orgRun(t, s))
 	pass.Store(4)
 	restarted := NewSyncer(map[string]Client{"github.com": client}, s.db, nil, s.TrackedRepos(), s.interval, nil, nil)
 	t.Cleanup(restarted.Stop)
@@ -237,7 +252,10 @@ func TestOrgChangesDaily(t *testing.T) {
 		require.Len(t, seen, 100)
 		require.Equal(t, 1, seen["repo000"])
 		time.Sleep(24*time.Hour - 100*s.interval)
-		require.Equal(t, []string{"repo090"}, orgRun(t, s))
+		catchUp := orgRun(t, s)
+		require.Len(t, catchUp, 88)
+		require.Contains(t, catchUp, "repo090")
+		require.NotContains(t, catchUp, "repo000")
 		time.Sleep(s.interval)
 		require.Equal(t, []string{"repo000"}, orgRun(t, s))
 	})

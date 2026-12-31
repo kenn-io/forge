@@ -137,24 +137,46 @@ type orgCandidate struct {
 	ageFrom time.Time
 }
 
-// splitUnchanged keeps configured order for changed and explicitly requested
-// repositories. Only the daily sweep moves to the back of the worker queue.
-func (s *Syncer) splitUnchanged(ctx context.Context, all, repos, priority, bypass []RepoRef, eligible map[string]bool) (read, quiet []RepoRef, runErr error) {
-	type ownerKey struct{ host, owner string }
-	ownerOf := func(r RepoRef) ownerKey { return ownerKey{repoHost(r), strings.ToLower(r.Owner)} }
-	counts := make(map[ownerKey]int)
-	for _, r := range all {
+type githubOwner struct{ host, owner string }
+
+func ownerOf(r RepoRef) githubOwner {
+	return githubOwner{repoHost(r), strings.ToLower(r.Owner)}
+}
+
+type githubOwnerCounts map[githubOwner]int
+
+func countGitHubRepos(repos []RepoRef) githubOwnerCounts {
+	counts := make(githubOwnerCounts)
+	for _, r := range repos {
 		if repoPlatform(r) == platform.KindGitHub {
 			counts[ownerOf(r)]++
 		}
 	}
+	return counts
+}
+
+func (counts githubOwnerCounts) usesOrgChanges(r RepoRef) bool {
+	return repoPlatform(r) == platform.KindGitHub && counts[ownerOf(r)] > 100
+}
+
+// Only failures need to recheck the tracked set outside a full pass.
+func (s *Syncer) usesOrgChanges(r RepoRef) bool {
+	s.reposMu.Lock()
+	defer s.reposMu.Unlock()
+	return countGitHubRepos(s.repos).usesOrgChanges(r)
+}
+
+// splitUnchanged keeps configured order for changed and explicitly requested
+// repositories. Only the daily sweep moves to the back of the worker queue.
+func (s *Syncer) splitUnchanged(ctx context.Context, all, repos, priority, bypass []RepoRef, eligible map[string]bool) (read, quiet []RepoRef, runErr error) {
+	counts := countGitHubRepos(all)
 	type groupKey struct {
-		ownerKey
+		githubOwner
 		bucket string
 	}
 	groups := make(map[groupKey][]RepoRef)
 	for _, r := range repos {
-		if repoPlatform(r) != platform.KindGitHub || counts[ownerOf(r)] <= 100 {
+		if !counts.usesOrgChanges(r) {
 			continue
 		}
 		bucket, err := s.bucketKeyForRepo(r, false)
@@ -178,6 +200,7 @@ func (s *Syncer) splitUnchanged(ctx context.Context, all, repos, priority, bypas
 	skip := make(map[RepoRef]bool)
 	var daily []RepoRef
 	for _, group := range groups {
+		at := s.nowUTC()
 		var newest, since time.Time
 		var candidates []orgCandidate
 		for _, r := range group {
@@ -197,7 +220,7 @@ func (s *Syncer) splitUnchanged(ctx context.Context, all, repos, priority, bypas
 			}
 			ageFrom := *row.LastSyncStartedAt
 			if !missing {
-				if row.LastSyncError != "" || newest.Sub(*row.LastSyncCompletedAt) > dailyRefetchInterval {
+				if row.LastSyncError != "" || at.Sub(*row.LastSyncCompletedAt) > dailyRefetchInterval {
 					continue
 				}
 				if since.IsZero() || row.LastSyncCompletedAt.Before(since) {
@@ -209,7 +232,6 @@ func (s *Syncer) splitUnchanged(ctx context.Context, all, repos, priority, bypas
 			}
 			candidates = append(candidates, orgCandidate{r, row, missing, ageFrom})
 		}
-		at := s.nowUTC()
 		var changes map[int64]time.Time
 		var queryErr error
 		// Replay one interval to catch late indexing. Never advance past the
@@ -225,15 +247,20 @@ func (s *Syncer) splitUnchanged(ctx context.Context, all, repos, priority, bypas
 			}
 			if queryErr != nil {
 				runErr = fmt.Errorf("check changes for %s: %w", repo.Owner, queryErr)
+				continue
 			}
 		}
 		slices.SortStableFunc(candidates, func(a, b orgCandidate) int { return a.ageFrom.Compare(b.ageFrom) })
-		share := (time.Duration(len(group))*s.interval + dailyRefetchInterval - 1) / dailyRefetchInterval
+		// A full read is only useful after the six-hour incremental window.
+		// Cover the remaining hours, including any missed passes during sleep.
+		const window = dailyRefetchInterval - issueFullReadInterval
+		elapsed := min(max(at.Sub(newest), s.interval), dailyRefetchInterval)
+		share := (time.Duration(len(group))*elapsed + window - 1) / window
 		var ids []int64
 		for _, c := range candidates {
 			// GitHub and the local clock can disagree about which happened first.
 			id, _ := c.ref.Key.ID()
-			if queryErr == nil && !c.missing && changes[id].After(c.row.LastSyncStartedAt.Add(-time.Minute)) {
+			if !c.missing && changes[id].After(c.row.LastSyncStartedAt.Add(-time.Minute)) {
 				continue
 			}
 			skip[c.ref] = true
@@ -247,7 +274,7 @@ func (s *Syncer) splitUnchanged(ctx context.Context, all, repos, priority, bypas
 				continue
 			}
 			quiet = append(quiet, c.ref)
-			if queryErr == nil && !c.missing {
+			if !c.missing {
 				ids = append(ids, c.row.ID)
 			}
 		}

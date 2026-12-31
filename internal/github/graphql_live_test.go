@@ -31,7 +31,7 @@ func TestLiveGraphQLQueriesValidateAgainstGitHub(t *testing.T) {
 	var prQuery gqlPRQuery[platformgithub.GraphQLPR]
 	vars := map[string]any{
 		"owner":    githubv4.String("kenn-io"),
-		"name":     githubv4.String("middleman"),
+		"name":     githubv4.String("forge"),
 		"pageSize": githubv4.Int(topLevelPageSize),
 		"cursor":   (*githubv4.String)(nil),
 	}
@@ -80,7 +80,7 @@ func TestLiveGraphQLQueriesValidateAgainstGitHub(t *testing.T) {
 
 	var issueNodesQuery gqlNodesQuery[gqlIssueNode]
 	err = client.Query(ctx, &issueNodesQuery, map[string]any{
-		"ids": []string{"I_kwDOR00v_M78eywL"}, // middleman issue 96
+		"ids": []string{"I_kwDOR00v_M78eywL"}, // forge issue 96
 	})
 	require.NoError(err, "selected issue GraphQL query should validate against GitHub")
 	require.Len(issueNodesQuery.Nodes, 1)
@@ -156,7 +156,7 @@ func TestLiveGraphQLQueriesValidateAgainstGitHub(t *testing.T) {
 
 	require.NotEmpty(issueQuery.Repository.Issues.Nodes, "live issue fixture should exist")
 	_, err = fetcher.fetchFreshness(ctx, []PullRequestFreshnessRef{
-		{Owner: "kenn-io", Name: "middleman", Number: issueQuery.Repository.Issues.Nodes[0].Number, IsIssue: true},
+		{Owner: "kenn-io", Name: "forge", Number: issueQuery.Repository.Issues.Nodes[0].Number, IsIssue: true},
 	}, prCompleteFreshnessFields, true)
 	require.NoError(err, "issue freshness fragment should validate against GitHub")
 }

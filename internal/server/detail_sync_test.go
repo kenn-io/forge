@@ -187,10 +187,20 @@ func TestPullDownloadRetries(t *testing.T) {
 				require.EqualValues(t, 4, calls.Load())
 				return
 			}
+			serverfake.SeedPR(t, database, "acme", "widget", 2)
 			if tc.mcp {
+				item.Number = 2
+				_, err := srv.MCPBackend().GetPullDiff(ctx, item, false)
+				var problem *mcpserver.Error
+				require.ErrorAs(t, err, &problem)
+				require.True(t, problem.Retryable, problem.Kind)
+				unblock()
+				srv.bg.Wait()
+				diff, err := srv.MCPBackend().GetPullDiff(ctx, item, false)
+				require.NoError(t, err)
+				require.Len(t, diff.Files, 1)
 				return
 			}
-			serverfake.SeedPR(t, database, "acme", "widget", 2)
 			_, err := srv.activityapi.EnqueuePRSync(ctx, &itemapi.RepoNumberInput{Provider: "github", Owner: "acme", Name: "widget", Number: 2})
 			require.NoError(t, err)
 			second := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/pulls/gh/acme/widget/2/diff", nil)

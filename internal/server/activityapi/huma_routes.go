@@ -644,13 +644,12 @@ func (s *Handlers) enqueuePullSync(ctx context.Context, repo db.Repo, number int
 		if removed {
 			return nil
 		}
-		return (*s.Syncer).SyncMROnProviderIfChanged(
-			ctx, kind, host, repo.Owner, repo.Name, number,
-		)
+		return (*s.Syncer).SyncMROnProviderIfChanged(ctx, kind, host, repo.Owner, repo.Name, number)
 	}
-	pending := (*s.Syncer).DownloadPending(ctx, repo)
+	explicitRead := diffRead && pullapi.PullDownloadRetry(ctx)
+	pending := (*s.Syncer).NeedsPullDownload(ctx, repo, explicitRead)
 	if diffRead || pending {
-		return s.StartDetailSyncOnce(key, attrs, repo, number, sync, diffRead && !pullapi.PullDownloadRetry(ctx), pending)
+		return s.StartDetailSyncOnce(key, attrs, repo, number, sync, diffRead && !explicitRead, pending)
 	}
 	return s.EnqueueDetailSyncOrRerun(key, attrs, repo, number, sync)
 }

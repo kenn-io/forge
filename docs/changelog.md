@@ -29,6 +29,10 @@ and release notes are published on
 
 ### New features
 
+- **A one-time mention of the Kenn app beta.** `kenn-forge daemon start` or the
+  web UI now mentions the Kenn app private beta once per data directory. Set
+  `KENN_NO_PROMO=1` or `disable_promo = true` to never see it. See
+  [Kenn app notice](configuration.md#kenn-app-notice).
 - **Turn search by meaning on and off without a restart.** **Turn on** and
   **Turn off** in Settings take effect right away, so the page, workspaces,
   syncs, and agent connections carry on. **Turn on** downloads the model if

@@ -45,6 +45,7 @@
   } from "./lib/context.js";
 
   import AppHeader from "./lib/components/layout/AppHeader.svelte";
+  import PromoNotice from "./lib/components/layout/PromoNotice.svelte";
   import StatusBar from "./lib/components/layout/StatusBar.svelte";
   import Palette from "./lib/components/keyboard/Palette.svelte";
   import Cheatsheet from "./lib/components/keyboard/Cheatsheet.svelte";
@@ -82,7 +83,7 @@
   import { isPhoneLikeViewport as isPhoneLikePresentation } from "./lib/utils/phone-presentation.js";
   import { globalRepoForSelectedRoute } from "./lib/utils/repoSelectionSync.js";
   import { runAppStartup } from "./lib/utils/appStartup.js";
-  import { initTheme, cleanupTheme } from "./lib/stores/theme.svelte.js";
+  import { initTheme, cleanupTheme, hasHostTheme } from "./lib/stores/theme.svelte.js";
   import {
     isSidebarCollapsed,
     getSidebarWidth,
@@ -1745,6 +1746,12 @@
   </main>
 
   <StatusBar />
+{/if}
+
+<!-- One mount for every layout, because resizing swaps the shell and a second
+     claim gets nothing. -->
+{#if appReady && !onboardingActive && getPage() !== "item-lookup" && !hasHostTheme()}
+  <PromoNotice />
 {/if}
 
 <!-- Docs outlives the shells: phone and focus layouts replace the desktop

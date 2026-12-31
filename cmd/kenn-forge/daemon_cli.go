@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/forge/internal/config"
+	"go.kenn.io/forge/internal/promo"
 )
 
 func newDaemonCommand(runner daemonCommandRunner) *cobra.Command {
@@ -27,7 +28,11 @@ func newDaemonCommand(runner daemonCommandRunner) *cobra.Command {
 Use "kenn-forge serve" to run the server in the foreground.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runner.Start(cmd.Context(), configPath, cmd.OutOrStdout())
+			if err := runner.Start(cmd.Context(), configPath, cmd.OutOrStdout()); err != nil {
+				return err
+			}
+			showPromo(cmd, configPath)
+			return nil
 		},
 	}
 	var asJSON bool
@@ -53,9 +58,21 @@ Use "kenn-forge serve" to run the server in the foreground.`,
 		Short: "Restart the background server",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runner.Restart(cmd.Context(), configPath, cmd.OutOrStdout())
+			if err := runner.Restart(cmd.Context(), configPath, cmd.OutOrStdout()); err != nil {
+				return err
+			}
+			showPromo(cmd, configPath)
+			return nil
 		},
 	}
 	cmd.AddCommand(start, status, stop, restart)
 	return cmd
+}
+
+// showPromo prints the one-time Kenn app notice after the daemon started. A
+// configuration that cannot be read skips it.
+func showPromo(cmd *cobra.Command, configPath string) {
+	if cfg, err := config.LoadForLocalClient(configPath); err == nil {
+		promo.Show(cfg.DataDir, cfg.DisablePromo, cmd.OutOrStdout(), cmd.ErrOrStderr())
+	}
 }

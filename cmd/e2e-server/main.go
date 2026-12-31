@@ -39,6 +39,7 @@ import (
 	"go.kenn.io/forge/internal/mcpserver"
 	"go.kenn.io/forge/internal/procutil"
 	"go.kenn.io/forge/internal/profiler"
+	"go.kenn.io/forge/internal/promo"
 	"go.kenn.io/forge/internal/ptyowner"
 	"go.kenn.io/forge/internal/server"
 	"go.kenn.io/forge/internal/server/authapi"
@@ -79,6 +80,11 @@ const (
 )
 
 func main() {
+	// The one-time notice would shift the pages that browser tests measure. Set
+	// the variable to 0 to capture the notice itself.
+	if _, set := os.LookupEnv(promo.OptOutEnv); !set {
+		_ = os.Setenv(promo.OptOutEnv, "1")
+	}
 	// Chat owners and the shared agent hosts they start run this binary.
 	if len(os.Args) == 3 && os.Args[1] == "acp-owner" {
 		if err := localruntime.RunACPOwner(context.Background(), os.Args[2]); err != nil {

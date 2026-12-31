@@ -3060,6 +3060,18 @@ prefer_github_native_stacks = false
 	assert.False(cfg2.PullRequests.GitHubNativeStacksEnabled())
 }
 
+func TestDisablePromoConfigRoundTrip(t *testing.T) {
+	cfg, err := Load(writeConfig(t, "disable_promo = true\n"))
+	require.NoError(t, err)
+	assert.True(t, cfg.DisablePromo)
+
+	savePath := filepath.Join(t.TempDir(), "saved.toml")
+	require.NoError(t, cfg.Save(savePath))
+	saved, err := Load(savePath)
+	require.NoError(t, err)
+	assert.True(t, saved.DisablePromo)
+}
+
 func TestPinnedFiltersConfigRoundTrip(t *testing.T) {
 	path := writeConfig(t, `
 [[repos]]

@@ -39,9 +39,9 @@ type orgOpenSearch struct {
 	} `graphql:"search(query:$query,type:ISSUE,first:50,after:$cursor)"`
 }
 
-type errTooManyItems int
+type tooManyItemsError int
 
-func (e errTooManyItems) Error() string {
+func (e tooManyItemsError) Error() string {
 	return fmt.Sprintf("GitHub search exceeds batch limit: %d items", e)
 }
 
@@ -63,7 +63,7 @@ func (g *GraphQLFetcher) fetchItems(ctx context.Context, owner string, names []s
 		if expected < 0 {
 			expected = page.IssueCount
 			if limit > 0 && expected > limit {
-				return nil, errTooManyItems(expected)
+				return nil, tooManyItemsError(expected)
 			}
 		}
 		if (cursor == nil || page.PageInfo.HasNextPage) && len(page.Nodes) < min(page.IssueCount, 50) {

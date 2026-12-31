@@ -17,7 +17,7 @@ import (
 )
 
 func TestNotificationRepositoryIdentity(t *testing.T) {
-	for _, scenario := range []string{"unchanged", "reused", "renamed", "recreated", "pulls 404"} {
+	for _, scenario := range []string{"unchanged", "reused", "renamed", "hourly rename", "recreated", "pulls 404"} {
 		t.Run(scenario, func(t *testing.T) {
 			require := require.New(t)
 			assert := assert.New(t)
@@ -30,7 +30,7 @@ func TestNotificationRepositoryIdentity(t *testing.T) {
 			var byName, byID, inbox, conditional atomic.Int32
 			var publish atomic.Bool
 			name := "widget"
-			if scenario == "renamed" {
+			if scenario == "renamed" || scenario == "hourly rename" {
 				name = "gadget"
 			}
 			id := 42
@@ -81,9 +81,12 @@ func TestNotificationRepositoryIdentity(t *testing.T) {
 				t.Cleanup(s.Stop)
 				return s, budget
 			}
-			fullPass := func(s *Syncer) {
+			markFullPassDue := func() {
 				old := time.Now().UTC().Add(-2 * time.Hour)
 				require.NoError(database.UpdateNotificationSyncWatermark(ctx, "github", "github.com", "acme", "widget", old, &old))
+			}
+			fullPass := func(s *Syncer) {
+				markFullPassDue()
 				require.NoError(s.SyncNotifications(ctx))
 			}
 			items := func() []db.Notification {
@@ -98,6 +101,16 @@ func TestNotificationRepositoryIdentity(t *testing.T) {
 				assert.Equal(want, *rows[0].RepoID)
 			}
 			s, budget := newSyncer()
+			if scenario == "hourly rename" {
+				s.interval = 2 * time.Hour
+				markFullPassDue()
+				err := s.SyncNotifications(ctx)
+				require.Equal("gadget", s.TrackedRepos()[0].Name)
+				require.ErrorContains(err, "retry required")
+				assert.Equal(int32(1), byID.Load())
+				assert.Zero(byName.Load())
+				return
+			}
 			if scenario == "renamed" {
 				require.NoError(s.SyncNotifications(ctx))
 			}

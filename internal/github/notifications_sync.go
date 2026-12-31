@@ -649,8 +649,8 @@ func (s *Syncer) persistNotificationPage(
 	return nil
 }
 
-// prepareNotificationRepo looks up the route only when the tracked ID
-// is unconfirmed. Each thread carries its own repository ID.
+// Regular polling discovers renames unless it runs less often than
+// a full notification scan. In that case, check the route by ID here.
 func (s *Syncer) prepareNotificationRepo(
 	ctx context.Context,
 	kind platform.Kind,
@@ -658,7 +658,7 @@ func (s *Syncer) prepareNotificationRepo(
 	client notificationClient,
 	repo RepoRef,
 ) (*notificationRepoTarget, error) {
-	if !repo.Key.IsZero() {
+	if !repo.Key.IsZero() && s.interval <= notificationFullSyncInterval {
 		return &notificationRepoTarget{repo: repo, identity: platformdb.DBRepoIdentity(platformRepoRef(repo))}, nil
 	}
 	if err := s.ensureNotificationIdentityBudget(repo, client); err != nil {

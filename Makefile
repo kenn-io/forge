@@ -21,7 +21,7 @@ GOPATH_FIRST := $(shell go env GOPATH | sed -E 's/^([A-Za-z]:)?([^;:]*).*/\1\2/'
 ROBOREV_SRC ?= $(HOME)/code/roborev
 ROBOREV_REF ?= main
 # renovate: datasource=go depName=go.kenn.io/kit
-HUMA_CHECK_VERSION := v0.82.0
+HUMA_CHECK_VERSION := v0.84.0
 # fastgcl builds ./custom-gcl: golangci-lint with the kit analyzers and a faster
 # engine. .custom-gcl.yml pins the golangci-lint version, and each fastgcl
 # release supports exactly one, so update both together.
@@ -33,7 +33,7 @@ DOWNLOAD_RETRY ?= ./scripts/retry-linter-build.sh
 KIT_MODULE := go.kenn.io/kit
 # Tooling pin must match .custom-gcl.yml.
 # renovate: datasource=go depName=go.kenn.io/kit
-KIT_VERSION := v0.82.0
+KIT_VERSION := v0.84.0
 KENNLINT := go run $(KIT_MODULE)/cmd/kennlint@$(KIT_VERSION)
 # Static-analysis and code-generation tools do not need VCS stamping.
 GO_ANALYSIS_ENV = GOFLAGS="$${GOFLAGS:+$$GOFLAGS }-buildvcs=false"
@@ -603,4 +603,4 @@ huma-check:
 
 .PHONY: lint-workflow-retries
 lint-workflow-retries:
-	GOOS= GOARCH= go run go.kenn.io/kit/cmd/kennlint@v0.82.0 workflow-retries
+	GOOS= GOARCH= go run go.kenn.io/kit/cmd/kennlint@v0.84.0 workflow-retries

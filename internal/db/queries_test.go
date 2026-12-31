@@ -7177,13 +7177,16 @@ func TestInsertNewOpenItems(t *testing.T) {
 	id := insertTestRepo(t, d, "acme", "widget")
 	now := baseTime()
 	mr := &MergeRequest{RepoID: id, PlatformID: 11, Number: 2, Title: "Original", State: "open", CreatedAt: now, UpdatedAt: now, LastActivityAt: now}
-	issue := &Issue{RepoID: -1, PlatformID: 10, Number: 1, Title: "Original", State: "closed", CreatedAt: now, UpdatedAt: now, LastActivityAt: now}
+	issue := &Issue{RepoID: id, PlatformID: 10, Number: 1, Title: "Original", State: "closed", CreatedAt: now, UpdatedAt: now, LastActivityAt: now}
 	save := func() error { return d.InsertNewOpenItems(ctx, []int64{id}, now, []*MergeRequest{mr}, []*Issue{issue}) }
-	require.Error(t, save())
+	_, err := d.WriteDB().ExecContext(ctx, `CREATE TRIGGER refuse_issue BEFORE INSERT ON forge_issues BEGIN SELECT RAISE(FAIL, 'issue write failed'); END`)
+	require.NoError(t, err)
+	require.ErrorContains(t, save(), "issue write failed")
 	empty, err := d.EmptyUnreadRepos(ctx)
 	require.NoError(t, err)
 	require.True(t, empty[id])
-	issue.RepoID = id
+	_, err = d.WriteDB().ExecContext(ctx, "DROP TRIGGER refuse_issue")
+	require.NoError(t, err)
 	_, err = d.UpsertIssue(ctx, issue)
 	require.NoError(t, err)
 	empty, err = d.EmptyUnreadRepos(ctx)

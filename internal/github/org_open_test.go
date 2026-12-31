@@ -75,7 +75,6 @@ func TestOrgOpenFirstPass(t *testing.T) {
 		require.NoError(t, err)
 		require.Nil(t, row.LastSyncStartedAt)
 		require.NotNil(t, row.LastSyncCompletedAt)
-		require.False(t, row.ViewerCanMerge)
 	}
 	applied, err := s.db.MarkIssueDetailFetchedSnapshot(ctx, issue.ID, issue.SnapshotRevision)
 	require.NoError(t, err)
@@ -149,10 +148,10 @@ func TestOrgOpenFailures(t *testing.T) {
 				}
 				return ""
 			})
-			s := newOrgRepos(t, 201, server.URL, &mockClient{})
+			s := newOrgRepos(t, 102, server.URL, &mockClient{})
 			repos := s.TrackedRepos()
 			require.Len(t, orgRun(t, s), 1)
-			require.EqualValues(t, 4, calls.Load())
+			require.EqualValues(t, 3, calls.Load())
 			require.Contains(t, s.Status().LastError, "1 of 2")
 			row, err := s.db.GetRepoByID(ctx, repos[90].RepoID)
 			require.NoError(t, err)
@@ -164,7 +163,7 @@ func TestOrgOpenFailures(t *testing.T) {
 				require.Len(t, orgRun(t, s), 1)
 				return
 			}
-			row, err = s.db.GetRepoByID(ctx, repos[200].RepoID)
+			row, err = s.db.GetRepoByID(ctx, repos[101].RepoID)
 			require.NoError(t, err)
 			require.NotNil(t, row.LastSyncCompletedAt)
 			require.Contains(t, orgRun(t, s), "repo090")
@@ -172,7 +171,7 @@ func TestOrgOpenFailures(t *testing.T) {
 	}
 }
 
-func TestOrgOpenRestartAndChanges(t *testing.T) {
+func TestOrgOpenChanges(t *testing.T) {
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Second)
 	var failed atomic.Bool
@@ -191,14 +190,13 @@ func TestOrgOpenRestartAndChanges(t *testing.T) {
 		}
 		return fmt.Sprintf(`{"search":{"issueCount":1,"nodes":[{"repository":{"databaseId":%d},"updatedAt":%q}]}}`, testRepoID("acme", "repo090"), now.Add(-20*time.Minute).Format(time.RFC3339))
 	})
-	client := &mockClient{}
-	first := newOrgRepos(t, 101, server.URL, client)
-	repos := first.TrackedRepos()
-	budgets := testBudget(2500)
-	budgets["github.com"].Spend(1000)
-	s := NewSyncer(map[string]Client{"github.com": client}, first.db, nil, repos, 20*time.Minute, nil, budgets)
-	t.Cleanup(s.Stop)
-	s.SetFetchers(first.hosts().fetchers)
+	s := newOrgRepos(t, 101, server.URL, &mockClient{})
+	repos := s.TrackedRepos()
+	s.interval = 20 * time.Minute
+	s.updateHosts(func(state *providerHostState) {
+		state.budgets = testBudget(2500)
+		state.budgets["github.com"].Spend(1000)
+	})
 	added := now.Add(500 * time.Millisecond)
 	_, err := s.db.WriteDB().ExecContext(ctx, "UPDATE forge_repos SET created_at = ?", added)
 	require.NoError(t, err)

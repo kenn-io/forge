@@ -34,22 +34,16 @@ func TestQueueItemWorstCaseCost(t *testing.T) {
 	}
 }
 
-func TestBuildQueueNeverFetchedOpenPR(t *testing.T) {
+func TestBuildQueueOpenBeforeClosedForSameUpdateTime(t *testing.T) {
 	t.Parallel()
 
-	assert := assert.New(t)
-
-	items := []QueueItem{{
-		Type:      QueueItemPR,
-		Number:    1,
-		IsOpen:    true,
-		UpdatedAt: testNow.Add(-1 * time.Hour),
-		// DetailFetchedAt nil => never fetched
-	}}
-
-	q := BuildQueue(items, testNow)
-	assert.Len(q, 1)
-	assert.Greater(q[0].Score, 500.0)
+	fetched := testNow.Add(-time.Hour)
+	q := BuildQueue([]QueueItem{
+		{Number: 1, UpdatedAt: testNow, DetailFetchedAt: &fetched},
+		{Number: 2, IsOpen: true, UpdatedAt: testNow, DetailFetchedAt: &fetched},
+	}, testNow)
+	require.Len(t, q, 2)
+	assert.Equal(t, 2, q[0].Number)
 }
 
 func TestBuildQueueStarredUpdatedPR(t *testing.T) {

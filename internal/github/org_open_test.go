@@ -172,25 +172,33 @@ func TestOrgOpenFailures(t *testing.T) {
 }
 
 func TestOrgOpenRefreshDuringFullSync(t *testing.T) {
-	ctx := t.Context()
-	server := orgServer(t, func(orgRequest) string { return "" })
-	s := newOrgRepos(t, 101, server.URL, &mockClient{})
-	s.updateHosts(func(state *providerHostState) {
-		state.budgets = testBudget(2500)
-		state.budgets["github.com"].Spend(1000)
-	})
-	target := s.TrackedRepos()[90]
-	queue := sync.OnceFunc(func() {
-		assert.True(t, s.TriggerRun(ctx))
-		assert.True(t, s.TriggerRunForRepos(ctx, []RepoRef{target}))
-	})
-	s.SetOnSyncCompleted(func([]RepoSyncResult) { queue() })
-	require.True(t, s.TriggerRun(ctx))
-	require.Eventually(t, func() bool { return !s.Syncing() }, 5*time.Second, 10*time.Millisecond)
-	row, err := s.db.GetRepoByID(ctx, target.RepoID)
-	require.NoError(t, err)
-	require.NotNil(t, row.LastSyncCompletedAt)
-	require.NotNil(t, row.LastSyncStartedAt)
+	for _, listed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("already listed=%t", listed), func(t *testing.T) {
+			ctx := t.Context()
+			server := orgServer(t, func(orgRequest) string { return "" })
+			s := newOrgRepos(t, 103, server.URL, &mockClient{})
+			s.updateHosts(func(state *providerHostState) {
+				state.budgets = testBudget(2500)
+				state.budgets["github.com"].Spend(1000)
+			})
+			target := s.TrackedRepos()[90]
+			queue := sync.OnceFunc(func() {
+				assert.True(t, s.TriggerRun(ctx))
+				assert.True(t, s.TriggerRunForRepos(ctx, []RepoRef{target}))
+			})
+			s.SetOnSyncCompleted(func([]RepoSyncResult) { queue() })
+			if listed {
+				require.True(t, s.TriggerRun(ctx))
+			} else {
+				require.True(t, s.TriggerRunForRepos(ctx, s.TrackedRepos()[:1]))
+			}
+			require.Eventually(t, func() bool { return !s.Syncing() }, 5*time.Second, 10*time.Millisecond)
+			row, err := s.db.GetRepoByID(ctx, target.RepoID)
+			require.NoError(t, err)
+			require.NotNil(t, row.LastSyncCompletedAt)
+			require.NotNil(t, row.LastSyncStartedAt)
+		})
+	}
 }
 
 func TestOrgOpenChanges(t *testing.T) {

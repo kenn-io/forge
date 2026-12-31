@@ -262,31 +262,40 @@ describe("createDiffStore loadDiff", () => {
     expect(calls.some((url) => url.includes("/diff"))).toBe(true);
   });
 
-  it("retries a failed commit list with the failed pull request diff", async () => {
+  it.each([
+    { failedDiff: true, requests: ["commits", "diff", "files"] },
+    { failedDiff: false, requests: ["commits"] },
+  ])("rereads $requests after a download finishes", async ({ failedDiff, requests }) => {
+    const retried: string[] = [];
     let cloning = true;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      if (cloning) {
+      const endpoint = new URL(url, "http://kenn-forge.test").pathname.split("/").at(-1)!;
+      if (!cloning) retried.push(endpoint);
+      if (cloning && (failedDiff || endpoint === "commits")) {
         return Response.json(
           { code: "serviceUnavailable", detail: "not available", details: { reason: "repositoryDownloading" } },
           { status: 503 },
         );
       }
-      if (url.includes("/commits")) return Response.json({ commits: [] });
-      if (url.includes("/files")) return Response.json(makeFilesResult(["src/app.ts"]));
+      if (endpoint === "commits") return Response.json({ commits: [] });
+      if (endpoint === "files") return Response.json(makeFilesResult(["src/app.ts"]));
       return Response.json(makeDiffResult(["src/app.ts"]));
     });
     const store = createDiffStore({ client: testClient() });
 
     await loadDiff(store, "owner", "repo", 1, ownerRepoRef);
     await loadCommits(store);
-    expect(store.getDiffError()).toBe(repositoryDownloadingMessage);
+    expect(store.getDiffError()).toBe(failedDiff ? repositoryDownloadingMessage : null);
     expect(store.getCommitsError()).toBe(repositoryDownloadingMessage);
     cloning = false;
-    store.retryDiff();
+    store.rereadFailedDiff();
 
     await vi.waitFor(() => expect(store.getCommits()).toEqual([]));
+    await vi.waitFor(() => expect(store.isDiffLoading()).toBe(false));
     expect(store.getCommitsError()).toBeNull();
+    expect(store.getDiffError()).toBeNull();
+    expect(retried.sort()).toEqual(requests);
   });
 
   it("shares individual and bulk collapse state within each repository commit", async () => {

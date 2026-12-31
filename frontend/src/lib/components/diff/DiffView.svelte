@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Button, EmptyState, Spinner } from "@kenn-io/kit-ui";
-  import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
+  import AlertTriangleIcon from "@lucide/svelte/icons/alert-triangle";
   import { Effect } from "effect";
   import { onMount, tick, untrack } from "svelte";
   import { getAppRuntime } from "../../app/runtime-context.js";
@@ -774,7 +774,7 @@
           {#if busy}
             <Spinner size={24} label="Loading diff" />
           {:else}
-            <TriangleAlertIcon size="24" />
+            <AlertTriangleIcon size="24" />
           {/if}
         {/snippet}
         <Button size="sm" disabled={busy} onclick={() => diffStore.retryDiffWithSync()}>Retry</Button>

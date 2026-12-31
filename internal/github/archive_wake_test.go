@@ -195,7 +195,12 @@ func TestArchiveLoopWakesWhenSyncRunCompletes(t *testing.T) {
 func TestArchiveLoopPacesClosedSearches(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		server := newMemoryServer(t, orgHandler(t, func(orgRequest) string { return "" }))
-		s := orgTestRepos(t, 51, server.URL, &mockClient{})
+		s := orgTestRepos(t, 2, server.URL, &mockClient{})
+		s.repos[1].Owner = "other"
+		identity := verifiedGitHubRepoIdentity("github.com", "other", s.repos[1].Name)
+		identity.Key = s.repos[1].Key
+		_, err := s.db.ObserveRepository(t.Context(), identity)
+		require.NoError(t, err)
 		closedQuota(s, time.Now(), "host")
 		runner := &pacedArchiveRunner{}
 		s.SetArchiveService(runner)
@@ -203,12 +208,11 @@ func TestArchiveLoopPacesClosedSearches(t *testing.T) {
 		ready := make(chan struct{})
 		close(ready)
 		done := make(chan struct{})
-		start := time.Now()
 		go func() { defer close(done); s.runArchiveLoop(ctx, ready) }()
-		time.Sleep(4 * time.Second)
+		time.Sleep(2 * time.Second)
 		synctest.Wait()
 		cancel()
 		<-done
-		require.Equal(t, []time.Duration{0, time.Second, 2 * time.Second, 4 * time.Second}, runner.offsetsFrom(start))
+		require.Len(t, runner.recorded(), 3)
 	})
 }

@@ -87,11 +87,17 @@ func TestOrgOpenFirstPass(t *testing.T) {
 
 func TestOrgOpenPages(t *testing.T) {
 	at := time.Now().UTC().Truncate(time.Second)
-	for _, mode := range []string{"closed", "short", "unknown", "stalled", "tied"} {
+	for _, mode := range []string{"closed", "short", "unknown", "stalled", "tied", "last"} {
 		t.Run(mode, func(t *testing.T) {
 			var items []string
 			step := time.Second
-			if mode == "tied" {
+			filter := "is:open"
+			count := 51
+			if mode == "last" {
+				filter = "is:closed"
+				count = 52
+			}
+			if mode == "tied" || mode == "last" {
 				step = 0
 			}
 			for i := range 51 {
@@ -99,7 +105,7 @@ func TestOrgOpenPages(t *testing.T) {
 			}
 			server := orgServer(t, func(req orgRequest) string {
 				q := req.Variables.Query
-				assert.Contains(t, q, "repo:acme/repo001 repo:acme/repo002 is:open sort:created-desc")
+				assert.Contains(t, q, "repo:acme/repo001 repo:acme/repo002 "+filter+" sort:created-desc")
 				if strings.Contains(q, "created:") {
 					assert.Contains(t, q, "created:<="+at.Add(-49*step).Format(time.RFC3339))
 					switch mode {
@@ -111,16 +117,16 @@ func TestOrgOpenPages(t *testing.T) {
 						return `{"search":{"issueCount":1,"nodes":[{}]}}`
 					}
 				}
-				if mode == "tied" {
+				if mode == "tied" || mode == "last" {
 					if req.Variables.Cursor == "after50" {
-						return fmt.Sprintf(`{"search":{"issueCount":51,"nodes":[%s],"pageInfo":{"hasNextPage":false}}}`, items[50])
+						return fmt.Sprintf(`{"search":{"issueCount":%d,"nodes":[%s],"pageInfo":{"hasNextPage":false}}}`, count, items[50])
 					}
-					return fmt.Sprintf(`{"search":{"issueCount":51,"nodes":[%s],"pageInfo":{"hasNextPage":true,"endCursor":"after50"}}}`, strings.Join(items[:50], ","))
+					return fmt.Sprintf(`{"search":{"issueCount":%d,"nodes":[%s],"pageInfo":{"hasNextPage":true,"endCursor":"after50"}}}`, count, strings.Join(items[:50], ","))
 				}
 				return fmt.Sprintf(`{"search":{"issueCount":51,"nodes":[%s]}}`, strings.Join(items[:50], ","))
 			})
 			g := NewGraphQLFetcherWithClient(githubv4.NewEnterpriseClient(server.URL, http.DefaultClient), nil)
-			got, err := g.fetchItems(t.Context(), "acme", []string{"repo001", "repo002"}, "is:open", 0)
+			got, err := g.fetchItems(t.Context(), "acme", []string{"repo001", "repo002"}, filter, 0)
 			if mode != "closed" && mode != "tied" {
 				require.Error(t, err)
 				require.Empty(t, got)

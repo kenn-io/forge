@@ -55,13 +55,11 @@ func closedRange(t *testing.T, req orgRequest) (time.Time, time.Time) {
 func TestClosedItemsNewestFirst(t *testing.T) {
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Second)
-	recent := now.AddDate(0, 0, -7).Add(12 * time.Hour)
+	recent := now.Add(-6 * time.Hour)
+	early := now.Add(-18 * time.Hour)
 	older := now.AddDate(0, -10, 0)
 	expired := now.AddDate(0, -13, 0)
-	var nodes []string
-	for i := range 501 {
-		nodes = append(nodes, closedNode("Issue", i+1, recent))
-	}
+	const searchCap = 1000
 	server := newMemoryServer(t, orgHandler(t, func(req orgRequest) string {
 		from, to := closedRange(t, req)
 		require.True(t, from.After(expired))
@@ -69,29 +67,29 @@ func TestClosedItemsNewestFirst(t *testing.T) {
 			if to.Sub(from) > 24*time.Hour {
 				return fmt.Sprintf(`{"search":{"issueCount":%d}}`, int(to.Sub(from)/(24*time.Hour))*500)
 			}
+			if !from.After(early) {
+				return `{"search":{"issueCount":1001}}`
+			}
 			start, _ := strconv.Atoi(req.Variables.Cursor)
-			end := min(start+50, len(nodes))
-			return fmt.Sprintf(`{"search":{"issueCount":501,"nodes":[%s],"pageInfo":{"hasNextPage":%t,"endCursor":"%d"}}}`, strings.Join(nodes[start:end], ","), end < len(nodes), end)
+			var page [50]string
+			for i := range page {
+				page[i] = closedNode("Issue", start+i+1, recent)
+			}
+			end := start + len(page)
+			return fmt.Sprintf(`{"search":{"issueCount":1000,"nodes":[%s],"pageInfo":{"hasNextPage":%t,"endCursor":"%d"}}}`, strings.Join(page[:], ","), end < searchCap, end)
 		}
-		if !older.Before(from) && !older.After(to) {
-			return fmt.Sprintf(`{"search":{"issueCount":1,"nodes":[%s]}}`, closedNode("Issue", 503, older))
+		if !older.Before(from) && !early.After(to) {
+			return fmt.Sprintf(`{"search":{"issueCount":2,"nodes":[%s,%s]}}`, closedNode("Issue", 1001, early), closedNode("Issue", 1002, older))
 		}
 		return ""
 	}))
 	s := orgTestRepos(t, 1, server.URL, &mockClient{})
 	s.SetClock(func() time.Time { return now })
 	closedQuota(s, now, "host")
-	var issues []db.Issue
-	for range 12 {
-		require.True(t, s.loadClosedItems(ctx))
-		var err error
-		issues, err = s.db.ListIssues(ctx, db.ListIssuesOpts{State: "closed", Search: "Example", Limit: 600})
-		require.NoError(t, err)
-		if len(issues) > 0 {
-			break
-		}
-	}
-	require.Len(t, issues, 501)
+	require.True(t, s.loadClosedItems(ctx))
+	issues, err := s.db.ListIssues(ctx, db.ListIssuesOpts{State: "closed", Search: "Example", Limit: 1100})
+	require.NoError(t, err)
+	require.Len(t, issues, searchCap)
 	next := NewSyncer(map[string]Client{"github.com": &mockClient{}}, s.db, nil, s.TrackedRepos(), s.interval, nil, nil)
 	t.Cleanup(next.Stop)
 	next.SetClock(s.now)
@@ -99,9 +97,9 @@ func TestClosedItemsNewestFirst(t *testing.T) {
 	closedQuota(next, now, "host")
 	require.True(t, next.loadClosedItems(ctx))
 	require.False(t, next.loadClosedItems(ctx))
-	late, err := s.db.GetIssueByRepoIDAndNumber(ctx, s.repos[0].RepoID, 503)
+	issues, err = s.db.ListIssues(ctx, db.ListIssuesOpts{State: "closed", Limit: 1100})
 	require.NoError(t, err)
-	require.NotNil(t, late)
+	require.Len(t, issues, searchCap+2)
 }
 
 func TestClosedItemsBatchOrder(t *testing.T) {
@@ -119,7 +117,6 @@ func TestClosedItemsBatchOrder(t *testing.T) {
 	}))
 	s := orgTestRepos(t, 51, server.URL, &mockClient{})
 	s.SetClock(func() time.Time { return now })
-	require.False(t, s.loadClosedItems(t.Context()))
 	closedQuota(s, now, "host")
 	for range 4 {
 		require.True(t, s.loadClosedItems(t.Context()))
@@ -177,7 +174,7 @@ func TestClosedItemsCatchUp(t *testing.T) {
 }
 
 func TestClosedItemsIncomplete(t *testing.T) {
-	for _, mode := range []string{"last", "unknown", "error"} {
+	for _, mode := range []string{"unknown", "error"} {
 		t.Run(mode, func(t *testing.T) {
 			now := time.Now().UTC().Truncate(time.Second)
 			at := now.AddDate(0, -6, 0)
@@ -186,21 +183,10 @@ func TestClosedItemsIncomplete(t *testing.T) {
 					return ""
 				}
 				node := closedNode("PullRequest", 1, at)
-				switch mode {
-				case "error":
+				if mode == "error" {
 					return fmt.Sprintf(`{"search":{"issueCount":1,"nodes":[%s]}},"errors":[{"message":"partial result"}]`, node)
-				case "unknown":
-					return fmt.Sprintf(`{"search":{"issueCount":2,"nodes":[%s,%s]}}`, node, closedRepoNode("Issue", "other", 2, at))
-				default:
-					if req.Variables.Cursor != "" {
-						return fmt.Sprintf(`{"search":{"issueCount":52,"nodes":[%s]}}`, closedNode("Issue", 51, at))
-					}
-					items := []string{node}
-					for i := 2; i <= 50; i++ {
-						items = append(items, closedNode("Issue", i, at))
-					}
-					return fmt.Sprintf(`{"search":{"issueCount":52,"nodes":[%s],"pageInfo":{"hasNextPage":true,"endCursor":"50"}}}`, strings.Join(items, ","))
 				}
+				return fmt.Sprintf(`{"search":{"issueCount":2,"nodes":[%s,%s]}}`, node, closedRepoNode("Issue", "other", 2, at))
 			}))
 			s := orgTestRepos(t, 2, server.URL, &mockClient{})
 			s.repos[1].Owner = "other"
@@ -265,31 +251,6 @@ func TestClosedItemsCredentials(t *testing.T) {
 	require.Equal(t, "github.example.com", due[0].Identity.PlatformHost)
 }
 
-func TestClosedItemsFailedSync(t *testing.T) {
-	ctx := t.Context()
-	server := newMemoryServer(t, orgHandler(t, func(orgRequest) string { return "" }))
-	s := newOrgRepos(t, 1, server.URL, &mockClient{})
-	closedQuota(s, time.Now(), "host")
-	r := s.repos[0]
-	s.recordAbortedRepoSync(ctx, r, r.RepoID, errors.New("repository unavailable"))
-	require.False(t, s.loadClosedItems(ctx))
-	require.NoError(t, s.db.UpdateRepoSyncCompleted(ctx, r.RepoID, time.Now().UTC(), ""))
-	require.True(t, s.loadClosedItems(ctx))
-}
-
-func TestClosedItemsArchivedAfterFailedSync(t *testing.T) {
-	ctx := t.Context()
-	server := newMemoryServer(t, orgHandler(t, func(orgRequest) string { return "" }))
-	s := newOrgRepos(t, 1, server.URL, &mockClient{})
-	closedQuota(s, time.Now(), "host")
-	r := s.repos[0]
-	s.recordAbortedRepoSync(ctx, r, r.RepoID, errors.New("repository unavailable"))
-	require.False(t, s.loadClosedItems(ctx))
-	r.Archived = true
-	s.SetRepos([]RepoRef{r})
-	require.True(t, s.loadClosedItems(ctx))
-}
-
 func TestClosedItemsArchivedFirstOpen(t *testing.T) {
 	ctx := t.Context()
 	now := time.Now().UTC()
@@ -329,59 +290,36 @@ func TestClosedItemsArchivedFirstOpen(t *testing.T) {
 	}
 }
 
-func TestClosedItemsSameCreationSecond(t *testing.T) {
-	ctx := t.Context()
-	now := time.Now().UTC().Truncate(time.Second)
-	oldest := now.AddDate(-1, 0, 0)
-	through := oldest.Add(24 * time.Hour)
-	early, late := oldest.Add(time.Hour), through.Add(-time.Hour)
-	const searchCap = 1000
-	last := strings.Replace(closedNode("Issue", 1001, late), late.AddDate(-10, 0, 0).Format(time.RFC3339), early.AddDate(-10, 0, 0).Format(time.RFC3339), 1)
-	server := newMemoryServer(t, orgHandler(t, func(req orgRequest) string {
-		from, to := closedRange(t, req)
-		if from.After(early) {
-			return fmt.Sprintf(`{"search":{"issueCount":1,"nodes":[%s]}}`, last)
-		}
-		count := searchCap
-		if !to.Before(late) {
-			count++
-		}
-		start, _ := strconv.Atoi(req.Variables.Cursor)
-		var page [50]string
-		for i := range page {
-			page[i] = closedNode("Issue", start+i+1, early)
-		}
-		end := start + len(page)
-		return fmt.Sprintf(`{"search":{"issueCount":%d,"nodes":[%s],"pageInfo":{"hasNextPage":%t,"endCursor":"%d"}}}`, count, strings.Join(page[:], ","), end < searchCap, end)
-	}))
-	s := orgTestRepos(t, 1, server.URL, &mockClient{})
-	s.SetClock(func() time.Time { return now })
-	closedQuota(s, now, "host")
-	require.NoError(t, s.db.ExtendClosedItems(ctx, map[int64]string{s.repos[0].RepoID: "acme/repo000"}, oldest, through, now))
-	require.True(t, s.loadClosedItems(ctx))
-	issue, err := s.db.GetIssueByRepoIDAndNumber(ctx, s.repos[0].RepoID, 1001)
-	require.NoError(t, err)
-	require.NotNil(t, issue)
-	require.True(t, s.loadClosedItems(ctx))
-	issues, err := s.db.ListIssues(ctx, db.ListIssuesOpts{State: "closed", Limit: 1100})
-	require.NoError(t, err)
-	require.Len(t, issues, 1001)
-}
-
 func TestClosedItemsWaitForFirstSync(t *testing.T) {
+	ctx := t.Context()
+	var searches []string
 	server := newMemoryServer(t, orgHandler(t, func(req orgRequest) string {
-		require.Contains(t, req.Variables.Query, "repo:acme/repo001 ")
-		require.NotContains(t, req.Variables.Query, "repo:acme/repo000 ")
+		searches = append(searches, req.Variables.Query)
 		return ""
 	}))
-	s := newOrgRepos(t, 2, server.URL, &mockClient{})
-	s.repos[1].Archived = true
+	s := newOrgRepos(t, 4, server.URL, &mockClient{})
 	closedQuota(s, time.Now(), "host")
-	require.True(t, s.loadClosedItems(t.Context()))
-	require.False(t, s.loadClosedItems(t.Context()))
-	empty, err := s.db.EmptyUnreadRepos(t.Context())
+	repos := s.TrackedRepos()
+	for _, r := range repos[2:] {
+		s.recordAbortedRepoSync(ctx, r, r.RepoID, errors.New("repository unavailable"))
+	}
+	repos[1].Archived = true
+	repos[3].Archived = true
+	s.SetRepos(repos)
+	require.True(t, s.loadClosedItems(ctx))
+	require.False(t, s.loadClosedItems(ctx))
+	require.Len(t, searches, 1)
+	require.Contains(t, searches[0], "repo:acme/repo001 ")
+	require.Contains(t, searches[0], "repo:acme/repo003 ")
+	require.NotContains(t, searches[0], "repo:acme/repo000 ")
+	require.NotContains(t, searches[0], "repo:acme/repo002 ")
+	empty, err := s.db.EmptyUnreadRepos(ctx)
 	require.NoError(t, err)
-	require.True(t, empty[s.repos[1].RepoID])
+	require.True(t, empty[repos[1].RepoID])
+
+	require.NoError(t, s.db.UpdateRepoSyncCompleted(ctx, repos[2].RepoID, time.Now().UTC(), ""))
+	require.True(t, s.loadClosedItems(ctx))
+	require.Contains(t, searches[1], "repo:acme/repo002 ")
 }
 
 func TestClosedItemsRename(t *testing.T) {

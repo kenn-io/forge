@@ -7236,36 +7236,31 @@ func TestClosedItemsCoverage(t *testing.T) {
 	require.Empty(t, due())
 }
 
-func TestClosedItemsOrder(t *testing.T) {
-	d := openTestDB(t)
+func TestClosedListsPageByActivity(t *testing.T) {
 	ctx := t.Context()
-	id := insertTestRepo(t, d, "acme", "widget")
+	d := openTestDB(t)
+	github := insertTestRepo(t, d, "acme", "widget")
+	gitlab, err := seedTestRepo(ctx, d, verifiedTestRepoIdentity("gitlab", "gitlab.com", "acme", "widget"))
+	require.NoError(t, err)
 	now := baseTime()
-	for i, age := range []int{7, 250} {
-		closed := now.AddDate(0, 0, -age)
-		activity := closed
-		if i == 1 {
-			activity = now
-		}
-		_, err := d.UpsertIssue(ctx, &Issue{RepoID: id, PlatformID: int64(i + 1), Number: i + 1, State: "closed", CreatedAt: now.AddDate(-1, 0, 0), UpdatedAt: activity, LastActivityAt: activity, ClosedAt: &closed})
-		require.NoError(t, err)
-		mr := &MergeRequest{RepoID: id, PlatformID: int64(i + 3), Number: i + 3, State: "closed", CreatedAt: now.AddDate(-1, 0, 0), UpdatedAt: activity, LastActivityAt: activity, ClosedAt: &closed}
-		if i == 0 {
-			mr.State = "merged"
-			mr.MergedAt = &closed
-			mr.ClosedAt = nil
-		}
-		_, err = d.UpsertMergeRequest(ctx, mr)
-		require.NoError(t, err)
-	}
-	for offset := range 2 {
-		issues, err := d.ListIssues(ctx, ListIssuesOpts{AllowedRepoIDs: []int64{id}, State: "closed", Limit: 1, Offset: offset})
-		require.NoError(t, err)
-		require.Len(t, issues, 1)
-		require.Equal(t, offset+1, issues[0].Number)
-		prs, err := d.ListMergeRequests(ctx, ListMergeRequestsOpts{AllowedRepoIDs: []int64{id}, State: "closed", Limit: 1, Offset: offset})
-		require.NoError(t, err)
-		require.Len(t, prs, 1)
-		require.Equal(t, offset+3, prs[0].Number)
-	}
+	week := now.AddDate(0, 0, -7)
+	month := now.AddDate(0, -1, 0)
+	_, err = d.UpsertIssue(ctx, &Issue{RepoID: gitlab, PlatformID: 1, Number: 1, State: "closed", CreatedAt: month, UpdatedAt: week, LastActivityAt: week, ClosedAt: &week})
+	require.NoError(t, err)
+	_, err = d.UpsertIssue(ctx, &Issue{RepoID: gitlab, PlatformID: 2, Number: 2, State: "closed", CreatedAt: month, UpdatedAt: now, LastActivityAt: now, ClosedAt: &month})
+	require.NoError(t, err)
+	_, err = d.UpsertMergeRequest(ctx, &MergeRequest{RepoID: github, PlatformID: 3, Number: 3, State: "closed", CreatedAt: month, UpdatedAt: week, LastActivityAt: week, ClosedAt: &week})
+	require.NoError(t, err)
+	_, err = d.UpsertMergeRequest(ctx, &MergeRequest{RepoID: github, PlatformID: 4, Number: 4, State: "open", IsLocked: true, CreatedAt: month, UpdatedAt: now, LastActivityAt: now})
+	require.NoError(t, err)
+
+	ids := []int64{github, gitlab}
+	issues, err := d.ListIssues(ctx, ListIssuesOpts{AllowedRepoIDs: ids, State: "closed", Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, issues, 1)
+	assert.Equal(t, 2, issues[0].Number)
+	prs, err := d.ListMergeRequests(ctx, ListMergeRequestsOpts{AllowedRepoIDs: ids, State: "closed", Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, prs, 1)
+	assert.Equal(t, 4, prs[0].Number)
 }

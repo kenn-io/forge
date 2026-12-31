@@ -2249,7 +2249,7 @@ func (d *DB) getMergeRequestByRepoIDAndNumber(
 }
 
 // ListMergeRequests returns merge requests matching the given options.
-// Closed results sort by closure, others by activity. ByCreated takes precedence.
+// Results are ordered by last_activity_at DESC, or created_at DESC, last_activity_at DESC, id DESC with ByCreated.
 func (d *DB) ListMergeRequests(ctx context.Context, opts ListMergeRequestsOpts) ([]MergeRequest, error) {
 	return d.listMergeRequests(ctx, d.roStmts, opts)
 }
@@ -2380,7 +2380,7 @@ func (d *DB) listMergeRequests(ctx context.Context, q queryer, opts ListMergeReq
 	)`)
 
 	pageAttributeMatches := len(opts.Attributes) > 0 && len(opts.RepoFilters) == 0 && opts.RepoPath == "" && opts.RepoOwner == ""
-	pageAll := !pageAttributeMatches && len(opts.AllowedRepoIDs) > 0 && state != "open" && state != "closed" && len(opts.RepoFilters) == 0 &&
+	pageAll := !pageAttributeMatches && len(opts.AllowedRepoIDs) > 0 && state != "open" && len(opts.RepoFilters) == 0 &&
 		opts.Items == nil && opts.Numbers == nil && opts.Label == "" && len(opts.Labels) == 0 && !opts.Starred && opts.ViewerLogins == nil &&
 		len(opts.WorkspaceActivity) == 0
 	allowedRepoColumn := "p.repo_id"
@@ -2551,8 +2551,6 @@ func (d *DB) listMergeRequests(ctx context.Context, q queryer, opts ListMergeReq
 	createdOrder := ""
 	if opts.ByCreated {
 		createdOrder = "p.created_at DESC, "
-	} else if state == "closed" {
-		activityOrder = "coalesce(p.closed_at, p.merged_at)"
 	}
 	repoJoin := "JOIN"
 	if pageAttributeMatches || pageAll {
@@ -3980,7 +3978,7 @@ func (d *DB) listIssues(ctx context.Context, q queryer, opts ListIssuesOpts) ([]
 		  AND ai.lifecycle_state = 'removed_upstream'
 	)`)
 
-	pageAll := len(opts.AllowedRepoIDs) > 0 && state != "open" && state != "closed" && len(opts.RepoFilters) == 0 &&
+	pageAll := len(opts.AllowedRepoIDs) > 0 && state != "open" && len(opts.RepoFilters) == 0 &&
 		opts.Items == nil && opts.Numbers == nil && !opts.Starred && opts.Assignee == "" && !opts.ReferencedByPR && !opts.NotReferencedByPR && len(opts.Labels) == 0 && opts.ViewerLogins == nil &&
 		!opts.HasWorkspace && !opts.NoWorkspace && len(opts.WorkspaceActivity) == 0
 	allowedRepoCondIndex := len(conds)
@@ -4103,8 +4101,6 @@ func (d *DB) listIssues(ctx context.Context, q queryer, opts ListIssuesOpts) ([]
 	if pageAll {
 		repoJoin = "CROSS JOIN"
 		activityOrder = "+" + activityOrder
-	} else if state == "closed" {
-		activityOrder = "i.closed_at"
 	}
 	var from string
 	if opts.Starred {

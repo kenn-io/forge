@@ -255,7 +255,7 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 					// Individual reads cover failed checks except for listed repositories.
 					runErr = fmt.Errorf("check changes for %s: %w", c.ref.Owner, queryErr)
 				}
-				cutoff = c.row.LastSyncCompletedAt.Add(-s.interval)
+				cutoff = c.row.CreatedAt.Add(-s.interval)
 			} else {
 				if queryErr != nil {
 					continue

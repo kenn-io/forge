@@ -196,7 +196,7 @@ func TestOrgOpenRefreshDuringFullSync(t *testing.T) {
 func TestOrgOpenChanges(t *testing.T) {
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Second)
-	var failed atomic.Bool
+	var failed, indexed atomic.Bool
 	server := orgServer(t, func(req orgRequest) string {
 		if req.Variables.Query == "" {
 			return ""
@@ -209,6 +209,9 @@ func TestOrgOpenChanges(t *testing.T) {
 		}
 		if failed.Load() {
 			return `null,"errors":[{"message":"offline"}]`
+		}
+		if !indexed.Load() {
+			return ""
 		}
 		return fmt.Sprintf(`{"search":{"issueCount":1,"nodes":[{"repository":{"databaseId":%d},"updatedAt":%q}]}}`, testRepoID("acme", "repo090"), now.Add(-20*time.Minute).Format(time.RFC3339))
 	})
@@ -238,6 +241,9 @@ func TestOrgOpenChanges(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, added.Equal(*row.LastSyncCompletedAt))
 	failed.Store(false)
+	// A quiet pass advances completion before GitHub indexes the comment.
+	require.Empty(t, orgRun(t, s))
+	indexed.Store(true)
 	s.SetClock(func() time.Time { return now.Add(72 * time.Hour) })
 	s.SetParallelism(1)
 	require.Equal(t, []string{"repo090", "repo000", "repo001"}, orgRun(t, s))

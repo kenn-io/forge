@@ -20,6 +20,27 @@ import (
 	"go.kenn.io/forge/platform"
 )
 
+func TestDetailQueueChangeBeforeStarredFirstRead(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s := orgTestRepos(t, 1, "", &mockClient{})
+	repos := s.TrackedRepos()
+	id := repos[0].RepoID
+	_, err := s.db.UpsertIssue(ctx, &db.Issue{
+		RepoID: id, PlatformID: 1, Number: 1, State: "open", UpdatedAt: testNow,
+	})
+	require.NoError(t, err)
+	require.NoError(t, s.db.SetStarred(ctx, db.ItemTypeIssue, id, 1))
+	_, err = s.db.UpsertIssue(ctx, &db.Issue{
+		RepoID: id, PlatformID: 2, Number: 2, State: "open",
+		UpdatedAt: testNow.Add(-9 * time.Hour), DetailFetchedAt: new(testNow.Add(-10 * time.Hour)),
+	})
+	require.NoError(t, err)
+	queue := BuildQueue(s.buildDetailQueueItems(ctx, repos), testNow)
+	require.Len(t, queue, 2)
+	assert.Equal(t, 2, queue[0].Number)
+}
+
 func TestDetailQueueIgnoresUntrackedOpenItems(t *testing.T) {
 	t.Parallel()
 	assert := assert.New(t)

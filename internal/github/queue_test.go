@@ -63,9 +63,9 @@ func TestBuildQueueStarredUpdatedPR(t *testing.T) {
 
 	q := BuildQueue(items, testNow)
 	assert.Len(q, 1)
-	// +1000 (updated) +200 (starred) +50 (open)
-	// +1000/(1+0.083)=~923 => ~2173
-	assert.Greater(q[0].Score, 2100.0)
+	// +2000 (updated) +200 (starred) +50 (open)
+	// +1000/(1+0.083)=~923 => ~3173
+	assert.Greater(q[0].Score, 3100.0)
 }
 
 func TestBuildQueueRecentlyFetchedUnchangedExcluded(t *testing.T) {

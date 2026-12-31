@@ -417,7 +417,6 @@ func (b mcpBackend) GetPullDiff(
 	}
 	item = mcpapi.ItemAtResolvedRoute(item, resolved.Repo)
 	identity := mcpapi.PullServiceIdentity(item)
-	ctx = pullapi.WithPullDownloadRetry(ctx)
 	if includePatches {
 		result, shas, err := pulls.GetDiffService(ctx, identity, pullapi.DiffQuery{})
 		if err != nil {

@@ -646,10 +646,9 @@ func (s *Handlers) enqueuePullSync(ctx context.Context, repo db.Repo, number int
 		}
 		return (*s.Syncer).SyncMROnProviderIfChanged(ctx, kind, host, repo.Owner, repo.Name, number)
 	}
-	explicitRead := diffRead && pullapi.PullDownloadRetry(ctx)
-	pending := (*s.Syncer).NeedsPullDownload(ctx, repo, explicitRead)
+	pending := (*s.Syncer).NeedsPullDownload(ctx, repo, diffRead)
 	if diffRead || pending {
-		return s.StartDetailSyncOnce(key, attrs, repo, number, sync, diffRead && !explicitRead, pending)
+		return s.StartDetailSyncOnce(key, attrs, repo, number, sync, diffRead, pending)
 	}
 	return s.EnqueueDetailSyncOrRerun(key, attrs, repo, number, sync)
 }

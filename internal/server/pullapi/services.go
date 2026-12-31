@@ -16,18 +16,6 @@ import (
 	"go.kenn.io/forge/platform"
 )
 
-type retryPullDownloadKey struct{}
-
-// WithPullDownloadRetry lets an explicit MCP read retry a failed download.
-func WithPullDownloadRetry(ctx context.Context) context.Context {
-	return context.WithValue(ctx, retryPullDownloadKey{}, true)
-}
-
-func PullDownloadRetry(ctx context.Context) bool {
-	retry, _ := ctx.Value(retryPullDownloadKey{}).(bool)
-	return retry
-}
-
 // ProviderSource supplies hub-owned pull data without spoke-local
 // workspace fields.
 type ProviderSource interface {

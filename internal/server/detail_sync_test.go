@@ -162,11 +162,14 @@ func TestPullDownloadRetries(t *testing.T) {
 			require.Equal(t, http.StatusOK, detail.Code)
 			assert.Contains(t, detail.Body.String(), "Diff data is unavailable")
 			if tc.mcp {
-				// If the download finishes before the read, the diff is already available.
-				_, _ = srv.MCPBackend().GetPullDiff(ctx, item, true)
-			} else {
-				page()
+				_, err := srv.MCPBackend().GetPullDiff(ctx, item, true)
+				var problem *mcpserver.Error
+				require.ErrorAs(t, err, &problem)
+				require.False(t, problem.Retryable, problem.Kind)
+				srv.bg.Wait()
+				require.EqualValues(t, 1, calls.Load())
 			}
+			page()
 			srv.bg.Wait()
 			require.EqualValues(t, 2, calls.Load())
 			if tc.mcp {
@@ -204,10 +207,11 @@ func TestPullDownloadRetries(t *testing.T) {
 			_, err := srv.activityapi.EnqueuePRSync(ctx, &itemapi.RepoNumberInput{Provider: "github", Owner: "acme", Name: "widget", Number: 2})
 			require.NoError(t, err)
 			second := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/pulls/gh/acme/widget/2/diff", nil)
-			assert.Equal(t, http.StatusNotFound, second.Code)
+			assert.Equal(t, http.StatusServiceUnavailable, second.Code)
+			assert.Contains(t, second.Body.String(), "repositoryDownloading")
 			unblock()
 			srv.bg.Wait()
-			require.EqualValues(t, 3, calls.Load())
+			require.EqualValues(t, 4, calls.Load())
 		})
 	}
 }

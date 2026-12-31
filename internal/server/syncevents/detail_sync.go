@@ -120,7 +120,7 @@ func (s *Handlers) EnqueueDetailSyncOrRerunWithCompletion(
 }
 
 // StartDetailSyncOnce joins a running download or queues one behind a
-// background refresh. Page syncs and explicit MCP reads can retry a settled job.
+// background refresh. Page syncs can retry a settled job.
 func (s *Handlers) StartDetailSyncOnce(key string, attrs []any, repo db.Repo, number int, fn func(context.Context) error, reader, pending bool) bool {
 	mode := pageDownload
 	if reader {

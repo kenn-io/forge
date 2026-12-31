@@ -259,10 +259,6 @@ type DiffSnapshot struct {
 	Stale            bool
 }
 
-// PullDownloadRetryHeader carries a spoke reader's request to retry a failed
-// pull download on the hub.
-const PullDownloadRetryHeader = "X-Kenn-Forge-Pull-Download-Retry"
-
 // DiffDescriptor adds the exact pull snapshot needed for spoke-local clone
 // reads to a verified repository descriptor.
 type DiffDescriptor struct {

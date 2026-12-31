@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 
 const scriptPath = fileURLToPath(import.meta.url);
 const repoRoot = path.resolve(path.dirname(scriptPath), "..");
+// renovate: datasource=pypi depName=zensical
 const zensicalVersion = "0.0.51";
 
 const publishedFiles = new Set([

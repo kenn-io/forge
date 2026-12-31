@@ -37,9 +37,9 @@ func (s *Syncer) syncDefaultBranchActivity(
 	repoID int64,
 	preferredBranch string,
 	previousTip *db.BranchTip,
-) {
+) bool {
 	if s.clones == nil {
-		return
+		return true
 	}
 	host := repoHost(repo)
 	branch, currentTip, err := s.clones.ResolveDefaultBranch(
@@ -49,23 +49,22 @@ func (s *Syncer) syncDefaultBranchActivity(
 		repo.Name,
 		preferredBranch,
 	)
-	if errors.Is(err, gitclone.ErrEmptyRepository) {
-		return
-	}
-	if err != nil {
+	switch {
+	case errors.Is(err, gitclone.ErrEmptyRepository):
+		return true
+	case err != nil:
 		slog.Warn("resolve default branch activity ref failed",
 			"repo", repo.Owner+"/"+repo.Name,
 			"branch", preferredBranch,
 			"err", err,
 		)
-		return
-	}
-	if branch == "" || currentTip == "" {
+		return true
+	case branch == "" || currentTip == "":
 		slog.Warn("default branch activity skipped: no branch resolved",
 			"repo", repo.Owner+"/"+repo.Name,
 			"branch", preferredBranch,
 		)
-		return
+		return true
 	}
 	if previousTip == nil || previousTip.BranchName != branch {
 		previousTip, err = s.db.GetBranchTip(ctx, repoID, branch)
@@ -75,7 +74,7 @@ func (s *Syncer) syncDefaultBranchActivity(
 				"branch", branch,
 				"err", err,
 			)
-			return
+			return false
 		}
 	}
 
@@ -109,7 +108,7 @@ func (s *Syncer) syncDefaultBranchActivity(
 					"branch", branch,
 					"err", err,
 				)
-				return
+				return false
 			default:
 				forcePush = !ancestor
 			}
@@ -131,7 +130,7 @@ func (s *Syncer) syncDefaultBranchActivity(
 			"repo", repo.Owner+"/"+repo.Name,
 			"branch", branch,
 		)
-		return
+		return false
 	}
 	if err := s.db.UpsertBranchCommits(
 		ctx,
@@ -142,7 +141,7 @@ func (s *Syncer) syncDefaultBranchActivity(
 			"branch", branch,
 			"err", err,
 		)
-		return
+		return false
 	}
 	if forcePush {
 		if err := s.db.InsertBranchForcePush(ctx, db.BranchForcePush{
@@ -158,7 +157,7 @@ func (s *Syncer) syncDefaultBranchActivity(
 				"branch", branch,
 				"err", err,
 			)
-			return
+			return false
 		}
 	}
 	if err := s.db.UpsertBranchTip(ctx, db.BranchTip{
@@ -172,7 +171,7 @@ func (s *Syncer) syncDefaultBranchActivity(
 			"branch", branch,
 			"err", err,
 		)
-		return
+		return false
 	}
 	if err := s.db.PruneBranchActivity(ctx, repoID, retentionStart, maxCommits); err != nil {
 		slog.Warn("prune default branch activity failed",
@@ -181,6 +180,7 @@ func (s *Syncer) syncDefaultBranchActivity(
 			"err", err,
 		)
 	}
+	return true
 }
 
 func dbBranchCommits(

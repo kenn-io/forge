@@ -202,6 +202,8 @@ export type ChatCommand =
   | { type: "unqueue"; id: string }
   | { type: "move"; id: string; index: number }
   | { type: "start" }
+  // Restarts an idle agent on its session, or starts one that is not running.
+  | { type: "reload" }
   | { type: "resume" }
   | { type: "dismiss_error" }
   | { type: "history"; beforeId: string; limit: number }

@@ -46,7 +46,7 @@ docker exec "$CONTAINER_NAME" gitlab-ctl stop >/dev/null
 
 # Runs as root to read and record files that belong to root and to several
 # GitLab service users.
-docker run --rm --volumes-from "$CONTAINER_NAME" -v "$DATA_DIR:/out" alpine:3.22 \
+docker run --rm --volumes-from "$CONTAINER_NAME" -v "$DATA_DIR:/out" alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f \
   sh -c 'tar -C /etc/gitlab -czf /out/etc-gitlab.tgz . && tar -C /var/opt/gitlab -czf /out/var-opt-gitlab.tgz .'
 
 docker buildx bake -f "$ROOT_DIR/docker-bake.hcl" gitlab-fixture

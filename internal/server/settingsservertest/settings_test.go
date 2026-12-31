@@ -982,9 +982,11 @@ name = "*"
 `, mock)
 	recentActivity := time.Now().UTC().Add(-10 * time.Minute)
 	for i, name := range []string{"widget", "tools"} {
+		providerID := testutil.FixtureRepoID("acme", name)
+		mock.KnowRoute(providerID, "acme", name)
 		repoID, err := reposeed.Seed(t.Context(), database, db.RepoIdentity{
 			Platform: "github", PlatformHost: "github.com",
-			Key: platform.RepositoryIDKey(testutil.FixtureRepoID("acme", name)), Owner: "acme", Name: name,
+			Key: platform.RepositoryIDKey(providerID), Owner: "acme", Name: name,
 		})
 		require.NoError(err)
 		_, err = database.UpsertMergeRequest(t.Context(), &db.MergeRequest{
@@ -3324,3 +3326,106 @@ func TestHandleUpdateSettingsPersistsQuickActions(t *testing.T) {
 }
 
 var _ platform.RepositoryReader = (*repoImportTestProvider)(nil)
+
+func TestAddOrgDuringSyncListsTogether(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	ctx := t.Context()
+	var reads, searches atomic.Int32
+	started, release := make(chan struct{}), make(chan struct{})
+	block := sync.OnceFunc(func() {
+		close(started)
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+	})
+	mock := &serverfake.MockGH{
+		ListReposByOwnerFn: func(_ context.Context, owner string) ([]*gh.Repository, error) {
+			var repos []*gh.Repository
+			for i := range 101 {
+				repos = append(repos, &gh.Repository{ID: new(int64(100 + i)), Name: new(fmt.Sprintf("repo%d", i)), Owner: &gh.User{Login: &owner}})
+			}
+			return repos, nil
+		},
+		ListOpenPullRequestsFn: func(_ context.Context, owner, _ string) ([]*gh.PullRequest, error) {
+			if owner == "acme" {
+				reads.Add(1)
+			} else {
+				block()
+			}
+			return nil, nil
+		},
+	}
+	graphql := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var query struct{ Variables struct{ Query string } }
+		if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&query)) {
+			return
+		}
+		if strings.Contains(query.Variables.Query, "is:open") {
+			searches.Add(1)
+		}
+		if query.Variables.Query != "" {
+			fmt.Fprint(w, `{"data":{"search":{"issueCount":0,"nodes":[]}}}`)
+		} else {
+			fmt.Fprint(w, `{"data":{"repositoryOwner":{"repositories":{"nodes":[]}}}}`)
+		}
+	}))
+	t.Cleanup(graphql.Close)
+	srv, d, _, syncer := servertest.SetupTestServerWithConfigContent(t, `
+[[repos]]
+owner = "other"
+name = "existing"
+`, mock)
+	syncer.SetFetchers(map[string]*ghclient.GraphQLFetcher{"github.com": ghclient.NewGraphQLFetcher(serverfake.TestTokenSource("token"), "github.com", nil, nil, ghclient.WithGraphQLEndpointForTesting(graphql.URL))})
+	unblock := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(unblock)
+	require.True(t, syncer.TriggerRun(ctx))
+	require.Eventually(t, func() bool {
+		select {
+		case <-started:
+			return true
+		default:
+			return false
+		}
+	}, 10*time.Second, 10*time.Millisecond)
+	rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos", map[string]string{"provider": "github", "host": "github.com", "owner": "acme", "name": "*"})
+	require.Equal(t, http.StatusCreated, rr.Code, rr.Body.String())
+	repos, err := d.ListRepos(ctx)
+	require.NoError(t, err)
+	require.Len(t, repos, 102)
+	unblock()
+	require.Eventually(t, func() bool { return searches.Load() > 0 && !syncer.Syncing() }, 10*time.Second, 10*time.Millisecond)
+	assert.EqualValues(t, 2, searches.Load())
+	assert.LessOrEqual(t, reads.Load(), int32(1))
+}
+
+func TestAddOrgPersistenceFailures(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	for _, failure := range []string{"config", "catalog"} {
+		t.Run(failure, func(t *testing.T) {
+			mock := &serverfake.MockGH{ListReposByOwnerFn: func(_ context.Context, owner string) ([]*gh.Repository, error) {
+				return []*gh.Repository{{ID: new(int64(123)), Name: new("widget"), Owner: &gh.User{Login: &owner}}}, nil
+			}}
+			srv, d, path, syncer := servertest.SetupTestServerWithConfigContent(t, "", mock)
+			if failure == "config" {
+				require.NoError(t, os.WriteFile(path, []byte("sync_interval = \"10m\"\n"), 0o644))
+			} else {
+				_, err := d.WriteDB().ExecContext(t.Context(), `CREATE TRIGGER refuse_repo BEFORE INSERT ON forge_repos BEGIN SELECT RAISE(FAIL, 'catalog write failed'); END`)
+				require.NoError(t, err)
+			}
+			rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos", map[string]string{"provider": "github", "host": "github.com", "owner": "acme", "name": "*"})
+			if failure == "config" {
+				require.Equal(t, http.StatusConflict, rr.Code, rr.Body.String())
+				repos, err := d.ListRepos(t.Context())
+				require.NoError(t, err)
+				require.Empty(t, repos)
+				return
+			}
+			cfg, err := config.Load(path)
+			require.NoError(t, err)
+			require.Len(t, cfg.Repos, 1)
+			assert.Equal(t, http.StatusCreated, rr.Code, rr.Body.String())
+			assert.True(t, syncer.IsTrackedRepo("acme", "widget"))
+		})
+	}
+}

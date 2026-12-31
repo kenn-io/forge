@@ -26,6 +26,15 @@ live in [`notifications-in-activity.md`](./notifications-in-activity.md).
 
 ## Freshness, ETags, And Probes
 
+- Above 100 tracked GitHub repositories per host and owner, query changed issues,
+  pull requests, and pushes per credential. Advance quiet repositories only on a
+  complete answer. Keep pending checks in the detail queue, and rotate full reads
+  daily for deletions and releases. Defer archive checks until after live reads
+  only for these owners and only during full passes.
+  List open items together for more than 100 new repositories per credential.
+  Record completion without a start until the first individual read. Load details
+  on open, on changes, or in the daily rotation while under budget pace.
+
 - **Detail-fetched honesty:** marking an item detail-fetched requires comments,
   reviews, review threads, commits, and system timeline events to match that
   claim. A bulk PR read that overflows its history pages keeps the mark while

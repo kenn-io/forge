@@ -1645,6 +1645,54 @@ describe("ACPWorkspace chat status and transcript", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("asks the host to reload a running agent, and settles on the next connection", async () => {
+    await openChat({});
+    await fireEvent.click(screen.getByRole("button", { name: "Reload agent" }));
+    expect(sentCommands()).toEqual([{ type: "reload" }]);
+    expect(statusText()).toBe("Reloading agent…");
+    // A reconnect that finds the agent running, such as after a lost request, allows another.
+    socket.options!.onOpen?.();
+    await push({});
+    expect(statusText()).toBe("");
+    expect((screen.getByRole("button", { name: "Reload agent" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("asks the host to reload an agent that is not running", async () => {
+    await openChat({ connected: false, dormant: true });
+    await fireEvent.click(screen.getByRole("button", { name: "Reload agent" }));
+    expect(sentCommands()).toEqual([{ type: "reload" }]);
+    await push({ connected: false, dormant: true, starting: true });
+    expect(statusText()).toContain("Starting");
+  });
+
+  it("does not reload over a message that was not sent, or take one while reloading", async () => {
+    await openChat({});
+    const reload = () => screen.getByRole("button", { name: "Reload agent" }) as HTMLButtonElement;
+    await fireEvent.input(composerBox()!, { target: { value: "Keep me" } });
+    await fireEvent.keyDown(composerBox()!, { key: "Enter" });
+    const { id } = sentCommands()[0] as { id: string };
+    socket.options!.onMessage(JSON.stringify({ commandError: "Images are not supported.", command: "prompt", id }));
+    await waitFor(() => expect(screen.queryByText("Images are not supported.")).not.toBeNull());
+    expect(reload().disabled).toBe(true);
+
+    socket.options!.onMessage(JSON.stringify({ accepted: { command: "prompt", id } }));
+    await waitFor(() => expect(reload().disabled).toBe(false));
+    await fireEvent.click(reload());
+    expect(composerBox()!.disabled).toBe(true);
+  });
+
+  it("shows why a reload was refused and allows another", async () => {
+    await openChat({});
+    await fireEvent.click(screen.getByRole("button", { name: "Reload agent" }));
+    socket.options!.onMessage(
+      JSON.stringify({ commandError: "the agent is still working", command: "reload", id: "" }),
+    );
+    await waitFor(() => expect(screen.queryByText("the agent is still working")).not.toBeNull());
+    expect((screen.getByRole("button", { name: "Reload agent" }) as HTMLButtonElement).disabled).toBe(false);
+    await push({ busy: true });
+    expect(screen.queryByRole("button", { name: "Reload agent" })).toBeNull();
+  });
+
   it("disables queue and retry actions on a chat that cannot restart", async () => {
     await openChat({ busy: true });
     await fireEvent.input(screen.getByRole("textbox"), { target: { value: "Never delivered" } });

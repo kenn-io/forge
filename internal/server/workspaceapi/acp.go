@@ -376,6 +376,20 @@ func (s *Handler) startWorkspaceChat(ctx context.Context, ws *db.Workspace, key 
 	return s.runtime.ACP(ws.ID, key)
 }
 
+// finishChatReload starts a chat again after a reload parked it. The daemon
+// does it rather than the browser that asked, which may be gone by then. A
+// chat that does not start stays dormant, and its next command reports why.
+func (s *Handler) finishChatReload(ctx context.Context, info localruntime.SessionInfo) {
+	summary, err := s.getRuntimeWorkspace(ctx, info.WorkspaceID)
+	if err != nil {
+		slog.Warn("reload ACP chat", "workspace_id", info.WorkspaceID, "session_key", info.Key, "err", err)
+		return
+	}
+	// startWorkspaceChat logs its own failure.
+	_, _ = s.startWorkspaceChat(ctx, &summary.Workspace, info.Key)
+	s.broadcastWorkspaceStatus(info.WorkspaceID)
+}
+
 // acpOwnerUnresponsiveMessage is what a chat shows when its agent's process
 // runs but never answered while the daemon waited; the log keeps the details.
 const acpOwnerUnresponsiveMessage = "Agent not responding. Try again in a minute."

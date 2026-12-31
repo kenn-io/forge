@@ -76,6 +76,10 @@ app opens your saved connection automatically.
 
 If the Releases page has no published version, build from source instead.
 
+Kenn Forge works on its own, and even better with the Kenn app, which is free
+and adds session history, persistent tasks, and background commit review to your
+coding agents. [Join the private beta](https://kenn.io/#waitlist).
+
 ## Install from PyPI
 
 On Linux, macOS, and Windows, you can install the release binary from

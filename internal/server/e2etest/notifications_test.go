@@ -190,7 +190,7 @@ func TestNotificationSyncReconcilesReusedRouteE2E(t *testing.T) {
 				return nil, false, nil
 			}
 			return []github.NotificationThread{{
-				ID: "replacement-thread", RepoOwner: "acme", RepoName: "widget",
+				RepoKey: platform.RepositoryIDKey(1002), ID: "replacement-thread", RepoOwner: "acme", RepoName: "widget",
 				SubjectType: "PullRequest", SubjectTitle: "Replacement notification",
 				WebURL: "https://github.com/acme/widget/pull/7", ItemNumber: &number,
 				ItemType: "pr", Reason: "review_requested", Unread: true,

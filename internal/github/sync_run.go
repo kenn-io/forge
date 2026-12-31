@@ -55,8 +55,7 @@ func (s *Syncer) Syncing() bool {
 	return s != nil && s.running.Load()
 }
 
-// SyncConfigAdditions syncs newly added repositories without requesting
-// a user refresh or queuing a second pass over unchanged repositories.
+// SyncConfigAdditions syncs newly added repositories and queues a pass for bulk listings.
 func (s *Syncer) SyncConfigAdditions(ctx context.Context, previous, resolved []RepoRef) {
 	// Unverified routes are distinct, and verification must retry the read.
 	known := make(map[string]bool, len(previous))
@@ -67,22 +66,33 @@ func (s *Syncer) SyncConfigAdditions(ctx context.Context, previous, resolved []R
 		return known[gitAccessKey(repo)]
 	})
 	if s.AutomaticSyncEnabled() {
-		s.startAddedReads(ctx, added)
+		if skipped := s.startAddedReads(ctx, added); len(skipped) > 0 {
+			s.TriggerRunWithPriority(ctx, skipped)
+		}
 	}
 }
 
-func (s *Syncer) startAddedReads(ctx context.Context, added []RepoRef) {
+func (s *Syncer) startAddedReads(ctx context.Context, added []RepoRef) []RepoRef {
 	s.lifecycleMu.Lock()
 	defer s.lifecycleMu.Unlock()
 	if s.stopped {
-		return
+		return nil
+	}
+	counts := countGitHubRepos(added)
+	var skipped, individual []RepoRef
+	for _, repo := range added {
+		if counts.usesOrgChanges(repo) {
+			skipped = append(skipped, repo)
+		} else {
+			individual = append(individual, repo)
+		}
 	}
 	ctx, cancel := s.mergeWithRunCtx(ctx)
 	s.wg.Go(func() {
 		defer cancel()
 		var reads errgroup.Group
 		reads.SetLimit(max(int(s.parallelism.Load()), 1))
-		for _, repo := range added {
+		for _, repo := range individual {
 			reads.Go(func() error {
 				if err := s.readAddedRepo(ctx, repo); err != nil {
 					slog.Warn("read added repo failed", "repo", repo.Owner+"/"+repo.Name, "err", err)
@@ -92,6 +102,7 @@ func (s *Syncer) startAddedReads(ctx context.Context, added []RepoRef) {
 		}
 		_ = reads.Wait()
 	})
+	return skipped
 }
 
 // TriggerRunForRepos kicks off a non-blocking ad-hoc sync restricted to the
@@ -829,23 +840,53 @@ func (s *Syncer) runOnceWithSlot(
 	if bypassNextSyncAfter {
 		nextAfter = nil
 	}
-	// Computed over the selected set before still-archived refs drop
-	// out, so buckets holding only archived repositories keep an entry
-	// for the cadence advance below.
-	archivedEligibility := s.repoEligibility(repos, nextAfter, ctx.Value(userRefreshKey{}) != nil)
-	archivedBypassEligibility := s.repoEligibility(
-		selectRepos(repos, bypassRepos), nil, true,
-	)
+	var counts githubOwnerCounts
+	var deferredArchives []RepoRef
+	if onlyRepos == nil {
+		counts = countGitHubRepos(repos)
+		repos = slices.DeleteFunc(repos, func(repo RepoRef) bool {
+			if !repo.Archived || !counts.usesOrgChanges(repo) {
+				return false
+			}
+			deferredArchives = append(deferredArchives, repo)
+			return true
+		})
+	}
+	var archived []repoObservation
+	archivedEligibility := make(map[string]bool)
 	ctx = withDrainTimeouts(ctx)
-	repos, archived := s.reconcileArchivedRepos(
-		ctx,
-		repos,
-		archivedEligibility,
-		bypassRepos,
-		archivedBypassEligibility,
-	)
+	reconcileArchived := func(selected []RepoRef) []RepoRef {
+		eligible := s.repoEligibility(selected, nextAfter, ctx.Value(userRefreshKey{}) != nil)
+		maps.Copy(archivedEligibility, eligible)
+		bypass := s.repoEligibility(selectRepos(selected, bypassRepos), nil, true)
+		live, observations := s.reconcileArchivedRepos(ctx, selected, eligible, bypassRepos, bypass)
+		archived = append(archived, observations...)
+		return live
+	}
+	repos = reconcileArchived(repos)
 	repos = prioritizeRepos(repos, priorityRepos)
 
+	if rateLimitSnapshotCtx.Err() == nil {
+		refreshed := s.refreshRateLimitSnapshots(rateLimitSnapshotCtx)
+		s.clearRecoveredRateLimitGates(refreshed, nextAfter, s.interval)
+	}
+	cadenceEligibleBuckets := s.repoEligibility(repos, nextAfter, ctx.Value(userRefreshKey{}) != nil)
+	bypassEligibleBuckets := s.repoEligibility(
+		selectRepos(repos, bypassRepos), nil, true,
+	)
+	eligibleBuckets := maps.Clone(cadenceEligibleBuckets)
+	admitted := func(bucket string, repo RepoRef) bool {
+		return cadenceEligibleBuckets[bucket] ||
+			repoMatchesAnyIntent(repo, bypassRepos) && bypassEligibleBuckets[bucket]
+	}
+	var activeRepos []RepoRef
+	var orgErr error
+	var lists [][]orgCandidate
+	var picked int
+	if onlyRepos == nil {
+		repos, activeRepos, lists, picked, orgErr = s.splitUnchanged(ctx, counts, repos, priorityRepos, bypassRepos, admitted)
+	}
+	quiet := activeRepos
 	total := len(repos)
 	s.publishStatus(&SyncStatus{
 		Running:  true,
@@ -861,17 +902,6 @@ func (s *Syncer) runOnceWithSlot(
 	for i, r := range repos {
 		results[i] = repoResult(r)
 	}
-
-	if rateLimitSnapshotCtx.Err() == nil {
-		refreshed := s.refreshRateLimitSnapshots(rateLimitSnapshotCtx)
-		s.clearRecoveredRateLimitGates(refreshed, nextAfter, s.interval)
-	}
-	cadenceEligibleBuckets := s.repoEligibility(repos, nextAfter, ctx.Value(userRefreshKey{}) != nil)
-	bypassEligibleBuckets := s.repoEligibility(
-		selectRepos(repos, bypassRepos), nil, true,
-	)
-	eligibleBuckets := maps.Clone(cadenceEligibleBuckets)
-	activeRepos := make([]RepoRef, 0, len(repos))
 
 	var (
 		completed               atomic.Int32
@@ -905,16 +935,19 @@ func (s *Syncer) runOnceWithSlot(
 		exhausted:               &sync.Map{},
 		longWait:                &sync.Map{},
 	}
+	if orgErr != nil {
+		lastErr = orgErr.Error()
+		lastErrorCode = syncErrorCodeFor(orgErr)
+	}
+	if len(lists) > 0 {
+		wg.Go(func() { s.listOpenItems(ctx, state, lists) })
+	}
 	for range workers {
 		wg.Go(func() {
 			s.runWorker(ctx, work, state)
 		})
 	}
 
-	admitted := func(bucket string, repo RepoRef) bool {
-		return cadenceEligibleBuckets[bucket] ||
-			repoMatchesAnyIntent(repo, bypassRepos) && bypassEligibleBuckets[bucket]
-	}
 	send := func(item repoWork) bool {
 		select {
 		case work <- item:
@@ -928,6 +961,9 @@ func (s *Syncer) runOnceWithSlot(
 	// are listed first.
 	var unlisted []int
 	for i, r := range repos {
+		if i >= total-picked {
+			break
+		}
 		if bucket, err := s.bucketKeyForRepo(r, false); err == nil && admitted(bucket, r) && s.needsInitialList(ctx, r) {
 			unlisted = append(unlisted, i)
 		}
@@ -1032,7 +1068,7 @@ dispatch:
 		// repository left to observe it.
 		s.revokeExhaustedBuckets(ctx, eligibleBuckets, state, activeRepos)
 		s.revokeExhaustedBuckets(ctx, drainEligibleBuckets, state, activeRepos)
-		failedDetails = s.drainDetailQueue(ctx, drainEligibleBuckets, activeRepos)
+		failedDetails = s.drainDetailQueue(ctx, drainEligibleBuckets, activeRepos, quiet...)
 	}
 
 	if !canceled.Load() && ctx.Err() == nil {
@@ -1049,6 +1085,7 @@ dispatch:
 		}
 	}
 	if !canceled.Load() && ctx.Err() == nil {
+		reconcileArchived(deferredArchives)
 		s.recordDrainTimeouts(ctx, state, results)
 		for _, repo := range append(archived, state.archived...) {
 			s.finishArchivedRepo(ctx, repo, state)
@@ -1091,11 +1128,9 @@ dispatch:
 		// refs dropped out before it was computed — but an attempted
 		// archived refresh must advance the bucket's cadence gate too,
 		// or the refresh would rerun every base interval regardless of
-		// throttle factor. The post-reconciliation value wins for
-		// buckets present in both maps.
-		advance := maps.Clone(archivedEligibility)
-		maps.Copy(advance, cadenceEligibleBuckets)
-		s.advanceNextSync(advance, s.nextSyncAfter, s.interval, startedAt)
+		// throttle factor. Use live eligibility for shared buckets.
+		maps.Copy(archivedEligibility, cadenceEligibleBuckets)
+		s.advanceNextSync(archivedEligibility, s.nextSyncAfter, s.interval, startedAt)
 	}
 
 	slog.Info("sync complete", "repos", total)

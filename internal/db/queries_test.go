@@ -1688,6 +1688,38 @@ func TestObserveRepositoryCasefoldsOwnerAndName(t *testing.T) {
 	assert.Equal("foo", repos[0].Name)
 }
 
+func TestMarkReposCurrent(t *testing.T) {
+	ctx := t.Context()
+	d := openTestDB(t)
+	now := baseTime()
+	var ids []int64
+	for i, name := range []string{"healthy", "failed", "unfinished", "newer", "listed"} {
+		id, err := seedTestRepo(ctx, d, RepoIdentity{Platform: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(int64(i + 1)), Owner: "acme", Name: name})
+		require.NoError(t, err)
+		ids = append(ids, id)
+		started, completed, message := now, now, ""
+		switch name {
+		case "failed":
+			message = "failed"
+		case "unfinished":
+			started = now.Add(time.Minute)
+		case "listed":
+			require.NoError(t, d.MarkReposCurrent(ctx, []int64{id}, now))
+			continue
+		case "newer":
+			completed = now.Add(2 * time.Minute)
+		}
+		require.NoError(t, d.UpdateRepoSyncStarted(ctx, id, started))
+		require.NoError(t, d.UpdateRepoSyncCompleted(ctx, id, completed, message))
+	}
+	require.NoError(t, d.MarkReposCurrent(ctx, ids, now.Add(time.Minute)))
+	for i, minutes := range []int{1, 0, 0, 2, 1} {
+		row, err := d.GetRepoByID(ctx, ids[i])
+		require.NoError(t, err)
+		assert.Equal(t, now.Add(time.Duration(minutes)*time.Minute), *row.LastSyncCompletedAt, row.Name)
+	}
+}
+
 func TestUpdateRepoSync(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
@@ -7137,4 +7169,32 @@ func TestWorkspaceSummaryCarriesReportedRepositoryPrivacy(t *testing.T) {
 	summary, err = d.GetWorkspaceSummary(ctx, "ws-private")
 	require.NoError(err)
 	assert.Equal(new(true), summary.RepoPrivate)
+}
+
+func TestInsertNewOpenItems(t *testing.T) {
+	ctx := t.Context()
+	d := openTestDB(t)
+	id := insertTestRepo(t, d, "acme", "widget")
+	now := baseTime()
+	mr := &MergeRequest{RepoID: id, PlatformID: 11, Number: 2, Title: "Original", State: "open", CreatedAt: now, UpdatedAt: now, LastActivityAt: now}
+	issue := &Issue{RepoID: id, PlatformID: 10, Number: 1, Title: "Original", State: "closed", CreatedAt: now, UpdatedAt: now, LastActivityAt: now}
+	save := func() error { return d.InsertNewOpenItems(ctx, []int64{id}, now, []*MergeRequest{mr}, []*Issue{issue}) }
+	_, err := d.WriteDB().ExecContext(ctx, `CREATE TRIGGER refuse_issue BEFORE INSERT ON forge_issues BEGIN SELECT RAISE(FAIL, 'issue write failed'); END`)
+	require.NoError(t, err)
+	require.ErrorContains(t, save(), "issue write failed")
+	empty, err := d.EmptyUnreadRepos(ctx)
+	require.NoError(t, err)
+	require.True(t, empty[id])
+	_, err = d.WriteDB().ExecContext(ctx, "DROP TRIGGER refuse_issue")
+	require.NoError(t, err)
+	_, err = d.UpsertIssue(ctx, issue)
+	require.NoError(t, err)
+	empty, err = d.EmptyUnreadRepos(ctx)
+	require.NoError(t, err)
+	require.False(t, empty[id])
+	issue.Title = "Replacement"
+	require.NoError(t, save())
+	row, err := d.GetIssueByRepoIDAndNumber(ctx, id, 1)
+	require.NoError(t, err)
+	require.Equal(t, "Original", row.Title)
 }

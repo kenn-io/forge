@@ -169,7 +169,15 @@ func (o *acpOwnerRPC) Page(request ACPPageRequest, reply *[]byte) error {
 }
 
 func (o *acpOwnerRPC) Command(command ACPCommand, reply *ACPCommandReply) error {
-	err := o.agent.Command(command)
+	var err error
+	if command.Type == "reload" {
+		// Only the owner can stop its process, once the chat is parked.
+		if err = o.agent.parkForReload(); err == nil {
+			_ = o.shutdown(true)
+		}
+	} else {
+		err = o.agent.Command(command)
+	}
 	if errors.Is(err, ErrACPAgentUnavailable) {
 		reply.Unavailable = true
 		return nil
@@ -222,6 +230,7 @@ type acpAttachment struct {
 	exitCode    int
 	exited      bool
 	parked      bool
+	reloading   bool
 	stopping    bool
 	pending     int
 	subscribers map[chan struct{}]struct{}
@@ -252,7 +261,42 @@ func (a *acpAttachment) Snapshot() ([]byte, error) {
 	return reply.State, err
 }
 
+// reload asks the owner to park its idle chat. The runtime then reports the
+// chat parked with Reloading set, and the daemon starts it again.
+func (a *acpAttachment) reload(command ACPCommand) error {
+	// The exit can be seen before the reply, so the request is marked first.
+	// Only the request that set the mark may clear it.
+	a.mu.Lock()
+	overlapping := a.reloading
+	a.reloading = true
+	a.mu.Unlock()
+	if overlapping {
+		return errors.New("the agent is already reloading")
+	}
+	err := a.send(command)
+	if err != nil {
+		a.setReloading(false)
+	}
+	return err
+}
+
+func (a *acpAttachment) setReloading(reloading bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.reloading = reloading
+}
+
+// Reloading reports that the chat parked because someone reloaded its agent.
+func (a *acpAttachment) Reloading() bool { a.mu.Lock(); defer a.mu.Unlock(); return a.reloading }
+
 func (a *acpAttachment) Command(command ACPCommand) error {
+	if command.Type == "reload" {
+		return a.reload(command)
+	}
+	return a.send(command)
+}
+
+func (a *acpAttachment) send(command ACPCommand) error {
 	var reply ACPCommandReply
 	if err := a.call(context.Background(), "ACP.Command", command, &reply); err != nil {
 		return err

@@ -208,6 +208,32 @@ func TestChatSocketStartsADormantChatForAPrompt(t *testing.T) {
 	assert.Equal(t, 1, launches())
 }
 
+// A reload finishes in the daemon: the agent starts again even though the
+// browser that asked is gone.
+func TestChatReloadRestartsTheAgentWithoutItsBrowser(t *testing.T) {
+	t.Parallel()
+	f, launches := launchingChat(t)
+	f.serve(newChatOwner("generation-1", "Saved reply"))
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	conn := f.chatSocket(ctx)
+	require.Equal(t, "generation-1", readChatFrame(ctx, t, conn).RuntimeGeneration)
+
+	require.NoError(t, conn.Write(ctx, websocket.MessageText, []byte(`{"type":"reload"}`)))
+	require.NoError(t, conn.Close(websocket.StatusNormalClosure, "page closed"))
+	require.Eventually(t, func() bool { return launches() == 1 }, 5*time.Second, 10*time.Millisecond)
+	f.serve(newChatOwner("generation-2", "Saved reply"))
+	require.Eventually(t, func() bool {
+		chat, err := f.runtime.ACP("workspace", chatKey)
+		if err != nil {
+			return false
+		}
+		data, err := chat.Snapshot()
+		return err == nil && strings.Contains(string(data), "generation-2")
+	}, 5*time.Second, 10*time.Millisecond)
+	assert.Equal(t, 1, launches())
+}
+
 // A coordinator's command to a chat whose owner is gone starts the owner and
 // runs on it.
 func TestWorkspaceChatCommandStartsADormantChat(t *testing.T) {
@@ -269,6 +295,10 @@ func (o *chatOwner) Command(command localruntime.ACPCommand, reply *localruntime
 	}
 	reply.Unavailable = o.unavailable
 	reply.Code = o.code
+	if command.Type == "reload" {
+		o.parked = true
+		o.exit()
+	}
 	return nil
 }
 

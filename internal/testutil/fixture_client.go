@@ -94,6 +94,11 @@ func (c *FixtureClient) ListNotifications(
 ) ([]ghclient.NotificationThread, bool, error) {
 	out := make([]ghclient.NotificationThread, len(c.Notifications))
 	copy(out, c.Notifications)
+	for i, thread := range out {
+		if thread.RepoKey.IsZero() {
+			out[i].RepoKey = platform.RepositoryIDKey(FixtureRepoID(thread.RepoOwner, thread.RepoName))
+		}
+	}
 	return out, false, nil
 }
 

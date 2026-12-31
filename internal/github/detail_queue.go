@@ -74,6 +74,7 @@ func (s *Syncer) drainDetailQueue(
 	ctx context.Context,
 	eligibleBuckets map[string]bool,
 	repos []RepoRef,
+	quiet ...RepoRef,
 ) map[string]bool {
 	if len(s.hosts().budgets) == 0 {
 		return nil
@@ -84,6 +85,15 @@ func (s *Syncer) drainDetailQueue(
 		return nil
 	}
 
+	unchanged := make(map[string]bool, len(quiet))
+	for _, r := range quiet {
+		unchanged[detailRepoKey(repoPlatform(r), repoHost(r), r.Owner, r.Name)] = true
+	}
+	for i, item := range items {
+		if unchanged[detailRepoKey(item.Platform, item.PlatformHost, item.RepoOwner, item.RepoName)] {
+			items[i].LargeRepo, items[i].Starred, items[i].Watched = true, false, false
+		}
+	}
 	queue := BuildQueue(items, time.Now())
 	if len(queue) == 0 {
 		return nil
@@ -441,6 +451,10 @@ func (s *Syncer) buildDetailQueueItems(
 	}
 	s.watchMu.Unlock()
 
+	// Unread organization lists get their details on the first repository read.
+	pending := func(repo db.Repo, fetched *time.Time) bool {
+		return fetched == nil && repo.LastSyncStartedAt == nil && repo.LastSyncCompletedAt != nil
+	}
 	var items []QueueItem
 
 	// Open PRs.
@@ -459,6 +473,9 @@ func (s *Syncer) buildDetailQueueItems(
 	}
 	for _, pr := range prs {
 		repo := reposByID[pr.RepoID]
+		if pending(repo, pr.DetailFetchedAt) {
+			continue
+		}
 		watchKey := detailRepoKey(
 			platform.Kind(repo.Platform), repo.PlatformHost,
 			repo.Owner, repo.Name,
@@ -513,6 +530,9 @@ func (s *Syncer) buildDetailQueueItems(
 	}
 	for _, issue := range issues {
 		repo := reposByID[issue.RepoID]
+		if pending(repo, issue.DetailFetchedAt) {
+			continue
+		}
 		items = append(items, QueueItem{
 			Type:            QueueItemIssue,
 			Platform:        platform.Kind(repo.Platform),

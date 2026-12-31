@@ -11,7 +11,13 @@
   import Trash2 from "@lucide/svelte/icons/trash-2";
   import Upload from "@lucide/svelte/icons/upload";
   import { Effect, Option } from "effect";
-  import { discardDocsDraft, moveDocsDraft, readDocsDraft, writeDocsDraft } from "../../stores/docs-drafts.svelte.js";
+  import {
+    discardDocsDraft,
+    docsDraftIsTemporary,
+    moveDocsDraft,
+    readDocsDraft,
+    writeDocsDraft,
+  } from "../../stores/docs-drafts.svelte.js";
   import { showFlash } from "../../stores/flash.svelte.js";
   import type { DocsRoute } from "../../api/docs/route.js";
   import {
@@ -1167,9 +1173,17 @@
   }
 
   function moveRenamedDraft(folderID: string, from: string, to: string): void {
-    if (!moveDocsDraft(folderID, from, to) && readDocsDraft(folderID, from)) {
-      showFlash(`Your draft stayed under ${from}. Rename ${to} back to ${from} to edit it.`, { tone: "warning" });
+    const warning = renamedDraftWarning(folderID, from, to);
+    if (warning) showFlash(warning, { tone: "warning" });
+  }
+
+  function renamedDraftWarning(folderID: string, from: string, to: string): string | undefined {
+    if (!readDocsDraft(folderID, from)) return;
+    if (!moveDocsDraft(folderID, from, to)) {
+      return `Your draft stayed under ${from}. Rename ${to} back to ${from} to edit it.`;
     }
+    if (!docsDraftIsTemporary(folderID, to)) return;
+    return `Your draft for ${to} is only in this tab. Save it before closing or reloading.`;
   }
 
   // Right-click → Rename in the file tree resolves here. The from/to

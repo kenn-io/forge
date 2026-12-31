@@ -2247,7 +2247,8 @@ func (m *mockClient) ListIssuesPage(
 func (m *mockClient) ListNotifications(ctx context.Context, opts NotificationListOptions) ([]NotificationThread, bool, error) {
 	m.trackCall()
 	if m.listNotificationsFn != nil {
-		return m.listNotificationsFn(ctx, opts)
+		threads, more, err := m.listNotificationsFn(ctx, opts)
+		return withNotificationRepoIDs(threads), more, err
 	}
 	return nil, false, nil
 }
@@ -3703,6 +3704,7 @@ func TestSyncNotificationsEnrichesItemAuthorFromProviderScopedRepo(t *testing.T)
 					}
 					return []NotificationThread{{
 						ID:           "thread-pr",
+						RepoKey:      platform.RepositoryIDKey(1005),
 						RepoOwner:    "acme",
 						RepoName:     "widget",
 						SubjectType:  "PullRequest",
@@ -4536,7 +4538,7 @@ func TestSyncNotificationsReconcilesOccupiedRouteBeforeFetching(t *testing.T) {
 				return nil, false, nil
 			}
 			return []NotificationThread{{
-				ID: "replacement-thread", RepoOwner: "acme", RepoName: "widget",
+				RepoKey: platform.RepositoryIDKey(1029), ID: "replacement-thread", RepoOwner: "acme", RepoName: "widget",
 				SubjectType: "PullRequest", SubjectTitle: "Replacement repository",
 				WebURL: "https://github.com/acme/widget/pull/7", ItemNumber: &number,
 				ItemType: "pr", Reason: "mention", Unread: true, UpdatedAt: now,
@@ -15205,6 +15207,10 @@ func TestBulkGraphQLGateUsesLocalIssueCount(t *testing.T) {
 
 	syncer := NewSyncer(nil, d, nil, []RepoRef{repo}, time.Minute, nil, nil)
 
+	assert.True(syncer.shouldUseBulkGraphQLForIssues(ctx, repo, repoID, 1))
+	for number := 1; number <= largeRepoBulkGraphQLThreshold; number++ {
+		require.NoError(d.UpdateIssueDetailFetched(ctx, "github", "github.com", repo.Owner, repo.Name, number))
+	}
 	assert.False(syncer.shouldUseBulkGraphQLForIssues(ctx, repo, repoID, 1),
 		"local open count should gate large-repo bulk behavior even when the fetched set is small")
 }
@@ -24447,7 +24453,19 @@ type conditionalNotificationClient struct {
 func (c *conditionalNotificationClient) ListNotificationPage(
 	ctx context.Context, opts NotificationListOptions, ifModifiedSince string,
 ) (platformgithub.NotificationPage, error) {
-	return c.listNotificationPageFn(ctx, opts, ifModifiedSince)
+	page, err := c.listNotificationPageFn(ctx, opts, ifModifiedSince)
+	page.Threads = withNotificationRepoIDs(page.Threads)
+	return page, err
+}
+
+func withNotificationRepoIDs(threads []NotificationThread) []NotificationThread {
+	out := slices.Clone(threads)
+	for i, thread := range out {
+		if thread.RepoKey.IsZero() {
+			out[i].RepoKey = platform.RepositoryIDKey(testRepoID(thread.RepoOwner, thread.RepoName))
+		}
+	}
+	return out
 }
 
 func TestSyncNotificationsListsOncePerIdentityAndSkipsUnchangedInbox(t *testing.T) {

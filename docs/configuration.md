@@ -1228,6 +1228,17 @@ base_path = "/"
 
 - `sync_interval` sets how often Forge refreshes providers. **Settings → Sync
   → Sync every** writes it; restart Forge to apply it.
+- When you follow more than 100 repositories from one GitHub account or
+  organization, Forge checks for new pushes, issues, pull requests, and comments
+  across the account each sync. If GitHub can’t report changes, Forge checks each
+  repository. Forge keeps refreshing checks it saw running. Deleted issues,
+  new releases, and checks that start or rerun after the last read can take
+  up to a day to appear. Open a pull request or refresh a repository to check
+  it right away.
+  When you add more than 100 repositories at once with one account and token,
+  Forge lists open issues and pull requests first. Open one to load its details.
+  Forge fetches comments, reviews, and checks for the rest over about a day,
+  or longer if new activity uses up the hourly request budget.
 - After a restart, accounts with rate tracking resume their schedule from their
   oldest healthy live repository's successful sync plus `sync_interval`, while
   overdue accounts and failed or never-synced repositories refresh at startup.
@@ -1345,6 +1356,23 @@ Forge can send general, anonymous usage telemetry. Unless you opt in or set
 Even after you opt in, any of `KENN_FORGE_TELEMETRY_ENABLED=0`,
 `TELEMETRY_ENABLED=0`, `DO_NOT_TRACK=1`, or `CI` turns it off. Restart the
 daemon after changing these variables.
+
+## Kenn app notice
+
+Forge mentions the Kenn app private beta once per data directory. The notice
+appears as a line on stderr after `kenn-forge daemon start` or
+`kenn-forge daemon restart` succeeds in a terminal, or as a banner in the web UI,
+whichever comes first. The banner appears only in a browser on the daemon's own
+machine. People who already have the Kenn app never see it: Forge checks for the
+`Kenn` folder that the app creates in your user config directory. The file
+`kenn-app-notice-seen` in the data directory records that it was shown.
+
+If you turned on [usage reporting](#usage-reporting), Forge reports that the
+banner was shown and that its link was clicked, with no other details about the
+notice. Otherwise it reports nothing. The terminal line never reports anything.
+
+To never show it, set `disable_promo = true` at the top of `config.toml` or
+`KENN_NO_PROMO=1` in the environment of the daemon and your shell.
 
 ## Container startup
 

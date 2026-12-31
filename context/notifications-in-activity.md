@@ -116,8 +116,7 @@ Bulk actions are local-first; GitHub read-state propagation is asynchronous.
 - Process each provider host independently; one host's failure must not block others, and
   failures update notification sync status so the UI can surface them.
 - Store a notification only when its repository ID matches the tracked ID for that name.
-  Read the repository by name only if the ID is unconfirmed, the last lookup by ID returned
-  404, or the last settings write failed
+  Read the repository by name only if the ID is unconfirmed or the last lookup by ID returned 404
   (`internal/github/notifications_sync.go::Syncer.prepareNotificationRepo`).
 - GitHub notifications are listed host-wide once per user identity per pass, never once per
   repository; threads for untracked or other-identity repositories are ignored

@@ -650,7 +650,7 @@ func (s *Syncer) persistNotificationPage(
 }
 
 // prepareNotificationRepo looks up the route only when the tracked ID
-// and settings cannot be trusted. Each thread carries its own repository ID.
+// is unconfirmed. Each thread carries its own repository ID.
 func (s *Syncer) prepareNotificationRepo(
 	ctx context.Context,
 	kind platform.Kind,

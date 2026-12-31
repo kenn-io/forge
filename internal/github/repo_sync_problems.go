@@ -29,8 +29,7 @@ type RepoSyncProblem struct {
 	recheck      bool
 }
 
-// repoRecheckError marks a missing repository ID or unsaved settings.
-// Either needs a fresh lookup by name before the next notification write.
+// repoRecheckError marks a 404 from a repository lookup by ID.
 type repoRecheckError struct{ error }
 
 func (e repoRecheckError) Unwrap() error { return e.error }

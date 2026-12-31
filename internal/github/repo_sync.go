@@ -97,7 +97,6 @@ func (s *Syncer) syncRepoResolving(
 		s.recordAbortedRepoSync(ctx, repo, repoID, err)
 		return err
 	}
-	s.clearRepoRecheck(repo)
 
 	if err := s.db.UpdateRepoSyncStarted(ctx, repoID, time.Now().UTC()); err != nil {
 		return fmt.Errorf("mark sync started for %s/%s: %w", repo.Owner, repo.Name, err)
@@ -299,7 +298,7 @@ func (s *Syncer) updateRepoSettingsFromProvider(
 			AllowRebaseMerge: repo.MergeSettings.AllowRebaseMerge,
 		}
 	}
-	err := s.db.UpdateRepoProviderObservation(
+	return s.db.UpdateRepoProviderObservation(
 		ctx,
 		repoID,
 		db.RepoProviderMetadata{
@@ -311,10 +310,6 @@ func (s *Syncer) updateRepoSettingsFromProvider(
 		settings,
 		repo.ViewerCanMerge,
 	)
-	if err != nil {
-		return repoRecheckError{err}
-	}
-	return nil
 }
 
 func (s *Syncer) syncRepoLabelCatalog(ctx context.Context, repo RepoRef, repoID int64) {

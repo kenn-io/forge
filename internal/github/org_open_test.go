@@ -120,7 +120,7 @@ func TestOrgOpenPages(t *testing.T) {
 				return fmt.Sprintf(`{"search":{"issueCount":51,"nodes":[%s]}}`, strings.Join(items[:50], ","))
 			})
 			g := NewGraphQLFetcherWithClient(githubv4.NewEnterpriseClient(server.URL, http.DefaultClient), nil)
-			got, err := g.fetchOpenItems(t.Context(), "acme", []string{"repo001", "repo002"})
+			got, err := g.fetchItems(t.Context(), "acme", []string{"repo001", "repo002"}, "is:open", 0)
 			if mode != "closed" && mode != "tied" {
 				require.Error(t, err)
 				require.Empty(t, got)

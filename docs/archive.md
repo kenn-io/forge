@@ -9,6 +9,8 @@ generated: { by: human:rodboev, at: "2026-12-03T00:15:03Z" }
 
 You can use Kenn Forge to backfill provider activity into its local SQLite database and run local reports on it. Archive work runs alongside live sync and spends only spare provider capacity, so it keeps a reserve for live work without waiting for sync to go idle. Reports read only local data and do not spend provider requests.
 
+On GitHub, Forge automatically loads issues and pull requests closed in the past year, starting with the most recent closures. It uses spare quota and checks for new closures about every six hours. You can search titles and descriptions before opening an item. Opening it loads comments and reviews. The `archive pause` command pauses this work too.
+
 ## Sync capacity
 
 On GitHub, archive sync uses spare REST and GraphQL quota from the credential that reads the repository. Forge reserves 20% of each API's quota for live work, with a minimum reserve of 200, and spreads the rest across the quota window. An archive item starts only when the API's remaining quota sits above a floor that begins at the API's limit and drops evenly to the reserve at reset. Halfway through a 5,000-request window, that floor is 3,000. New items start while more than that remains, and wait otherwise. As the window passes, quota that live sync leaves unspent becomes archive capacity, and any item already underway runs to completion as long as the reserve holds.

@@ -39,13 +39,16 @@ type orgOpenSearch struct {
 	} `graphql:"search(query:$query,type:ISSUE,first:50,after:$cursor)"`
 }
 
-func (g *GraphQLFetcher) fetchOpenItems(ctx context.Context, owner string, names []string) ([]orgOpenNode, error) {
+var errTooManyItems = errors.New("GitHub search exceeds batch limit")
+
+func (g *GraphQLFetcher) fetchItems(ctx context.Context, owner string, names []string, filter string, limit int) ([]orgOpenNode, error) {
 	ctx = tokenauth.WithGitHubOwner(ctx, owner)
-	base := "repo:" + owner + "/" + strings.Join(names, " repo:"+owner+"/") + " is:open sort:created-desc"
+	base := "repo:" + owner + "/" + strings.Join(names, " repo:"+owner+"/") + " " + filter + " sort:created-desc"
 	search := base
 	var until time.Time
 	var cursor *string
 	var items []orgOpenNode
+	expected := -1
 	seen := make(map[string]bool)
 	for {
 		var q orgOpenSearch
@@ -53,8 +56,14 @@ func (g *GraphQLFetcher) fetchOpenItems(ctx context.Context, owner string, names
 			return nil, err
 		}
 		page := q.Search
+		if expected < 0 {
+			expected = page.IssueCount
+			if limit > 0 && expected > limit {
+				return nil, errTooManyItems
+			}
+		}
 		if (cursor == nil || page.PageInfo.HasNextPage) && len(page.Nodes) < min(page.IssueCount, 50) {
-			return nil, fmt.Errorf("GitHub returned %d of %d open items", len(page.Nodes), page.IssueCount)
+			return nil, fmt.Errorf("GitHub returned %d of %d items", len(page.Nodes), page.IssueCount)
 		}
 		for _, n := range page.Nodes {
 			// Both fragments receive the shared fields.
@@ -67,6 +76,9 @@ func (g *GraphQLFetcher) fetchOpenItems(ctx context.Context, owner string, names
 			}
 		}
 		if page.IssueCount <= 50 || cursor != nil && !page.PageInfo.HasNextPage {
+			if filter != "is:open" && len(items) < expected {
+				return nil, fmt.Errorf("GitHub returned %d distinct items of %d", len(items), expected)
+			}
 			return items, nil
 		}
 		// Repeat the boundary second so closing an earlier item cannot shift the next page.
@@ -114,6 +126,14 @@ func (s *Syncer) listOpenBatch(ctx context.Context, batch []orgCandidate) error 
 	if !s.graphQLReadAllowed(ctx, repo, fetcher) {
 		return platform.ErrRateLimited
 	}
+	at := slices.MinFunc(batch, func(a, b orgCandidate) int { return a.row.CreatedAt.Compare(b.row.CreatedAt) }).row.CreatedAt
+	_, err := s.searchItems(ctx, fetcher, batch, "is:open", 0, at)
+	return err
+}
+
+// A search that includes an unknown repository can still publish known items,
+// but cannot establish coverage for the requested repositories.
+func (s *Syncer) searchItems(ctx context.Context, fetcher *GraphQLFetcher, batch []orgCandidate, filter string, limit int, at time.Time) ([]int64, error) {
 	ids := make(map[int64]int64, len(batch))
 	var names []string
 	var rows []int64
@@ -123,11 +143,11 @@ func (s *Syncer) listOpenBatch(ctx context.Context, batch []orgCandidate) error 
 		names = append(names, c.ref.Name)
 		rows = append(rows, c.row.ID)
 	}
-	at := slices.MinFunc(batch, func(a, b orgCandidate) int { return a.row.CreatedAt.Compare(b.row.CreatedAt) }).row.CreatedAt
-	nodes, err := fetcher.fetchOpenItems(ctx, repo.Owner, names)
+	nodes, err := fetcher.fetchItems(ctx, batch[0].ref.Owner, names, filter, limit)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	mergers := make(map[*db.MergeRequest]*db.MREvent)
 	var prs []*db.MergeRequest
 	var issues []*db.Issue
 	for _, n := range nodes {
@@ -142,20 +162,27 @@ func (s *Syncer) listOpenBatch(ctx context.Context, batch []orgCandidate) error 
 			pr.Additions, pr.Deletions, pr.MergeableState = nil, nil, nil
 			mr, err := NormalizePR(repoID, pr)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			prs = append(prs, mr)
+			if mr.MergedAt != nil && pr.GetMergedBy() != nil {
+				mergers[mr] = NormalizeTimelineEvent(0, platformgithub.PullRequestTimelineEvent{EventType: "merged", Actor: platformgithub.ActorLogin(pr.GetMergedBy()), CreatedAt: *mr.MergedAt})
+			}
 		case "Issue":
 			issue, err := NormalizeIssue(repoID, adaptIssue(&platformgithub.GraphQLIssue{GraphQLIssueFields: n.Issue.GraphQLIssueFields}))
 			if err != nil {
-				return err
+				return nil, err
 			}
 			issues = append(issues, issue)
 		}
 	}
-	err = s.db.InsertNewOpenItems(ctx, rows, at, prs, issues)
+	var mark []int64
+	if !at.IsZero() {
+		mark = rows
+	}
+	err = s.db.InsertNewItems(ctx, mark, at, prs, issues, mergers)
 	if err == nil && s.onInitialMRList != nil && len(prs)+len(issues) > 0 {
 		s.onInitialMRList()
 	}
-	return err
+	return rows, err
 }

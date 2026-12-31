@@ -117,96 +117,10 @@ func (s *Syncer) Admit(
 			Detail:  "repository feature cooldown active",
 		}}, nil
 	}
-	now := s.now().UTC()
-	keyRepo := RepoRef{
-		Platform:     ref.Platform,
-		PlatformHost: ref.Host,
-		Owner:        ref.Owner,
-		Name:         ref.Name,
-		RepoPath:     ref.RepoPath,
-		Key:          ref.Key,
-	}
-	identity, err := s.archiveIdentityForRepo(keyRepo)
-	if err != nil {
-		return archive.AdmissionResult{}, err
-	}
-	key := RateBucketKey(string(repoPlatform(keyRepo)), identity.Host, identity.Principal)
-	tracker := s.hosts().rateTrackers[key]
-	if tracker != nil && !tracker.PausedUntil().IsZero() {
+	result, err := s.admitArchiveQuota(ctx, repo, itemType == db.ArchiveItemTypeMergeRequest, cost)
+	if !result.Allowed {
 		probe.abandon()
-		return archive.AdmissionResult{}, platform.ErrBackgroundPaused
-	}
-	var providerResetAt *time.Time
-	var providerPacingWindow *QuotaPacingWindow
-	var providerResources []QuotaResource
-	identity, identityErr := s.archiveIdentityForRepo(repo)
-	if ref.Platform == platform.KindGitHub && s.quotaRegistry != nil && identityErr == nil {
-		providerResources = []QuotaResource{QuotaResourceREST, QuotaResourceGraphQL}
-		pacingWindow, pacingKnown := s.quotaRegistry.PacingWindow(identity, providerResources)
-		if !pacingKnown || pacingWindow.ArchiveHeadroom < cost {
-			probe.abandon()
-			retryAt := now.Add(time.Minute)
-			detail := "provider rate reserve reached"
-			if !pacingKnown {
-				detail = "provider quota unknown"
-			} else if reset := pacingWindow.ArchiveRetryAt(cost, now); reset.After(now) {
-				retryAt = reset.UTC()
-			}
-			return archive.AdmissionResult{RetryAt: &retryAt, Detail: detail}, nil
-		}
-		providerPacingWindow = &pacingWindow
-		providerResetAt = &providerPacingWindow.ResetAt
-	} else if tracker != nil && (tracker.IsPaused() ||
-		tracker.Known() && tracker.Remaining()-cost < RateReserveBuffer) {
-		probe.abandon()
-		retryAt := now.Add(time.Minute)
-		if reset := tracker.ResetAt(); reset != nil && reset.After(now) {
-			retryAt = reset.UTC()
-		}
-		return archive.AdmissionResult{RetryAt: &retryAt, Detail: "provider rate reserve reached"}, nil
-	}
-	budget := s.hosts().budgets[key]
-	resetAt := providerResetAt
-	if resetAt == nil {
-		resetAt = archiveBudgetResetAt(tracker)
-	}
-	available := 0
-	if providerPacingWindow != nil {
-		// Provider quota is authoritative, and the local sync budget meters
-		// live sync only. The falling floor admitted this item; now that it
-		// has started it may spend down to each pool's archive reserve, so an
-		// item larger than the room above the floor still finishes.
-		available = providerPacingWindow.ArchiveAllowance()
-	} else if budget != nil {
-		liveFloor := archiveLiveFloor(ref.Platform)
-		if resetAt == nil &&
-			(ref.Platform == platform.KindGitea || ref.Platform == platform.KindForgejo) {
-			available = budget.LocalArchiveSpendAvailable(liveFloor)
-		} else {
-			available = budget.ArchiveSpendAvailable(now, resetAt, liveFloor)
-		}
-	}
-	if available < cost {
-		probe.abandon()
-		retryAt := now.Add(time.Minute)
-		if resetAt != nil && resetAt.After(now) && resetAt.Before(retryAt) {
-			retryAt = resetAt.UTC()
-		}
-		return archive.AdmissionResult{RetryAt: &retryAt, Detail: "archive surplus budget unavailable"}, nil
-	}
-	requestCtx := withBackgroundResponseTimeout(WithArchiveSyncBudget(ctx))
-	completeGitealikeMR := itemType == db.ArchiveItemTypeMergeRequest &&
-		(ref.Platform == platform.KindGitea || ref.Platform == platform.KindForgejo)
-	if !completeGitealikeMR {
-		if providerPacingWindow != nil {
-			requestCtx = WithArchiveProviderAttemptAllowance(
-				requestCtx, available, identity, providerResources,
-			)
-		} else {
-			requestCtx = WithArchiveAttemptAllowance(
-				requestCtx, available, archiveLiveFloor(ref.Platform),
-			)
-		}
+		return result, err
 	}
 	var completeOnce sync.Once
 	var featureDeferred *archive.FeatureDeferral
@@ -226,14 +140,98 @@ func (s *Syncer) Admit(
 		})
 		return featureDeferred
 	}
+	result.Complete = complete
+	return result, nil
+}
+
+func (s *Syncer) admitArchiveQuota(ctx context.Context, repo RepoRef, isMR bool, cost int) (archive.AdmissionResult, error) {
+	kind := repoPlatform(repo)
+	now := s.now().UTC()
+	identity, err := s.archiveIdentityForRepo(repo)
+	if err != nil {
+		return archive.AdmissionResult{}, err
+	}
+	key := RateBucketKey(string(kind), identity.Host, identity.Principal)
+	tracker := s.hosts().rateTrackers[key]
+	if tracker != nil && !tracker.PausedUntil().IsZero() {
+		return archive.AdmissionResult{}, platform.ErrBackgroundPaused
+	}
+	var providerResetAt *time.Time
+	var providerPacingWindow *QuotaPacingWindow
+	var providerResources []QuotaResource
+
+	if kind == platform.KindGitHub && s.quotaRegistry != nil {
+		providerResources = []QuotaResource{QuotaResourceREST, QuotaResourceGraphQL}
+		pacingWindow, pacingKnown := s.quotaRegistry.PacingWindow(identity, providerResources)
+		if !pacingKnown || pacingWindow.ArchiveHeadroom < cost {
+			retryAt := now.Add(time.Minute)
+			detail := "provider rate reserve reached"
+			if !pacingKnown {
+				detail = "provider quota unknown"
+			} else if reset := pacingWindow.ArchiveRetryAt(cost, now); reset.After(now) {
+				retryAt = reset.UTC()
+			}
+			return archive.AdmissionResult{RetryAt: &retryAt, Detail: detail}, nil
+		}
+		providerPacingWindow = &pacingWindow
+		providerResetAt = &providerPacingWindow.ResetAt
+	} else if tracker != nil && (tracker.IsPaused() ||
+		tracker.Known() && tracker.Remaining()-cost < RateReserveBuffer) {
+		retryAt := now.Add(time.Minute)
+		if reset := tracker.ResetAt(); reset != nil && reset.After(now) {
+			retryAt = reset.UTC()
+		}
+		return archive.AdmissionResult{RetryAt: &retryAt, Detail: "provider rate reserve reached"}, nil
+	}
+	budget := s.hosts().budgets[key]
+	resetAt := providerResetAt
+	if resetAt == nil {
+		resetAt = archiveBudgetResetAt(tracker)
+	}
+	available := 0
+	if providerPacingWindow != nil {
+		// Provider quota is authoritative, and the local sync budget meters
+		// live sync only. The falling floor admitted this item; now that it
+		// has started it may spend down to each pool's archive reserve, so an
+		// item larger than the room above the floor still finishes.
+		available = providerPacingWindow.ArchiveAllowance()
+	} else if budget != nil {
+		liveFloor := archiveLiveFloor(kind)
+		if resetAt == nil &&
+			(kind == platform.KindGitea || kind == platform.KindForgejo) {
+			available = budget.LocalArchiveSpendAvailable(liveFloor)
+		} else {
+			available = budget.ArchiveSpendAvailable(now, resetAt, liveFloor)
+		}
+	}
+	if available < cost {
+		retryAt := now.Add(time.Minute)
+		if resetAt != nil && resetAt.After(now) && resetAt.Before(retryAt) {
+			retryAt = resetAt.UTC()
+		}
+		return archive.AdmissionResult{RetryAt: &retryAt, Detail: "archive surplus budget unavailable"}, nil
+	}
+	requestCtx := withBackgroundResponseTimeout(WithArchiveSyncBudget(ctx))
+	completeGitealikeMR := isMR &&
+		(kind == platform.KindGitea || kind == platform.KindForgejo)
+	if !completeGitealikeMR {
+		if providerPacingWindow != nil {
+			requestCtx = WithArchiveProviderAttemptAllowance(
+				requestCtx, available, identity, providerResources,
+			)
+		} else {
+			requestCtx = WithArchiveAttemptAllowance(
+				requestCtx, available, archiveLiveFloor(kind),
+			)
+		}
+	}
 	// The declared cost is the admission minimum. Gitealike merge-request reads
 	// are atomic and data-complete, so they are not cut off mid-dataset by the
 	// admission estimate. Other archive reads may use the
 	// currently available surplus without crossing the live floor.
 	return archive.AdmissionResult{
-		Allowed:  true,
-		Context:  requestCtx,
-		Complete: complete,
+		Allowed: true,
+		Context: requestCtx,
 	}, nil
 }
 
@@ -292,7 +290,9 @@ func (s *Syncer) runArchiveLoop(ctx context.Context, ready <-chan struct{}) {
 		var worked bool
 		var err error
 		if s.AutomaticSyncEnabled() {
+			loaded := s.loadClosedItems(ctx)
 			worked, err = s.archiveRunner.RunPass(ctx)
+			worked = worked || loaded
 		}
 		if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 			slog.Warn("archive worker iteration failed", "err", err)

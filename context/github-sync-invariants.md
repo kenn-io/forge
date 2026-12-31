@@ -141,6 +141,7 @@ live in [`notifications-in-activity.md`](./notifications-in-activity.md).
     ref is unresolvable. Archive hydration runs canonical item sync bypassing
     parent ETags, fails on superseded races so missing history retries, and
     validates removed-upstream 404/410s against repo probes.
+  - Use spare archive quota to load the past year of GitHub closures newest ranges first. Respect `archive pause`, wait for the first live sync unless the repo is archived, and leave comments and reviews for the first open or full archive. Extend coverage only after saving a complete search.
   - **Archive pacing:** with a known provider window, pace above a linearly
     decaying `archiveQuotaFloor` (gating item starts; in-flight attempts spend
     down to the per-pool reserve). Otherwise spend local hourly surplus above

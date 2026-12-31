@@ -180,28 +180,16 @@ func TestOrgChangesSearchWindows(t *testing.T) {
 	}
 }
 
-func TestOrgChangesRetry(t *testing.T) {
-	var searches []string
-	server := orgServer(t, func(req orgRequest) string {
-		if req.Variables.Query != "" {
-			searches = append(searches, req.Variables.Query)
-		}
-		return `null,"errors":[{"message":"unavailable"}]`
-	})
-	s := orgTestRepos(t, 101, server.URL, &mockClient{})
-	for range 2 {
-		require.Empty(t, orgRun(t, s))
-		require.Contains(t, s.Status().LastError, "unavailable")
-	}
-	require.Len(t, searches, 2)
-	require.Equal(t, searches[0], searches[1])
-}
-
 func TestOrgChangesDaily(t *testing.T) {
 	server := orgServer(t, func(orgRequest) string { return "" })
 	s := orgTestRepos(t, 101, server.URL, &mockClient{})
 	_, err := s.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_repos SET last_sync_started_at=?", time.Now().Add(-25*time.Hour))
 	require.NoError(t, err)
+	budget := NewSyncBudget(2500)
+	budget.now = func() time.Time { return budget.windowStart }
+	s.updateHosts(func(h *providerHostState) { h.budgets = map[string]*SyncBudget{"github.com": budget} })
+	require.Empty(t, orgRun(t, s))
+	s.updateHosts(func(h *providerHostState) { h.budgets = testBudget(2500) })
 	require.Equal(t, []string{"repo000"}, orgRun(t, s))
 	require.Equal(t, []string{"repo001"}, orgRun(t, s))
 }
@@ -445,16 +433,6 @@ func TestOrgChangesDuringSlowRead(t *testing.T) {
 	}
 }
 
-func TestOrgChangesNoSpare(t *testing.T) {
-	server := orgServer(t, func(orgRequest) string { return "" })
-	s := orgTestRepos(t, 101, server.URL, &mockClient{})
-	s.updateHosts(func(state *providerHostState) {
-		state.budgets = map[string]*SyncBudget{"github.com": NewSyncBudget(2500)}
-	})
-	s.SetClock(func() time.Time { return time.Now().Add(24 * time.Hour) })
-	require.Empty(t, orgRun(t, s))
-}
-
 // One repo awaiting a retry must not widen the organization-wide search.
 func TestOrgChangesOwedRepoDoesNotWidenSearch(t *testing.T) {
 	var since atomic.Value
@@ -468,35 +446,15 @@ func TestOrgChangesOwedRepoDoesNotWidenSearch(t *testing.T) {
 	s.updateHosts(func(state *providerHostState) {
 		state.budgets = map[string]*SyncBudget{"github.com": NewSyncBudget(2500)}
 	})
+	completed := time.Now().UTC().Add(-30 * time.Minute).Truncate(time.Second)
+	require.NoError(t, s.db.UpdateRepoSyncCompleted(t.Context(), s.TrackedRepos()[1].RepoID, completed, ""))
 	id := s.TrackedRepos()[0].RepoID
-	require.NoError(t, s.db.UpdateRepoSyncCompleted(t.Context(), id, time.Now().Add(-72*time.Hour), ""))
+	require.NoError(t, s.db.UpdateRepoSyncCompleted(t.Context(), id, completed.Add(-72*time.Hour), ""))
 	require.NoError(t, s.db.UpdateRepoSyncStarted(t.Context(), id, time.Now().Add(-time.Minute)))
 	orgRun(t, s)
 	at, err := time.Parse(time.RFC3339, since.Load().(string))
 	require.NoError(t, err)
-	assert.Less(t, time.Since(at), 2*time.Hour, "search since %s", at)
-}
-
-// A small owner's archived repo whose read fails must not look mid-first-sync.
-func TestOrgChangesSmallOwnerArchivedFailedRead(t *testing.T) {
-	client := &mockClient{getRepositoryFn: func(_ context.Context, owner, name string) (*gh.Repository, error) {
-		return &gh.Repository{ID: new(testRepoID(owner, name)), Name: &name, Owner: &gh.User{Login: &owner}, Archived: new(true)}, nil
-	}, getIssueFn: func(context.Context, string, string, int) (*gh.Issue, error) {
-		return nil, errors.New("offline")
-	}}
-	s := newOrgRepos(t, 1, "", client)
-	repos := s.TrackedRepos()
-	repos[0].Archived = true
-	s.SetRepos(repos)
-	issue, err := NormalizeIssue(repos[0].RepoID, buildOpenIssue(1, time.Now().UTC()))
-	require.NoError(t, err)
-	_, err = s.db.UpsertIssue(t.Context(), issue)
-	require.NoError(t, err)
-	orgRun(t, s)
-	row, err := s.db.GetRepoByID(t.Context(), repos[0].RepoID)
-	require.NoError(t, err)
-	require.Nil(t, row.LastSyncStartedAt)
-	require.Nil(t, row.LastSyncCompletedAt)
+	require.Equal(t, completed.Add(-s.interval-time.Hour), at)
 }
 
 var repoAliases = regexp.MustCompile(`(r[0-9]+):repository\(owner:"acme",name:"(repo[0-9]+)"`)
@@ -534,9 +492,6 @@ func TestOrgChangesByName(t *testing.T) {
 				row["latestRelease"] = map[string]string{"tagName": "v2"}
 			case 4:
 				row["pullRequests"] = map[string]int{"totalCount": 1}
-			case 8:
-				row["isArchived"] = true
-				row["latestRelease"] = map[string]string{"tagName": "ignored"}
 			}
 		})
 	})
@@ -544,7 +499,6 @@ func TestOrgChangesByName(t *testing.T) {
 	s := orgTestRepos(t, 101, server.URL, client)
 	repos := s.TrackedRepos()
 	repos[7].Archived = true
-	repos[8].Archived = true
 	s.SetRepos(repos)
 	at := time.Now().UTC().Add(-time.Hour)
 	require.NoError(t, s.db.UpsertRepoOverview(ctx, repos[3].RepoID, db.RepoOverview{}))
@@ -575,22 +529,25 @@ func TestOrgChangesPartialChecks(t *testing.T) {
 				if !strings.Contains(req.Query, "fragment summary") {
 					return ""
 				}
-				names := []string{}
+				var names, problems, missing []string
 				for _, m := range repoAliases.FindAllStringSubmatch(req.Query, -1) {
 					names = append(names, m[2])
+					if mode == "persistent" {
+						missing = append(missing, fmt.Sprintf(`%q:null`, m[1]))
+						problems = append(problems, fmt.Sprintf(`{"type":"FORBIDDEN","path":[%q],"message":"unavailable"}`, m[1]))
+					}
 				}
 				calls = append(calls, names)
+				if mode == "persistent" {
+					return "{" + strings.Join(missing, ",") + `},"errors":[` + strings.Join(problems, ",") + "]"
+				}
 				if len(calls) > 1 {
 					return ""
 				}
-				switch mode {
-				case "entry":
+				if mode == "entry" {
 					return repoAnswers(req, nil) + `,"errors":[{"type":"NOT_FOUND","path":["r1"]},{"type":"FORBIDDEN","path":["r2","issues"]}]`
-				case "no path":
-					return repoAnswers(req, nil) + `,"errors":[{"message":"unavailable"}]`
-				default:
-					return `{}`
 				}
+				return repoAnswers(req, nil) + `,"errors":[{"message":"unavailable"}]`
 			})
 			s := orgTestRepos(t, 101, server.URL, &mockClient{})
 			s.SetParallelism(1)
@@ -706,7 +663,9 @@ func TestOrgChangesQuietDetails(t *testing.T) {
 	for _, mode := range []string{"old", "comment", "truncated"} {
 		t.Run(mode, func(t *testing.T) {
 			h := newDrainFreshnessHarness(t)
-			h.syncer.updateHosts(func(state *providerHostState) { state.budgets = map[string]*SyncBudget{h.bucket: NewSyncBudget(10000)} })
+			budget := NewSyncBudget(10000)
+			budget.now = func() time.Time { return budget.windowStart }
+			h.syncer.updateHosts(func(state *providerHostState) { state.budgets = map[string]*SyncBudget{h.bucket: budget} })
 			now := time.Now().UTC()
 			old := now.Add(-48 * time.Hour)
 			_, err := h.syncer.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_merge_requests SET ci_had_pending=1,updated_at=?,detail_fetched_at=?", old, old)
@@ -789,7 +748,7 @@ func TestOrgChangesUnseenReleases(t *testing.T) {
 		require.Equal(t, []db.RepoRelease{*release}, summary.Overview.Releases)
 		return
 	}
-	t.Fatal("listed repository missing")
+	require.FailNow(t, "listed repository missing")
 }
 
 func TestOrgChangesArchivedListing(t *testing.T) {

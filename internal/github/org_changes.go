@@ -222,7 +222,7 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 			}
 			c := orgCandidate{r, row}
 			requested, bypassed := repoMatchesAnyIntent(r, priority), repoMatchesAnyIntent(r, bypass)
-			if !r.Archived && empty[row.ID] && !(requested && bypassed) {
+			if !r.Archived && empty[row.ID] && (!requested || !bypassed) {
 				skip[r] = true
 				fresh = append(fresh, c)
 				continue

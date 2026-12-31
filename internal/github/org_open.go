@@ -115,7 +115,7 @@ func (s *Syncer) listOpenItems(ctx context.Context, state *runState, groups [][]
 		for batch := range slices.Chunk(group, 50) {
 			reads.Go(func() error {
 				if _, stop := stopped.Load(bucket); stop || ctx.Err() != nil || !s.nowUTC().Before(deadline) {
-					return nil
+					return ctx.Err()
 				}
 				repo := batch[0].ref
 				ids, err := s.listOpenBatch(ctx, batch)

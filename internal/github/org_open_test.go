@@ -214,7 +214,15 @@ func TestOrgOpenChanges(t *testing.T) {
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Second)
 	var failed, indexed atomic.Bool
+	var failedSearch atomic.Value
 	server := orgServer(t, func(req orgRequest) string {
+		if strings.Contains(req.Query, "fragment summary") {
+			return repoAnswers(req, func(i int, row map[string]any) {
+				if i == 90 {
+					row["issues"] = map[string]int{"totalCount": 1}
+				}
+			})
+		}
 		if req.Variables.Query == "" {
 			return ""
 		}
@@ -225,9 +233,11 @@ func TestOrgOpenChanges(t *testing.T) {
 			return ""
 		}
 		if failed.Load() {
+			failedSearch.Store(req.Variables.Query)
 			return `null,"errors":[{"message":"offline"}]`
 		}
 		if !indexed.Load() {
+			assert.Equal(t, failedSearch.Load(), req.Variables.Query)
 			return ""
 		}
 		return fmt.Sprintf(`{"search":{"issueCount":1,"nodes":[{"repository":{"databaseId":%d},"updatedAt":%q}]}}`, testRepoID("acme", "repo090"), now.Add(-20*time.Minute).Format(time.RFC3339))
@@ -314,107 +324,127 @@ func TestOrgOpenReopenedPullRequest(t *testing.T) {
 	require.EqualValues(t, "open", mr.State)
 }
 
-func TestOrgOpenSingleAdditionDuringSync(t *testing.T) {
-	ctx := t.Context()
-	started, release, added := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	block := sync.OnceFunc(func() { close(started); <-release })
-	seen := sync.OnceFunc(func() { close(added) })
-	server := orgServer(t, func(orgRequest) string { return "" })
-	s := orgTestRepos(t, 102, server.URL, &mockClient{listOpenPRsFn: func(_ context.Context, _, name string) ([]*gh.PullRequest, error) {
-		switch name {
-		case "repo000":
-			block()
-		case "repo101":
-			seen()
-		}
-		return nil, nil
-	}})
-	t.Cleanup(func() { close(release) })
-	repos := s.TrackedRepos()
-	s.SetRepos(repos[:101])
-	require.True(t, s.TriggerRunForRepos(ctx, repos[:1]))
-	select {
-	case <-started:
-	case <-time.After(5 * time.Second):
-		t.Fatal("read did not start")
-	}
-	s.SetRepos(repos)
-	s.TriggerRunForAdded(ctx, repos[101:])
-	select {
-	case <-added:
-	case <-time.After(5 * time.Second):
-		t.Fatal("addition waited for the running pass")
-	}
-}
-
 func TestOrgOpenConfigReload(t *testing.T) {
-	ctx := t.Context()
-	started, release := make(chan struct{}), make(chan struct{})
-	unblock := sync.OnceFunc(func() { close(release) })
-	block := sync.OnceFunc(func() {
-		close(started)
-		select {
-		case <-release:
-		case <-ctx.Done():
-		}
-	})
-	client := &mockClient{listOpenPRsFn: func(context.Context, string, string) ([]*gh.PullRequest, error) { block(); return nil, nil }}
-	var searches atomic.Int32
-	server := orgServer(t, func(req orgRequest) string {
-		if strings.Contains(req.Variables.Query, "is:open") {
-			searches.Add(1)
-		}
-		return ""
-	})
-	s := newOrgRepos(t, 102, server.URL, client)
-	t.Cleanup(unblock)
-	repos := s.TrackedRepos()
-	s.SetRepos(repos[:1])
-	require.True(t, s.TriggerRun(ctx))
-	select {
-	case <-started:
-	case <-time.After(5 * time.Second):
-		require.FailNow(t, "pass did not start")
+	for _, existing := range []int{1, 101} {
+		t.Run(fmt.Sprintf("adding %d", 102-existing), func(t *testing.T) {
+			ctx := t.Context()
+			started, release, added := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(release) })
+			block := sync.OnceFunc(func() {
+				close(started)
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+			})
+			seen := sync.OnceFunc(func() { close(added) })
+			client := &mockClient{listOpenPRsFn: func(_ context.Context, _, name string) ([]*gh.PullRequest, error) {
+				switch name {
+				case "repo000":
+					block()
+				case "repo101":
+					seen()
+				}
+				return nil, nil
+			}}
+			var searches atomic.Int32
+			server := orgServer(t, func(req orgRequest) string {
+				if strings.Contains(req.Variables.Query, "is:open") {
+					searches.Add(1)
+				}
+				return ""
+			})
+			s := newOrgRepos(t, 102, server.URL, client)
+			t.Cleanup(unblock)
+			repos := s.TrackedRepos()
+			s.SetRepos(repos[:existing])
+			if existing == 1 {
+				require.True(t, s.TriggerRun(ctx))
+			} else {
+				require.True(t, s.TriggerRunForRepos(ctx, repos[:1]))
+			}
+			select {
+			case <-started:
+			case <-time.After(5 * time.Second):
+				require.FailNow(t, "pass did not start")
+			}
+			s.SetRepos(repos)
+			if existing == 101 {
+				s.TriggerRunForAdded(ctx, repos[existing:])
+				select {
+				case <-added:
+				case <-time.After(5 * time.Second):
+					require.FailNow(t, "addition waited for the running pass")
+				}
+				return
+			}
+			s.SyncConfigAdditions(ctx, repos[:existing], repos)
+			unblock()
+			require.Eventually(t, func() bool { return searches.Load() == 3 && !s.Syncing() }, 5*time.Second, 10*time.Millisecond)
+		})
 	}
-	s.SetRepos(repos)
-	s.SyncConfigAdditions(ctx, repos[:1], repos)
-	unblock()
-	require.Eventually(t, func() bool { return searches.Load() == 3 && !s.Syncing() }, 5*time.Second, 10*time.Millisecond)
 }
 
 func TestOrgOpenCredentialQuota(t *testing.T) {
-	client := &mockClient{}
-	var searches atomic.Int32
-	server := orgServer(t, func(req orgRequest) string {
-		if strings.Contains(req.Variables.Query, "is:open") {
-			searches.Add(1)
-		}
-		return ""
-	})
-	s := newOrgRepos(t, 202, server.URL, client)
-	repos := s.TrackedRepos()
-	exhausted := NewRateTracker(s.db, "github.com", "user:2", "graphql")
-	exhausted.UpdateFromRate(Rate{Limit: 5000, Remaining: 0, Reset: time.Now().Add(time.Hour)})
-	var routes []*Route
-	for i, r := range repos {
-		credential := "user:1"
-		var tracker *RateTracker
-		if i >= 101 {
-			credential = "user:2"
-			tracker = exhausted
-		}
-		routes = append(routes, &Route{Key: RouteKey{Host: "github.com", Owner: r.Owner, Name: r.Name}, CredentialKey: credential, ReadIdentity: IdentityKey{Host: "github.com", Principal: credential}, Client: client, Fetcher: NewGraphQLFetcherWithClient(githubv4.NewEnterpriseClient(server.URL, server.Client()), tracker)})
-	}
-	router, err := NewHostRouter("github.com", routes...)
-	require.NoError(t, err)
-	s.SetGitHubRouters(map[string]*HostRouter{"github.com": router})
-	orgRun(t, s)
-	require.EqualValues(t, 3, searches.Load())
-	require.Contains(t, s.Status().LastError, "rate_limited")
-	for _, i := range []int{90, 190} {
-		row, err := s.db.GetRepoByID(t.Context(), repos[i].RepoID)
-		require.NoError(t, err)
-		require.Equal(t, i == 90, row.LastSyncCompletedAt != nil)
+	for _, shared := range []bool{false, true} {
+		t.Run(fmt.Sprintf("shared=%t", shared), func(t *testing.T) {
+			client := &mockClient{}
+			var searches atomic.Int32
+			server := orgServer(t, func(req orgRequest) string {
+				if strings.Contains(req.Variables.Query, "is:open") {
+					searches.Add(1)
+				}
+				return ""
+			})
+			s := newOrgRepos(t, 202, server.URL, client)
+			repos := s.TrackedRepos()
+			exhausted := NewRateTracker(s.db, "github.com", "user:2", "graphql")
+			exhausted.UpdateFromRate(Rate{Limit: 5000, Remaining: 0, Reset: time.Now().Add(time.Hour)})
+			httpClient := server.Client()
+			if shared {
+				s.SetParallelism(1)
+				httpClient = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+					searches.Add(1)
+					return nil, platform.ErrRateLimited
+				})}
+			}
+			var routes []*Route
+			for i, r := range repos {
+				credential := "user:1"
+				var tracker *RateTracker
+				if i >= 101 {
+					credential = "user:2"
+					tracker = exhausted
+				}
+				principal := credential
+				if shared {
+					principal = "user:123"
+					tracker = nil
+				}
+				routes = append(routes, &Route{Key: RouteKey{Host: "github.com", Owner: r.Owner, Name: r.Name}, CredentialKey: credential, ReadIdentity: IdentityKey{Host: "github.com", Principal: principal}, Client: client, Fetcher: NewGraphQLFetcherWithClient(githubv4.NewEnterpriseClient(server.URL, httpClient), tracker)})
+			}
+			router, err := NewHostRouter("github.com", routes...)
+			require.NoError(t, err)
+			s.SetGitHubRouters(map[string]*HostRouter{"github.com": router})
+			if shared {
+				bucket, err := s.bucketKeyForRepo(repos[0], false)
+				require.NoError(t, err)
+				s.updateHosts(func(state *providerHostState) {
+					state.budgets = map[string]*SyncBudget{bucket: testBudget(16)["github.com"]}
+				})
+				require.Empty(t, orgRun(t, s))
+				require.EqualValues(t, 1, searches.Load())
+				return
+			}
+			orgRun(t, s)
+			require.EqualValues(t, 3, searches.Load())
+			require.Contains(t, s.Status().LastError, "rate_limited")
+			for _, i := range []int{90, 190} {
+				row, err := s.db.GetRepoByID(t.Context(), repos[i].RepoID)
+				require.NoError(t, err)
+				require.Equal(t, i == 90, row.LastSyncCompletedAt != nil)
+			}
+		})
 	}
 }
 
@@ -470,7 +500,7 @@ func TestOrgOpenArchiveSeed(t *testing.T) {
 	for _, n := range []int{100, 101} {
 		t.Run(strconv.Itoa(n), func(t *testing.T) {
 			d := openTestDB(t)
-			provider := &syncTestRepositoryReadProvider{syncTestReadProvider: &syncTestReadProvider{syncTestProvider: syncTestProvider{kind: platform.KindGitHub, host: "github.com"}}, getRepositoryFn: func(_ context.Context, ref platform.RepoRef) (platform.Repository, error) {
+			provider := &syncTestRepositoryReadProvider{syncTestReadProvider: &syncTestReadProvider{kind: platform.KindGitHub, host: "github.com"}, getRepositoryFn: func(_ context.Context, ref platform.RepoRef) (platform.Repository, error) {
 				return platform.Repository{Ref: ref}, nil
 			}}
 			registry, err := platform.NewRegistry(provider)
@@ -500,32 +530,6 @@ func TestOrgOpenArchiveSeed(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestOrgOpenSharedBucket(t *testing.T) {
-	var calls atomic.Int32
-	client := &mockClient{}
-	s := newOrgRepos(t, 202, "", client)
-	s.SetParallelism(1)
-	identity := IdentityKey{Host: "github.com", Principal: "user:123"}
-	httpClient := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
-		calls.Add(1)
-		return nil, platform.ErrRateLimited
-	})}
-	var routes []*Route
-	for i, r := range s.TrackedRepos() {
-		routes = append(routes, &Route{Key: RouteKey{Host: identity.Host, Owner: r.Owner, Name: r.Name}, CredentialKey: strconv.Itoa(i % 2), ReadIdentity: identity, Client: client, Fetcher: NewGraphQLFetcherWithClient(githubv4.NewEnterpriseClient("https://example.test/graphql", httpClient), nil)})
-	}
-	router, err := NewHostRouter(identity.Host, routes...)
-	require.NoError(t, err)
-	s.SetGitHubRouters(map[string]*HostRouter{identity.Host: router})
-	bucket, err := s.bucketKeyForRepo(s.TrackedRepos()[0], false)
-	require.NoError(t, err)
-	s.updateHosts(func(state *providerHostState) {
-		state.budgets = map[string]*SyncBudget{bucket: testBudget(16)["github.com"]}
-	})
-	require.Empty(t, orgRun(t, s))
-	require.EqualValues(t, 1, calls.Load())
 }
 
 func TestOrgOpenArchiveBeforeDeadline(t *testing.T) {

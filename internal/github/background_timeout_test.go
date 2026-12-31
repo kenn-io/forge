@@ -26,6 +26,7 @@ import (
 	"go.kenn.io/forge/internal/platformdb"
 	"go.kenn.io/forge/internal/testutil/dbtest"
 	"go.kenn.io/forge/internal/testutil/reposeed"
+	"go.kenn.io/forge/internal/testutil/secrettest"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
 	"go.kenn.io/forge/platform/gitlab"
@@ -259,7 +260,7 @@ func TestRunOnceReportsSilentAppTokenMintWhileHealthyRepoSyncs(t *testing.T) { /
 
 		key, err := rsa.GenerateKey(rand.Reader, 2048)
 		require.NoError(t, err)
-		keyPath := filepath.Join(t.TempDir(), "app.pem")
+		keyPath := filepath.Join(secrettest.Dir(t), "app.pem")
 		keyPEM := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
 		require.NoError(t, os.WriteFile(keyPath, keyPEM, 0o600))
 		serverURL, err := url.Parse(server.URL)
@@ -280,6 +281,7 @@ func TestRunOnceReportsSilentAppTokenMintWhileHealthyRepoSyncs(t *testing.T) { /
 		var results []RepoSyncResult
 		syncer.SetOnSyncCompleted(func(got []RepoSyncResult) { results = got })
 		syncer.RunOnce(t.Context())
+		require.Len(t, entered, 1, syncer.Status().LastError)
 		require.Equal(t, "/api/v3/app/installations/42/access_tokens", <-entered)
 
 		require.Contains(t, syncer.Status().LastError, "context deadline exceeded")

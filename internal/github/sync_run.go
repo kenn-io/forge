@@ -862,7 +862,7 @@ func (s *Syncer) runOnceWithSlot(
 		return live
 	}
 	// List archives first so the deadline does not force repeated identity lookups.
-	repos = append(deferredArchives, reconcileArchived(repos)...)
+	repos = slices.Concat(deferredArchives, reconcileArchived(repos))
 	deferredArchives = nil
 	repos = prioritizeRepos(repos, priorityRepos)
 

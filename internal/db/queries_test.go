@@ -7287,7 +7287,6 @@ func TestDueRepoChecks(t *testing.T) {
 	require.NoError(t, d.UpdateRepoSyncCompleted(ctx, id, now.Add(-time.Hour), ""))
 	require.NoError(t, d.MarkReposChecked(ctx, []int64{id}, now.Add(-6*time.Hour), &now))
 	require.NoError(t, d.MarkReposChecked(ctx, []int64{tag}, now, nil))
-	require.NoError(t, d.MarkReposCurrent(ctx, ids, now.Add(time.Hour)))
 	row, err := d.GetRepoByID(ctx, id)
 	require.NoError(t, err)
 	require.True(t, row.LastSyncStartedAt.After(*row.LastSyncCompletedAt))

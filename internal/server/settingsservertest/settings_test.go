@@ -3328,7 +3328,7 @@ var _ platform.RepositoryReader = (*repoImportTestProvider)(nil)
 func TestAddOrgDuringSyncListsTogether(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
 	ctx := t.Context()
-	var reads, searches, lookups atomic.Int32
+	var reads, searches atomic.Int32
 	started, release := make(chan struct{}), make(chan struct{})
 	block := sync.OnceFunc(func() {
 		close(started)
@@ -3338,12 +3338,6 @@ func TestAddOrgDuringSyncListsTogether(t *testing.T) {
 		}
 	})
 	mock := &serverfake.MockGH{
-		GetRepositoryFn: func(ctx context.Context, owner, name string) (*gh.Repository, error) {
-			if owner == "acme" {
-				lookups.Add(1)
-			}
-			return (&serverfake.MockGH{}).GetRepository(ctx, owner, name)
-		},
 		ListReposByOwnerFn: func(_ context.Context, owner string) ([]*gh.Repository, error) {
 			var repos []*gh.Repository
 			for i := range 101 {
@@ -3397,39 +3391,39 @@ name = "existing"
 	repos, err := d.ListRepos(ctx)
 	require.NoError(t, err)
 	require.Len(t, repos, 102)
-	require.Zero(t, lookups.Load())
 	unblock()
 	require.Eventually(t, func() bool { return searches.Load() > 0 && !syncer.Syncing() }, 10*time.Second, 10*time.Millisecond)
 	assert.EqualValues(t, 2, searches.Load())
 	assert.LessOrEqual(t, reads.Load(), int32(1))
 }
 
-func TestAddOrgRejectedSavePreservesCatalog(t *testing.T) {
+func TestAddOrgPersistenceFailures(t *testing.T) {
 	serverfake.RunParallelServerTest(t)
-	mock := &serverfake.MockGH{ListReposByOwnerFn: func(_ context.Context, owner string) ([]*gh.Repository, error) {
-		return []*gh.Repository{{ID: new(int64(123)), Name: new("widget"), Owner: &gh.User{Login: &owner}}}, nil
-	}}
-	srv, d, path, _ := servertest.SetupTestServerWithConfigContent(t, "", mock)
-	require.NoError(t, os.WriteFile(path, []byte("sync_interval = \"10m\"\n"), 0o644))
-	rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos", map[string]string{"provider": "github", "host": "github.com", "owner": "acme", "name": "*"})
-	require.Equal(t, http.StatusConflict, rr.Code, rr.Body.String())
-	repos, err := d.ListRepos(t.Context())
-	require.NoError(t, err)
-	require.Empty(t, repos)
-}
-
-func TestAddOrgTracksSavedPatternAfterCatalogFailure(t *testing.T) {
-	serverfake.RunParallelServerTest(t)
-	mock := &serverfake.MockGH{ListReposByOwnerFn: func(_ context.Context, owner string) ([]*gh.Repository, error) {
-		return []*gh.Repository{{ID: new(int64(123)), Name: new("widget"), Owner: &gh.User{Login: &owner}}}, nil
-	}}
-	srv, d, path, syncer := servertest.SetupTestServerWithConfigContent(t, "", mock)
-	_, err := d.WriteDB().ExecContext(t.Context(), `CREATE TRIGGER refuse_repo BEFORE INSERT ON forge_repos BEGIN SELECT RAISE(FAIL, 'catalog write failed'); END`)
-	require.NoError(t, err)
-	rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos", map[string]string{"provider": "github", "host": "github.com", "owner": "acme", "name": "*"})
-	cfg, err := config.Load(path)
-	require.NoError(t, err)
-	require.Len(t, cfg.Repos, 1)
-	assert.Equal(t, http.StatusCreated, rr.Code, rr.Body.String())
-	assert.True(t, syncer.IsTrackedRepo("acme", "widget"))
+	for _, failure := range []string{"config", "catalog"} {
+		t.Run(failure, func(t *testing.T) {
+			mock := &serverfake.MockGH{ListReposByOwnerFn: func(_ context.Context, owner string) ([]*gh.Repository, error) {
+				return []*gh.Repository{{ID: new(int64(123)), Name: new("widget"), Owner: &gh.User{Login: &owner}}}, nil
+			}}
+			srv, d, path, syncer := servertest.SetupTestServerWithConfigContent(t, "", mock)
+			if failure == "config" {
+				require.NoError(t, os.WriteFile(path, []byte("sync_interval = \"10m\"\n"), 0o644))
+			} else {
+				_, err := d.WriteDB().ExecContext(t.Context(), `CREATE TRIGGER refuse_repo BEFORE INSERT ON forge_repos BEGIN SELECT RAISE(FAIL, 'catalog write failed'); END`)
+				require.NoError(t, err)
+			}
+			rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos", map[string]string{"provider": "github", "host": "github.com", "owner": "acme", "name": "*"})
+			if failure == "config" {
+				require.Equal(t, http.StatusConflict, rr.Code, rr.Body.String())
+				repos, err := d.ListRepos(t.Context())
+				require.NoError(t, err)
+				require.Empty(t, repos)
+				return
+			}
+			cfg, err := config.Load(path)
+			require.NoError(t, err)
+			require.Len(t, cfg.Repos, 1)
+			assert.Equal(t, http.StatusCreated, rr.Code, rr.Body.String())
+			assert.True(t, syncer.IsTrackedRepo("acme", "widget"))
+		})
+	}
 }

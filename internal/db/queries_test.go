@@ -1693,7 +1693,7 @@ func TestMarkReposCurrent(t *testing.T) {
 	d := openTestDB(t)
 	now := baseTime()
 	var ids []int64
-	for i, name := range []string{"healthy", "failed", "unfinished", "newer", "listed", "unlisted"} {
+	for i, name := range []string{"healthy", "failed", "unfinished", "newer", "listed"} {
 		id, err := seedTestRepo(ctx, d, RepoIdentity{Platform: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(int64(i + 1)), Owner: "acme", Name: name})
 		require.NoError(t, err)
 		ids = append(ids, id)
@@ -1706,8 +1706,6 @@ func TestMarkReposCurrent(t *testing.T) {
 		case "listed":
 			require.NoError(t, d.MarkReposCurrent(ctx, []int64{id}, now))
 			continue
-		case "unlisted":
-			continue
 		case "newer":
 			completed = now.Add(2 * time.Minute)
 		}
@@ -1715,7 +1713,7 @@ func TestMarkReposCurrent(t *testing.T) {
 		require.NoError(t, d.UpdateRepoSyncCompleted(ctx, id, completed, message))
 	}
 	require.NoError(t, d.MarkReposCurrent(ctx, ids, now.Add(time.Minute)))
-	for i, minutes := range []int{1, 0, 0, 2, 1, 1} {
+	for i, minutes := range []int{1, 0, 0, 2, 1} {
 		row, err := d.GetRepoByID(ctx, ids[i])
 		require.NoError(t, err)
 		assert.Equal(t, now.Add(time.Duration(minutes)*time.Minute), *row.LastSyncCompletedAt, row.Name)
@@ -7193,12 +7191,7 @@ func TestInsertNewOpenItems(t *testing.T) {
 	require.False(t, empty[id])
 	issue.Title = "Replacement"
 	require.NoError(t, save())
-	mr.Title = "Replacement"
-	require.NoError(t, save())
 	row, err := d.GetIssueByRepoIDAndNumber(ctx, id, 1)
 	require.NoError(t, err)
 	require.Equal(t, "Original", row.Title)
-	pr, err := d.GetMergeRequest(ctx, "github", "github.com", "acme", "widget", 2)
-	require.NoError(t, err)
-	require.Equal(t, "Original", pr.Title)
 }

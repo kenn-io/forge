@@ -17,7 +17,6 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v93/github"
-	"github.com/shurcooL/githubv4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/apiclient/generated"
@@ -3381,7 +3380,7 @@ func TestAddOrgDuringSyncListsTogether(t *testing.T) {
 owner = "other"
 name = "existing"
 `, mock)
-	syncer.SetFetchers(map[string]*ghclient.GraphQLFetcher{"github.com": ghclient.NewGraphQLFetcherWithClient(githubv4.NewEnterpriseClient(graphql.URL, graphql.Client()), nil)})
+	syncer.SetFetchers(map[string]*ghclient.GraphQLFetcher{"github.com": ghclient.NewGraphQLFetcher(serverfake.TestTokenSource("token"), "github.com", nil, nil, ghclient.WithGraphQLEndpointForTesting(graphql.URL))})
 	unblock := sync.OnceFunc(func() { close(release) })
 	t.Cleanup(unblock)
 	require.True(t, syncer.TriggerRun(ctx))
@@ -3403,4 +3402,18 @@ name = "existing"
 	require.Eventually(t, func() bool { return searches.Load() > 0 && !syncer.Syncing() }, 10*time.Second, 10*time.Millisecond)
 	assert.EqualValues(t, 2, searches.Load())
 	assert.LessOrEqual(t, reads.Load(), int32(1))
+}
+
+func TestAddOrgRejectedSavePreservesCatalog(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	mock := &serverfake.MockGH{ListReposByOwnerFn: func(_ context.Context, owner string) ([]*gh.Repository, error) {
+		return []*gh.Repository{{ID: new(int64(123)), Name: new("widget"), Owner: &gh.User{Login: &owner}}}, nil
+	}}
+	srv, d, path, _ := servertest.SetupTestServerWithConfigContent(t, "", mock)
+	require.NoError(t, os.WriteFile(path, []byte("sync_interval = \"10m\"\n"), 0o644))
+	rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos", map[string]string{"provider": "github", "host": "github.com", "owner": "acme", "name": "*"})
+	require.Equal(t, http.StatusConflict, rr.Code, rr.Body.String())
+	repos, err := d.ListRepos(t.Context())
+	require.NoError(t, err)
+	require.Empty(t, repos)
 }

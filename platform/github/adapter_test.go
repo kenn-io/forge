@@ -234,7 +234,7 @@ func TestPullRequestAuthorAccountType(t *testing.T) {
 			rest, err := NormalizePullRequest(testRepoRef(), &gh.PullRequest{User: &gh.User{Type: new(tc.input)}})
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, rest.AuthorAccountType)
-			gql := &GraphQLPR{GraphQLPRFields: GraphQLPRFields{Author: GraphQLIssueAuthor{Login: "automation", Typename: tc.input}}}
+			gql := &GraphQLPR{Author: GraphQLIssueAuthor{Login: "automation", Typename: tc.input}}
 			fromGraphQL, err := NormalizePullRequest(testRepoRef(), AdaptPR(gql))
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, fromGraphQL.AuthorAccountType)

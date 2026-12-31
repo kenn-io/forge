@@ -282,22 +282,19 @@ func TestEnablePullRequestAutoMergeFailsForADeniedMergeCredential(t *testing.T) 
 
 func TestAdaptPRCarriesAutoMergeRequest(t *testing.T) {
 	enabledAt := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
-	off, err := NormalizePullRequest(platform.RepoRef{}, AdaptPR(&GraphQLPR{GraphQLPRFields: GraphQLPRFields{Number: 7, State: "OPEN"}}))
+	off, err := NormalizePullRequest(platform.RepoRef{}, AdaptPR(&GraphQLPR{Number: 7, State: "OPEN"}))
 	require.NoError(t, err)
 	assert.False(t, off.AutoMergeEnabled)
 	assert.Empty(t, off.AutoMergeEnabledBy)
 
 	on, err := NormalizePullRequest(platform.RepoRef{}, AdaptPR(&GraphQLPR{
-		GraphQLPRFields: GraphQLPRFields{
-			Number: 7,
-			State:  "OPEN",
-			AutoMergeRequest: &struct {
-				EnabledAt *time.Time
-				EnabledBy *GraphQLActorRef
-			}{
-				EnabledAt: &enabledAt,
-				EnabledBy: &GraphQLActorRef{Login: "octocat"},
-			},
+		Number: 7, State: "OPEN",
+		AutoMergeRequest: &struct {
+			EnabledAt *time.Time
+			EnabledBy *GraphQLActorRef
+		}{
+			EnabledAt: &enabledAt,
+			EnabledBy: &GraphQLActorRef{Login: "octocat"},
 		},
 	}))
 	require.NoError(t, err)

@@ -235,15 +235,8 @@ func TestCopilotIssueStaysInOneBotFilter(t *testing.T) {
 	fromREST := buildOpenIssue(1, at)
 	fromREST.User = &gh.User{ID: new(int64(198982749)), Login: new("Copilot"), Type: new("Bot")}
 	fromGraphQL := convertGQLIssue(&platformgithub.GraphQLIssue{
-		GraphQLIssueFields: platformgithub.GraphQLIssueFields{
-			DatabaseId: 1000,
-			Number:     1,
-			State:      "OPEN",
-			Title:      "test issue 1",
-			CreatedAt:  at,
-			UpdatedAt:  at,
-			Author:     platformgithub.GraphQLIssueAuthor{Login: "copilot-swe-agent", Typename: "Bot"},
-		},
+		DatabaseId: 1000, Number: 1, State: "OPEN", Title: "test issue 1", CreatedAt: at, UpdatedAt: at,
+		Author: platformgithub.GraphQLIssueAuthor{Login: "copilot-swe-agent", Typename: "Bot"},
 	})
 
 	syncREST := func() {
@@ -311,7 +304,7 @@ func TestGraphQLReviewsWithoutNumericIDsStaySeparate(t *testing.T) {
 func TestGraphQLRecordsUseRESTBotLogins(t *testing.T) {
 	t.Parallel()
 	bot := &platformgithub.GraphQLActorRef{Login: "automation", Typename: "Bot"}
-	pull := &platformgithub.GraphQLPR{GraphQLPRFields: platformgithub.GraphQLPRFields{MergedBy: bot}}
+	pull := &platformgithub.GraphQLPR{MergedBy: bot}
 	pull.AutoMergeRequest = &struct {
 		EnabledAt *time.Time
 		EnabledBy *platformgithub.GraphQLActorRef

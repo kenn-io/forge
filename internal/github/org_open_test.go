@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -32,7 +33,7 @@ func openNode(kind, name string, number int, at time.Time) string {
 
 func TestOrgOpenFirstPass(t *testing.T) {
 	for _, n := range []int{100, 101} {
-		t.Run(fmt.Sprint(n), func(t *testing.T) {
+		t.Run(strconv.Itoa(n), func(t *testing.T) {
 			ctx := t.Context()
 			var searches atomic.Int32
 			old := time.Now().UTC().Add(-48 * time.Hour)
@@ -154,7 +155,7 @@ func TestOrgOpenPages(t *testing.T) {
 
 func TestOrgOpenFailures(t *testing.T) {
 	for _, all := range []bool{false, true} {
-		t.Run(fmt.Sprint(all), func(t *testing.T) {
+		t.Run(strconv.FormatBool(all), func(t *testing.T) {
 			ctx := t.Context()
 			var calls atomic.Int32
 			server := orgServer(t, func(req orgRequest) string {
@@ -259,7 +260,7 @@ func TestOrgOpenAlongsideOtherReads(t *testing.T) {
 			select {
 			case <-read:
 			case <-time.After(5 * time.Second):
-				t.Error("other read waited for listing")
+				assert.Fail(t, "other read waited for listing")
 			}
 		}
 		return ""
@@ -270,7 +271,7 @@ func TestOrgOpenAlongsideOtherReads(t *testing.T) {
 			case <-started:
 				close(read)
 			case <-time.After(5 * time.Second):
-				t.Error("listing did not start")
+				assert.Fail(t, "listing did not start")
 			}
 		}
 		return nil, nil
@@ -333,7 +334,7 @@ func TestOrgOpenConfigReload(t *testing.T) {
 	select {
 	case <-started:
 	case <-time.After(5 * time.Second):
-		t.Fatal("pass did not start")
+		require.FailNow(t, "pass did not start")
 	}
 	s.SetRepos(repos)
 	s.SyncConfigAdditions(ctx, repos[:1], repos)

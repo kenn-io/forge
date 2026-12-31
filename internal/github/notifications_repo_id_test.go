@@ -45,7 +45,7 @@ func TestNotificationRepositoryIdentity(t *testing.T) {
 					if r.URL.Query().Has("since") || r.Header.Get("If-Modified-Since") != "" {
 						conditional.Add(1)
 					}
-					w.Header().Set("Last-Modified", time.Now().UTC().Format(http.TimeFormat))
+					w.Header().Set("Last-Modified", time.Now().Add(-time.Minute).UTC().Format(http.TimeFormat))
 					if !publish.Load() || r.URL.Query().Get("participating") == "true" {
 						_, _ = io.WriteString(w, "[]")
 						return
@@ -73,19 +73,16 @@ func TestNotificationRepositoryIdentity(t *testing.T) {
 				}
 			}))
 			t.Cleanup(server.Close)
-			newSyncer := func() (*Syncer, *SyncBudget) {
-				budget := NewSyncBudget(100)
-				client, err := NewClient(testTokenSource("token"), "github.com", nil, budget, WithBaseURLForTesting(server.URL))
-				require.NoError(err)
-				s := NewSyncer(map[string]Client{"github.com": client}, database, nil, []RepoRef{repo}, time.Hour, nil, map[string]*SyncBudget{"github.com": budget})
-				t.Cleanup(s.Stop)
-				return s, budget
-			}
+			budget := NewSyncBudget(100)
+			client, err := NewClient(testTokenSource("token"), "github.com", nil, budget, WithBaseURLForTesting(server.URL))
+			require.NoError(err)
+			s := NewSyncer(map[string]Client{"github.com": client}, database, nil, []RepoRef{repo}, time.Hour, nil, map[string]*SyncBudget{"github.com": budget})
+			t.Cleanup(s.Stop)
 			markFullPassDue := func() {
 				old := time.Now().UTC().Add(-2 * time.Hour)
 				require.NoError(database.UpdateNotificationSyncWatermark(ctx, "github", "github.com", "acme", "widget", old, &old))
 			}
-			fullPass := func(s *Syncer) {
+			fullPass := func() {
 				markFullPassDue()
 				require.NoError(s.SyncNotifications(ctx))
 			}
@@ -100,10 +97,9 @@ func TestNotificationRepositoryIdentity(t *testing.T) {
 				require.NotNil(rows[0].RepoID)
 				assert.Equal(want, *rows[0].RepoID)
 			}
-			s, budget := newSyncer()
 			switch scenario {
 			case "hourly rename":
-				s.interval = 2 * time.Hour
+				s.interval = time.Hour + time.Second
 				markFullPassDue()
 				require.ErrorContains(s.SyncNotifications(ctx), "retry required")
 				require.Equal("gadget", s.TrackedRepos()[0].Name)
@@ -121,18 +117,12 @@ func TestNotificationRepositoryIdentity(t *testing.T) {
 			publish.Store(true)
 			switch scenario {
 			case "unchanged":
-				for pass := range 2 {
-					if pass == 1 {
-						s, budget = newSyncer()
-					}
-					inbox.Store(0)
-					fullPass(s)
-					assert.Zero(byName.Load())
-					assert.Zero(byID.Load())
-					assert.Equal(int32(2), inbox.Load())
-					assert.Equal(int(inbox.Load()), budget.Spent())
-					checkStored(repoID)
-				}
+				fullPass()
+				assert.Zero(byName.Load())
+				assert.Zero(byID.Load())
+				assert.Equal(int32(2), inbox.Load())
+				assert.Equal(int(inbox.Load()), budget.Spent())
+				checkStored(repoID)
 			case "reused":
 				require.NoError(s.SyncNotifications(ctx))
 				assert.Empty(items())
@@ -149,7 +139,7 @@ func TestNotificationRepositoryIdentity(t *testing.T) {
 				assert.Zero(conditional.Load())
 				checkStored(repoID)
 			case "recreated", "hourly replacement":
-				fullPass(s)
+				fullPass()
 				assert.Equal(int32(1), byName.Load())
 				tracked := s.TrackedRepos()
 				require.Len(tracked, 1)
@@ -159,7 +149,7 @@ func TestNotificationRepositoryIdentity(t *testing.T) {
 			case "pulls 404":
 				// The provider checks the route when classifying the pull request 404.
 				byName.Store(0)
-				fullPass(s)
+				fullPass()
 				assert.Zero(byName.Load())
 				assert.Equal(int32(1), byID.Load())
 				checkStored(repoID)

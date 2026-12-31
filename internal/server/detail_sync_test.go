@@ -162,7 +162,7 @@ func TestPullDownloadRetries(t *testing.T) {
 			case event := <-events:
 				require.Equal(t, "data_changed", event.Event.Type)
 			case <-time.After(5 * time.Second):
-				t.Fatal("no notification after provider failure")
+				require.FailNow(t, "no notification after provider failure")
 			}
 			require.Nil(t, reason("diff", http.StatusNotFound))
 			srv.bg.Wait()
@@ -229,7 +229,7 @@ func TestReaderJoinsVisibleRefresh(t *testing.T) {
 		}
 		readers.Wait()
 		require.False(t, srv.syncevents.EnqueueDetailSyncOrRerun(key, nil, repo, 1, func(context.Context) error {
-			t.Error("visible refresh replaced a pending download")
+			assert.Fail(t, "visible refresh replaced a pending download")
 			return nil
 		}))
 		release()
@@ -239,7 +239,7 @@ func TestReaderJoinsVisibleRefresh(t *testing.T) {
 		case event := <-events:
 			require.Equal(t, "data_changed", event.Event.Type)
 		case <-time.After(5 * time.Second):
-			t.Fatal("reader was not notified")
+			require.FailNow(t, "reader was not notified")
 		}
 		require.False(t, start())
 	})
@@ -257,7 +257,7 @@ func TestReaderJoinsVisibleRefresh(t *testing.T) {
 		require.True(t, completed)
 		select {
 		case event := <-events:
-			t.Fatalf("unexpected event without a waiting reader: %s", event.Event.Type)
+			require.FailNow(t, "unexpected event without a waiting reader", "%s", event.Event.Type)
 		default:
 		}
 	})

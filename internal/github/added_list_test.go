@@ -191,7 +191,8 @@ func TestPatternDownloadsOnlyOnUse(t *testing.T) {
 	bg := WithSyncBudget(ctx)
 	s.SetActiveMRWindow(time.Hour)
 	s.SyncWatchedMRs(ctx)
-	require.NoError(t, s.SyncProbedMR(bg, platform.KindGitHub, "github.com", ProbedMR{WatchedMR: WatchedMR{Owner: "owner", Name: "one", Number: 1}}))
+	visible := WatchedMR{Owner: "owner", Name: "one", Number: 1}
+	require.NoError(t, s.SyncProbedMR(bg, platform.KindGitHub, "github.com", ProbedMR{WatchedMR: visible}))
 	archived.Store(true)
 	repos[1].Archived = true
 	s.SetRepos(repos)

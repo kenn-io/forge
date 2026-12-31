@@ -1714,9 +1714,8 @@ func TestMarkReposCurrent(t *testing.T) {
 		require.NoError(t, d.UpdateRepoSyncStarted(ctx, id, started))
 		require.NoError(t, d.UpdateRepoSyncCompleted(ctx, id, completed, message))
 	}
-	require.NoError(t, d.InsertNewOpenItems(ctx, ids[:5], now.Add(time.Hour), nil, nil))
 	require.NoError(t, d.MarkReposCurrent(ctx, ids, now.Add(time.Minute)))
-	for i, minutes := range []int{1, 0, 0, 2, 60, 1} {
+	for i, minutes := range []int{1, 0, 0, 2, 1, 1} {
 		row, err := d.GetRepoByID(ctx, ids[i])
 		require.NoError(t, err)
 		assert.Equal(t, now.Add(time.Duration(minutes)*time.Minute), *row.LastSyncCompletedAt, row.Name)

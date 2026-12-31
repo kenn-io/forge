@@ -1385,10 +1385,10 @@ func (d *DB) EmptyUnreadRepos(ctx context.Context) (map[int64]bool, error) {
 // MarkReposCurrent advances successful reads confirmed by an organization query.
 // A concurrent failed or unfinished read must still be retried.
 func (d *DB) MarkReposCurrent(ctx context.Context, ids []int64, at time.Time) error {
-	return markReposCurrent(ctx, d.rwStmts, ids, at, false)
+	return markReposCurrent(ctx, d.rwStmts, ids, at)
 }
 
-func markReposCurrent(ctx context.Context, writer execer, ids []int64, at time.Time, listing bool) error {
+func markReposCurrent(ctx context.Context, writer execer, ids []int64, at time.Time) error {
 	if len(ids) == 0 {
 		return nil
 	}
@@ -1398,8 +1398,8 @@ func markReposCurrent(ctx context.Context, writer execer, ids []int64, at time.T
 	}
 	_, err = writer.ExecContext(ctx, `UPDATE forge_repos SET last_sync_completed_at = ?1
 		WHERE id IN (SELECT value FROM json_each(?2)) AND last_sync_error = ''
-		  AND (last_sync_started_at IS NULL OR (NOT ?3 AND last_sync_started_at <= last_sync_completed_at))
-          AND (last_sync_completed_at IS NULL OR last_sync_completed_at < ?1)`, canonicalUTCTime(at), string(payload), listing)
+		  AND (last_sync_started_at IS NULL OR last_sync_started_at <= last_sync_completed_at)
+          AND (last_sync_completed_at IS NULL OR last_sync_completed_at < ?1)`, canonicalUTCTime(at), string(payload))
 	return err
 }
 
@@ -3265,7 +3265,7 @@ func (d *DB) InsertNewOpenItems(ctx context.Context, ids []int64, at time.Time, 
 				}
 			}
 		}
-		return markReposCurrent(ctx, tx, ids, at, true)
+		return markReposCurrent(ctx, tx, ids, at)
 	})
 }
 

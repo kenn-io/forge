@@ -87,9 +87,6 @@ func (s *Syncer) startAddedReads(ctx context.Context, added []RepoRef) []RepoRef
 			individual = append(individual, repo)
 		}
 	}
-	if len(individual) == 0 {
-		return skipped
-	}
 	ctx, cancel := s.mergeWithRunCtx(ctx)
 	s.wg.Go(func() {
 		defer cancel()

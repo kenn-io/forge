@@ -58,7 +58,7 @@ func (g *GraphQLFetcher) fetchOpenItems(ctx context.Context, owner string, names
 		}
 		for _, n := range page.Nodes {
 			// Both fragments receive the shared fields.
-			if n.Issue.ID == "" || n.Issue.Repository.DatabaseID == 0 || (n.Typename != "Issue" && n.Typename != "PullRequest") {
+			if n.Issue.ID == "" || n.Issue.Repository.DatabaseID == 0 {
 				return nil, errors.New("unidentified GitHub search result")
 			}
 			if !seen[n.Issue.ID] {

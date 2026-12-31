@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -147,7 +148,7 @@ func (counts githubOwnerCounts) usesOrgChanges(r RepoRef) bool {
 
 // splitUnchanged keeps configured order for changed and explicitly requested
 // repositories.
-func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, repos, priority, bypass []RepoRef, eligible map[string]bool) (read, quiet []RepoRef, runErr error) {
+func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, repos, priority, bypass []RepoRef, eligible map[string]bool) (read, quiet []RepoRef) {
 	type groupKey struct {
 		githubOwner
 		bucket     string
@@ -174,11 +175,12 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 		groups[key] = append(groups[key], r)
 	}
 	if len(groups) == 0 {
-		return repos, nil, nil
+		return repos, nil
 	}
 	stored, err := s.db.ListRepos(ctx)
 	if err != nil {
-		return repos, nil, err
+		slog.Warn("list repositories for organization sync failed", "err", err)
+		return repos, nil
 	}
 	rows := make(map[platform.RepositoryIdentity]db.Repo, len(stored))
 	for _, row := range stored {
@@ -221,7 +223,7 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 				changes, queryErr = fetcher.fetchOrgChanges(queryCtx, repo.Owner, since.Add(-s.interval))
 			}
 			if queryErr != nil {
-				runErr = fmt.Errorf("check changes for %s: %w", repo.Owner, queryErr)
+				slog.Warn("check organization changes failed", "owner", repo.Owner, "err", queryErr)
 				continue
 			}
 		}
@@ -237,7 +239,7 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 			ids = append(ids, c.row.ID)
 		}
 		if err := s.db.MarkReposCurrent(ctx, ids, at); err != nil {
-			runErr = err
+			slog.Warn("mark unchanged repositories current failed", "err", err)
 		}
 	}
 	for _, r := range repos {
@@ -245,5 +247,5 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 			read = append(read, r)
 		}
 	}
-	return read, quiet, runErr
+	return read, quiet
 }

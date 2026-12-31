@@ -166,7 +166,7 @@ func TestOrgChangesNullSearchNode(t *testing.T) {
 	})
 	s := orgTestRepos(t, 101, server.URL, &mockClient{})
 	require.Len(t, orgRun(t, s), 101)
-	require.Contains(t, s.Status().LastError, "returned 0 of 1 search results")
+	require.Empty(t, s.Status().LastError)
 }
 
 func TestOrgChangesRetry(t *testing.T) {
@@ -200,7 +200,7 @@ func TestOrgChangesRetry(t *testing.T) {
 	for i := range 2 {
 		pass.Store(int32(i))
 		require.Len(t, orgRun(t, s), 101)
-		require.NotEmpty(t, s.Status().LastError)
+		require.Empty(t, s.Status().LastError)
 	}
 	pass.Store(2)
 	require.NotContains(t, orgRun(t, s), repo.Name)

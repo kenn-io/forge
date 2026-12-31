@@ -865,9 +865,8 @@ func (s *Syncer) runOnceWithSlot(
 	)
 	eligibleBuckets := maps.Clone(cadenceEligibleBuckets)
 	var activeRepos []RepoRef
-	var orgErr error
 	if onlyRepos == nil {
-		repos, activeRepos, orgErr = s.splitUnchanged(ctx, counts, repos, priorityRepos, bypassRepos, cadenceEligibleBuckets)
+		repos, activeRepos = s.splitUnchanged(ctx, counts, repos, priorityRepos, bypassRepos, cadenceEligibleBuckets)
 	}
 	quiet := activeRepos
 	total := len(repos)
@@ -917,10 +916,6 @@ func (s *Syncer) runOnceWithSlot(
 		repoHooks:               &repoHooks,
 		exhausted:               &sync.Map{},
 		longWait:                &sync.Map{},
-	}
-	if orgErr != nil {
-		lastErr = orgErr.Error()
-		lastErrorCode = syncErrorCodeFor(orgErr)
 	}
 	for range workers {
 		wg.Go(func() {

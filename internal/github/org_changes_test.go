@@ -157,6 +157,18 @@ func TestOrgChangesSearchWindows(t *testing.T) {
 	}
 }
 
+func TestOrgChangesNullSearchNode(t *testing.T) {
+	server := orgServer(t, func(req orgRequest) string {
+		if req.Variables.Query != "" {
+			return `{"search":{"issueCount":1,"nodes":[null]}}`
+		}
+		return ""
+	})
+	s := orgTestRepos(t, 101, server.URL, &mockClient{})
+	require.Len(t, orgRun(t, s), 101)
+	require.Contains(t, s.Status().LastError, "returned 0 of 1 search results")
+}
+
 func TestOrgChangesRetry(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second).Add(4 * time.Minute)
 	var pass atomic.Int32

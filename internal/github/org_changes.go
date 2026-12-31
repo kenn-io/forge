@@ -58,7 +58,10 @@ func (g *GraphQLFetcher) fetchOrgChanges(ctx context.Context, owner string, sinc
 				return nil, platformgithub.GraphQLPageInfo{}, err
 			}
 			count = max(count, q.Search.IssueCount)
-			return q.Search.Nodes, q.Search.PageInfo, nil
+			nodes := slices.DeleteFunc(q.Search.Nodes, func(node orgSearchNode) bool {
+				return node.Issue.Repository.DatabaseID == 0
+			})
+			return nodes, q.Search.PageInfo, nil
 		})
 		if err != nil {
 			return nil, err

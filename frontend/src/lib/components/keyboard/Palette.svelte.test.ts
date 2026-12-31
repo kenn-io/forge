@@ -721,6 +721,83 @@ describe("Palette", () => {
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull());
   });
 
+  it("opens an exact number match while the title search is still running", async () => {
+    const pull = (number: number, title: string) =>
+      ({ ...mockPullFixture(42), ID: number, Number: number, Title: title }) as unknown as PullRequest;
+    const titleSearch = Promise.withResolvers<PullRequest[]>();
+    const listPulls = vi.fn((params?: { numbers?: number[] }) =>
+      params?.numbers ? Promise.resolve([pull(1234, "Exact match")]) : titleSearch.promise,
+    );
+    const onOpenItem = vi.fn();
+    const client = makeGeneratedClient({
+      PullRequestsService: { listPulls },
+      IssuesService: { listIssues: vi.fn(async () => []) },
+    });
+    const stores = {
+      pulls: { getPulls: () => [pull(7, "Loaded 1234 mention")], getSelectedPR: () => null },
+      issues: { getIssues: () => [], getSelectedIssue: () => null },
+    };
+    const { rerender } = render(Palette, { props: { client, onOpenItem }, context: new Map([[STORES_KEY, stores]]) });
+    openPalette();
+    await rerender({ client, onOpenItem });
+    const input = screen.getByRole("textbox", { name: "Search command palette" });
+    const list = screen.getByRole("listbox", { name: "Search results" });
+    await fireEvent.input(input, { target: { value: "1234" } });
+
+    await waitFor(() => expect(within(list).getByText("Exact match")).toBeTruthy());
+    expect(within(list).getByText("Loaded 1234 mention")).toBeTruthy();
+    expect(within(list).getByText("Searching...")).toBeTruthy();
+
+    await fireEvent.keyDown(input, { key: "Enter" });
+    expect(onOpenItem).toHaveBeenCalledWith(expect.objectContaining({ itemType: "pr", number: 1234 }));
+  });
+
+  it("shows a repeated search's last results at once, then the server's current ones", async () => {
+    const titled = (title: string) =>
+      ({ ...mockPullFixture(42), Number: 1234, Title: title }) as unknown as PullRequest;
+    let respond = (): Promise<PullRequest[]> => Promise.resolve([titled("First title")]);
+    const client = makeGeneratedClient({
+      PullRequestsService: { listPulls: vi.fn(() => respond()) },
+      IssuesService: { listIssues: vi.fn(async () => []) },
+    });
+    const { rerender } = render(Palette, { props: { client } });
+    const search = async (value: string) => {
+      openPalette();
+      await rerender({ client });
+      await fireEvent.input(screen.getByRole("textbox", { name: "Search command palette" }), { target: { value } });
+      return screen.getByRole("listbox", { name: "Search results" });
+    };
+    const close = async () => {
+      closePalette();
+      await rerender({ client });
+    };
+    const list = await search("#1234");
+    await waitFor(() => expect(within(list).getByText("First title")).toBeTruthy());
+    await waitFor(() => expect(within(list).queryByText("Searching...")).toBeNull());
+    await close();
+
+    const refreshed = Promise.withResolvers<PullRequest[]>();
+    respond = () => refreshed.promise;
+    const reopened = await search("#1234");
+    expect(within(reopened).getByText("First title")).toBeTruthy();
+    expect(within(reopened).getByText("Searching...")).toBeTruthy();
+    refreshed.resolve([titled("Renamed title")]);
+    await waitFor(() => expect(within(reopened).getByText("Renamed title")).toBeTruthy());
+    expect(within(reopened).queryByText("First title")).toBeNull();
+    await close();
+
+    respond = () => Promise.reject(new TypeError("offline"));
+    const offline = await search("#1234");
+    await waitFor(() => expect(within(offline).getByText("Could not reach Forge")).toBeTruthy());
+    expect(within(offline).getByText("Renamed title")).toBeTruthy();
+
+    // Another query never borrows these rows.
+    await fireEvent.input(screen.getByRole("textbox", { name: "Search command palette" }), {
+      target: { value: "#999" },
+    });
+    expect(within(offline).queryByText("Renamed title")).toBeNull();
+  });
+
   it("uses exact number lookup only for #number and repo#number queries and invokes onOpenItem for issues", async () => {
     const baseIssue = mockIssueFixture(7);
     const issueA = {

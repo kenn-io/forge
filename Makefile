@@ -33,7 +33,7 @@ DOWNLOAD_RETRY ?= ./scripts/retry-linter-build.sh
 KIT_MODULE := go.kenn.io/kit
 # Tooling pin must match .custom-gcl.yml.
 # renovate: datasource=go depName=go.kenn.io/kit
-KIT_VERSION := v0.72.0
+KIT_VERSION := v0.82.0
 KENNLINT := go run $(KIT_MODULE)/cmd/kennlint@$(KIT_VERSION)
 # Static-analysis and code-generation tools do not need VCS stamping.
 GO_ANALYSIS_ENV = GOFLAGS="$${GOFLAGS:+$$GOFLAGS }-buildvcs=false"
@@ -56,7 +56,7 @@ export GOFLAGS
 DEV_LOG_DIR ?= tmp/logs
 DEV_BACKEND_LOG ?= $(DEV_LOG_DIR)/backend-dev.log
 # renovate: datasource=npm depName=vite-plus
-VITE_PLUS_VERSION := 1.8.0
+VITE_PLUS_VERSION := 1.12.0
 VITE_PLUS_BIN := node ./node_modules/vite-plus/bin/vp
 VITE_PLUS_FRONTEND_BIN := node ../node_modules/vite-plus/bin/vp
 VITE_PLUS_PACKAGE_BIN := node ../../node_modules/vite-plus/bin/vp
@@ -603,4 +603,4 @@ huma-check:
 
 .PHONY: lint-workflow-retries
 lint-workflow-retries:
-	GOOS= GOARCH= go run go.kenn.io/kit/cmd/kennlint@v0.47.3 workflow-retries
+	GOOS= GOARCH= go run go.kenn.io/kit/cmd/kennlint@v0.82.0 workflow-retries

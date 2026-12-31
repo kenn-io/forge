@@ -522,7 +522,22 @@ func (m *Manager) EnsureCloneValidated(
 ) error {
 	return m.ensureCloneInNamespaceValidated(
 		ctx, cloneNamespaceForContext(ctx, platform),
-		platform, host, owner, name, remoteURL, validate, true,
+		platform, host, owner, name, remoteURL, validate, true, nil,
+	)
+}
+
+// EnsureCloneUnlessStale is EnsureClone for a caller that needs something
+// recently pushed. Callers share a fetch that is already running, and that
+// fetch may have started before the push. A caller that joined one asks stale
+// whether it still lacks what it needs, and if so waits for one newer fetch.
+func (m *Manager) EnsureCloneUnlessStale(
+	ctx context.Context,
+	platform, host, owner, name, remoteURL string,
+	stale func() bool,
+) error {
+	return m.ensureCloneInNamespaceValidated(
+		ctx, cloneNamespaceForContext(ctx, platform),
+		platform, host, owner, name, remoteURL, nil, true, stale,
 	)
 }
 
@@ -536,7 +551,7 @@ func (m *Manager) EnsureCloneForInspection(
 ) error {
 	return m.ensureCloneInNamespaceValidated(
 		ctx, cloneNamespaceForContext(ctx, platform),
-		platform, host, owner, name, remoteURL, validate, false,
+		platform, host, owner, name, remoteURL, validate, false, nil,
 	)
 }
 
@@ -546,7 +561,7 @@ func (m *Manager) EnsureCloneInNamespace(
 	ctx context.Context, namespace, platform, host, owner, name, remoteURL string,
 ) error {
 	return m.ensureCloneInNamespaceValidated(
-		ctx, namespace, platform, host, owner, name, remoteURL, nil, true,
+		ctx, namespace, platform, host, owner, name, remoteURL, nil, true, nil,
 	)
 }
 
@@ -555,6 +570,7 @@ func (m *Manager) ensureCloneInNamespaceValidated(
 	namespace, platform, host, owner, name, remoteURL string,
 	validate func(context.Context) error,
 	refresh bool,
+	stale func() bool,
 ) error {
 	namespace = strings.TrimSpace(namespace)
 	if err := ctx.Err(); err != nil {
@@ -638,16 +654,25 @@ func (m *Manager) ensureCloneInNamespaceValidated(
 		return nil
 	}
 	retriedValidation := false
+	refetched := false
 	for {
 		started, flight, err := m.awaitEnsureCloneFlight(ctx, key, run, validate, false)
 		if err == nil {
-			if !started && refresh && flight.branchesOnly {
-				// This caller joined a cold browser clone that skipped refs/pull/*.
+			outdated := !started && !refetched && stale != nil && stale()
+			if !started && refresh && (flight.branchesOnly || outdated) {
+				// This caller joined a cold browser clone that skipped refs/pull/*,
+				// or a fetch that started before a push it needs.
 				// Wait for that flight to release, then retry until a full fetch runs.
+				// Any later flight started after this call, so stale is asked once.
+				refetched = refetched || outdated
 				if err := waitEnsureCloneFlightReleased(ctx, flight); err != nil {
 					return err
 				}
 				if err := validateEnsureCloneCaller(ctx, validate); err != nil {
+					return err
+				}
+				// A new flight outlives this caller, so a canceled one must not start it.
+				if err := ctx.Err(); err != nil {
 					return err
 				}
 				continue

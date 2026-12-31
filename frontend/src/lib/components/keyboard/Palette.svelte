@@ -48,6 +48,7 @@
     parseItemNumberQuery,
     parsePaletteQuery,
     rankMixedPaletteItems,
+    rankPaletteItems,
     type PaletteRepoEntry,
     type PaletteWorkspaceEntry,
   } from "../../stores/keyboard/palette-search.svelte.js";
@@ -79,6 +80,7 @@
   import { getGlobalRepo, setGlobalRepo } from "../../stores/filter.svelte.js";
   import { getWorkspaceRepoCatalog } from "../../stores/workspace-repo-catalog.svelte.js";
   import { providerQualifiedRepoFilterValue } from "../../utils/repo-filter-values.js";
+  import { createRecentDetails } from "../../stores/recent-details.js";
   import { showFlash } from "../../stores/flash.svelte.js";
   import { navigate, withBasePath } from "../../stores/router.svelte.js";
   import type { Action, RecentsState } from "../../stores/keyboard/types.js";
@@ -112,8 +114,6 @@
 
   type SemanticSearchResult = ({ ok: true } & SemanticMatches) | { ok: false; error: string };
 
-  type ItemSearchResult = ({ ok: true } & PaletteItemMatches) | { ok: false; error: string };
-
   type DocsSearchResult =
     | { ok: true; rows: DocResult[]; truncated: boolean; warnings?: string[] | undefined }
     | { ok: false; error: string };
@@ -144,7 +144,8 @@
   let searchMode = $state<PaletteSearchMode>(readSearchMode());
   let semanticResult = $state<SemanticSearchResult | null>(null);
   let semanticLoading = $state(false);
-  let itemSearchResult = $state<ItemSearchResult | null>(null);
+  let itemSearchMatches = $state.raw<PaletteItemMatches | null>(null);
+  let itemSearchError = $state<string | null>(null);
   let itemSearchLoading = $state(false);
   let fetchedWorkspaces = $state<PaletteWorkspaceEntry[]>([]);
   let fetchedRepos = $state.raw<RepoCatalog[]>([]);
@@ -154,6 +155,9 @@
   let workspacesError = $state<string | null>(null);
   let inputEl = $state<HTMLInputElement | undefined>();
   const runtime = getAppRuntime();
+  // Outlives each opening, so repeating a search shows its last results while
+  // the server answers again.
+  const recentSearches = createRecentDetails<PaletteItemMatches>(50);
 
   const activeRepoFilter = $derived(getGlobalRepo());
   const parsed = $derived(parsePaletteQuery(query));
@@ -442,15 +446,16 @@
   const modeDocRows = $derived<DocResult[]>(docsResult?.ok ? docsResult.rows : []);
 
   // Meaning mode replaces matches with the server's semantic ranking; Title
-  // mode shows instant local matches while the server search runs across all
-  // PRs and issues (open, closed, and merged), then adopts the server response.
+  // mode shows the query's last results, or instant local matches, while the
+  // server search runs across all PRs and issues (open, closed, and merged),
+  // then adopts the server response.
   const shownPulls = $derived<PullRequest[]>(
     semanticQuery !== null
       ? semanticResult?.ok
         ? semanticResult.pulls
         : []
-      : itemSearchQuery !== null && itemSearchResult?.ok
-        ? itemSearchResult.pulls
+      : itemSearchQuery !== null && itemSearchMatches !== null
+        ? itemSearchMatches.pulls
         : grouped.pulls,
   );
   const shownIssues = $derived<Issue[]>(
@@ -458,8 +463,8 @@
       ? semanticResult?.ok
         ? semanticResult.issues
         : []
-      : itemSearchQuery !== null && itemSearchResult?.ok
-        ? itemSearchResult.issues
+      : itemSearchQuery !== null && itemSearchMatches !== null
+        ? itemSearchMatches.issues
         : grouped.issues,
   );
 
@@ -580,23 +585,39 @@
   $effect(() => {
     const search = itemSearchQuery;
     if (search === null) {
-      itemSearchResult = null;
+      itemSearchMatches = null;
+      itemSearchError = null;
       itemSearchLoading = false;
       return;
     }
 
     const delayMs = parseItemNumberQuery(search.query) !== null ? NUMBER_SEARCH_DEBOUNCE_MS : TEXT_SEARCH_DEBOUNCE_MS;
-    itemSearchResult = null;
+    const searchKey = JSON.stringify(search);
+    itemSearchMatches = recentSearches.get(searchKey) ?? null;
+    itemSearchError = null;
     itemSearchLoading = true;
     const execution = untrack(() =>
       runtime.runCommand(
         Effect.sleep(`${delayMs} millis`).pipe(
-          Effect.andThen(searchPaletteItems(search)),
-          Effect.tap((matches) =>
-            Effect.sync(() => {
-              showItemSearchResult({ ok: true, ...matches });
-            }),
+          Effect.andThen(
+            searchPaletteItems(search, (exact) =>
+              showItemMatches(searchKey, {
+                pulls: rankPaletteItems(
+                  [...exact.pulls, ...shownPulls],
+                  search.query,
+                  undefined,
+                  search.activeRepoFilter,
+                ),
+                issues: rankPaletteItems(
+                  [...exact.issues, ...shownIssues],
+                  search.query,
+                  undefined,
+                  search.activeRepoFilter,
+                ),
+              }),
+            ),
           ),
+          Effect.tap((matches) => Effect.sync(() => showItemMatches(searchKey, matches))),
           Effect.ensuring(
             Effect.sync(() => {
               itemSearchLoading = false;
@@ -607,10 +628,7 @@
           operation: "search command palette items",
           safeContext: { queryLength: search.query.length, scope: search.scope },
           onFailure: (failure) => {
-            showItemSearchResult({
-              ok: false,
-              error: semanticFailureMessage(failure, "Search failed"),
-            });
+            itemSearchError = semanticFailureMessage(failure, "Search failed");
           },
         },
       ),
@@ -832,12 +850,8 @@
       result: recent satisfies FlatResult,
     }));
 
-    const itemStatus = itemSearchLoading
-      ? "Searching..."
-      : itemSearchResult?.ok === false
-        ? itemSearchResult.error
-        : undefined;
-    const itemStatusError = !itemSearchLoading && itemSearchResult?.ok === false;
+    const itemStatus = itemSearchLoading ? "Searching..." : (itemSearchError ?? undefined);
+    const itemStatusError = !itemSearchLoading && itemSearchError !== null;
 
     if (isNumericQuery) {
       // Rank PRs and issues together on numeric lookups so an open exact-number
@@ -906,7 +920,7 @@
       semanticLoading ||
       semanticResult?.ok === false ||
       (itemSearchLoading && shownPulls.length === 0 && shownIssues.length === 0) ||
-      (itemSearchResult?.ok === false && shownPulls.length === 0 && shownIssues.length === 0) ||
+      (itemSearchError !== null && shownPulls.length === 0 && shownIssues.length === 0) ||
       (parsed.scope === "workspace" && (workspacesLoading || workspacesError !== null)),
   );
   const hasResults = $derived(flatResults.length > 0 || hasFeedback);
@@ -973,9 +987,10 @@
           );
   }
 
-  function showItemSearchResult(result: ItemSearchResult): void {
+  function showItemMatches(searchKey: string, matches: PaletteItemMatches): void {
+    recentSearches.remember(searchKey, matches);
     preserveHighlightAround(() => {
-      itemSearchResult = result;
+      itemSearchMatches = matches;
     });
   }
 
@@ -1522,10 +1537,10 @@
               <div class="palette-group-header"><span>Pull requests and issues</span></div>
               <div class="palette-row palette-row-disabled">Searching...</div>
             </div>
-          {:else if itemSearchResult?.ok === false && shownPulls.length === 0 && shownIssues.length === 0}
+          {:else if itemSearchError !== null && shownPulls.length === 0 && shownIssues.length === 0}
             <div class="palette-group">
               <div class="palette-group-header"><span>Pull requests and issues</span></div>
-              <div class="palette-row palette-row-disabled palette-row-wrap">{itemSearchResult.error}</div>
+              <div class="palette-row palette-row-disabled palette-row-wrap">{itemSearchError}</div>
             </div>
           {/if}
 

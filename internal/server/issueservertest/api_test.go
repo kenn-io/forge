@@ -532,8 +532,10 @@ func TestE2ELargeRepoSkipsGraphQLAndFetchesMissingIssueDetail(t *testing.T) {
 		}
 	}
 
-	openIssues := make([]*gh.Issue, 0, 100)
-	for number := 1; number <= 100; number++ {
+	// Keep 100 indexed issues besides issue 1, which has no details yet.
+	const issueCount = 101
+	openIssues := make([]*gh.Issue, 0, issueCount)
+	for number := 1; number <= issueCount; number++ {
 		openIssues = append(openIssues,
 			buildIssue(number, unchangedAt, fmt.Sprintf("existing issue %d", number)),
 		)
@@ -594,7 +596,7 @@ func TestE2ELargeRepoSkipsGraphQLAndFetchesMissingIssueDetail(t *testing.T) {
 	database := dbtest.Open(t)
 	repoID, err := reposeed.Seed(ctx, database, serverfake.VerifiedGitHubRepoIdentity("github.com", "acme", "widget"))
 	require.NoError(err)
-	for number := 1; number <= 100; number++ {
+	for number := 1; number <= issueCount; number++ {
 		var fetchedAt *time.Time
 		if number != 1 {
 			fetchedAt = &detailFetchedAt

@@ -734,7 +734,9 @@ describe("DocsWorkspace", () => {
       await fireEvent.click(await screen.findByRole("menuitem", { name: "Delete…" }));
       const dialog = within(await screen.findByRole("dialog", { name: "Delete file" }));
       await fireEvent.click(dialog.getByRole("button", { name: "Delete" }));
-      await waitFor(() => expect(onRouteChange.mock.calls[0]?.[0]).toEqual({ mode: "docs", folder: "notes", doc: null }));
+      await waitFor(() =>
+        expect(onRouteChange.mock.calls[0]?.[0]).toEqual({ mode: "docs", folder: "notes", doc: null }),
+      );
       expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(true);
     });
 

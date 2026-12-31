@@ -37,7 +37,7 @@ afterEach(() => {
   if (typeof window !== "undefined") window.history.replaceState(null, "", window.location.pathname);
 });
 
-async function editAndSave(): Promise<void> {
+async function editNote() {
   await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
   const save = await screen.findByRole("button", { name: "Save" });
   const content = await waitFor(() => {
@@ -47,7 +47,7 @@ async function editAndSave(): Promise<void> {
   });
   EditorView.findFromDOM(content)!.dispatch({ changes: { from: 0, insert: "Edited.\n" } });
   await waitFor(() => expect(save.hasAttribute("disabled")).toBe(false));
-  await fireEvent.click(save);
+  return save;
 }
 
 function renderWorkspace(overrides: Partial<DocsRoute> = {}) {
@@ -55,7 +55,7 @@ function renderWorkspace(overrides: Partial<DocsRoute> = {}) {
   const onRouteChange = vi.fn();
   const api = createMockDocsBackend();
   const result = render(DocsWorkspace, { props: { route, onRouteChange, api } });
-  return { ...result, onRouteChange };
+  return { ...result, onRouteChange, api };
 }
 
 async function openFolderMenu() {
@@ -583,7 +583,7 @@ describe("DocsWorkspace", () => {
     });
     await screen.findByRole("heading", { name: /Welcome to Notes/ });
 
-    await editAndSave();
+    await fireEvent.click(await editNote());
 
     // The button reads "Saving…" until the save settles.
     expect(await screen.findByRole("button", { name: "Save" })).toBeTruthy();
@@ -706,30 +706,85 @@ describe("DocsWorkspace", () => {
     expect(screen.queryByRole("dialog", { name })).not.toBeNull();
   });
 
-  test("renaming a note explains once how to recover a draft when storage is full", async () => {
-    for (const flash of getFlashes()) dismissFlash(flash.id);
+  describe("note drafts when storage is full", () => {
     const draft = { text: "unsaved", digest: "original" };
-    writeDocsDraft("notes", "README.md", draft);
-    const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    function rejectWrite(): never {
       throw new DOMException("Storage full", "QuotaExceededError");
+    }
+
+    beforeEach(() => {
+      for (const flash of getFlashes()) dismissFlash(flash.id);
     });
-    try {
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      discardDocsDraft("notes", "README.md");
+      discardDocsDraft("notes", "new.md");
+      for (const flash of getFlashes()) dismissFlash(flash.id);
+    });
+
+    test("a deleted note with a canceled edit does not block reload", async () => {
+      vi.spyOn(Storage.prototype, "setItem").mockImplementation(rejectWrite);
       const { onRouteChange } = renderWorkspace({ folder: "notes", doc: "README.md" });
+      await screen.findByRole("button", { name: "Edit" });
+      await editNote();
+      await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(readDocsDraft("notes", "README.md")?.text).toContain("Edited.");
+      await fireEvent.click(screen.getByRole("button", { name: "File actions" }));
+      await fireEvent.click(await screen.findByRole("menuitem", { name: "Delete…" }));
+      const dialog = within(await screen.findByRole("dialog", { name: "Delete file" }));
+      await fireEvent.click(dialog.getByRole("button", { name: "Delete" }));
+      await waitFor(() =>
+        expect(onRouteChange.mock.calls[0]?.[0]).toEqual({ mode: "docs", folder: "notes", doc: null }),
+      );
+      expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(true);
+    });
+
+    async function renameNote(retry = false) {
+      const { api, onRouteChange, rerender } = renderWorkspace({ folder: "notes", doc: "README.md" });
       await fireEvent.click(await screen.findByRole("button", { name: "File actions" }));
       await fireEvent.click(await screen.findByRole("menuitem", { name: "Rename…" }));
       const dialog = within(await screen.findByRole("dialog", { name: "Rename file" }));
       await fireEvent.input(dialog.getByRole("textbox"), { target: { value: "new.md" } });
-      await fireEvent.click(dialog.getByRole("button", { name: "Rename" }));
+      const rename = dialog.getByRole("button", { name: "Rename" });
+      if (retry) {
+        const failure = Object.assign(new Error("tree failed"), { status: 500, code: "read_failed" });
+        vi.spyOn(api, "tree").mockRejectedValueOnce(failure);
+        await fireEvent.click(rename);
+        await waitFor(() => expect(getFlashes().some((flash) => flash.tone === "danger")).toBe(true));
+      }
+      await fireEvent.click(rename);
       await waitFor(() => expect(onRouteChange).toHaveBeenCalled());
+      await rerender({ route: onRouteChange.mock.calls[0]![0] });
+    }
+
+    test("warns once when retrying a rename after the file list failed to refresh", async () => {
+      vi.spyOn(Storage.prototype, "setItem").mockImplementation(rejectWrite);
+      writeDocsDraft("notes", "README.md", draft);
+      await renameNote(true);
+      expect(getFlashes().filter((flash) => flash.tone === "warning")).toHaveLength(1);
+    });
+
+    test("explains once how to recover a draft that stayed under the old name", async () => {
+      writeDocsDraft("notes", "README.md", draft);
+      vi.spyOn(Storage.prototype, "setItem").mockImplementation(rejectWrite);
+      await renameNote();
       expect(readDocsDraft("notes", "README.md")).toEqual(draft);
       expect(getFlashes().map((flash) => flash.message)).toEqual([
         "Your draft stayed under README.md. Rename new.md back to README.md to edit it.",
       ]);
-    } finally {
-      full.mockRestore();
-      discardDocsDraft("notes", "README.md");
-      for (const flash of getFlashes()) dismissFlash(flash.id);
-    }
+    });
+
+    test("warns when the renamed draft lasts only in this tab", async () => {
+      vi.spyOn(Storage.prototype, "setItem").mockImplementation(rejectWrite);
+      writeDocsDraft("notes", "README.md", draft);
+      await renameNote();
+      expect(readDocsDraft("notes", "new.md")).toEqual(draft);
+      expect(readDocsDraft("notes", "README.md")).toBeUndefined();
+      expect(getFlashes().map((flash) => flash.message)).toEqual([
+        "Your draft for new.md is only in this tab. Save it before closing or reloading.",
+      ]);
+    });
   });
 
   test("renaming the active folder updates the selector", async () => {

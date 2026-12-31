@@ -34,3 +34,8 @@ export function discardDocsDraft(folder: string, doc: string): void {
 export function moveDocsDraft(folder: string, from: string, to: string): boolean {
   return drafts.move(draftKey(folder, from), draftKey(folder, to));
 }
+
+/** Whether the draft lasts only until the page is closed or reloaded. */
+export function docsDraftIsTemporary(folder: string, doc: string): boolean {
+  return drafts.inMemoryOnly(draftKey(folder, doc));
+}

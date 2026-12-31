@@ -124,16 +124,16 @@ func (s *Syncer) syncRepoResolving(
 		}
 	}
 	initialClone := s.needsInitialClone(ctx, repo)
-	cloneFetchOK, activityOK, overviewOK := false, false, true
+	var cloneFetchOK, retryActivity, retryOverview bool
 	fetchClone := func() {
-		if err := s.ensureClone(ctx, repo); err != nil {
-			if !isReportedGitAccessFailure(err) {
-				slog.Warn("bare clone fetch failed", "repo", repo.Owner+"/"+repo.Name, "err", err)
-			}
-			return
+		err := s.ensureClone(ctx, repo)
+		cloneFetchOK = err == nil
+		if cloneFetchOK {
+			retryActivity = !s.syncDefaultBranchActivity(ctx, repo, repoID, defaultBranch, previousTip)
+		} else if !isReportedGitAccessFailure(err) {
+			slog.Warn("bare clone fetch failed", "repo", repo.Owner+"/"+repo.Name, "err", err)
+			retryActivity = !initialClone
 		}
-		cloneFetchOK = true
-		activityOK = s.syncDefaultBranchActivity(ctx, repo, repoID, defaultBranch, previousTip)
 	}
 
 	var syncErr, pauseErr error
@@ -164,13 +164,13 @@ func (s *Syncer) syncRepoResolving(
 		fetchClone()
 	}
 	if client, ok := s.optionalGitHubClientFor(repo); ok {
-		overviewOK = s.syncRepoOverview(ctx, client, repo, repoID, cloneFetchOK)
+		retryOverview = s.syncRepoOverview(ctx, client, repo, repoID, cloneFetchOK)
 	} else {
 		s.syncProviderRepoOverview(ctx, repo, repoID, cloneFetchOK)
 	}
 
-	s.syncRepoLabelCatalog(ctx, repo, repoID)
-	s.syncRepoSecurity(ctx, repo, repoID)
+	labelsOK := s.syncRepoLabelCatalog(ctx, repo, repoID)
+	securityOK := s.syncRepoSecurity(ctx, repo, repoID)
 
 	if !initialClone {
 		syncErr = s.indexSyncRepoWithInitialList(ctx, observation, cloneFetchOK, nil)
@@ -202,8 +202,8 @@ func (s *Syncer) syncRepoResolving(
 	if err := s.db.UpdateRepoSyncCompleted(ctx, repoID, startedAt, syncErrStr); err != nil {
 		slog.Error("mark sync completed", "repo", repo.Owner+"/"+repo.Name, "err", err)
 	}
-	// Retry missing releases or Git activity even if GitHub reports no changes.
-	if !overviewOK || (s.clones != nil && !activityOK) {
+	// Retry incomplete reads even if GitHub reports no changes.
+	if !labelsOK || !securityOK || retryActivity || retryOverview {
 		if err := s.db.UpdateRepoSyncStarted(ctx, repoID, time.Now().UTC()); err != nil {
 			slog.Warn("mark sync started after incomplete read", "repo", repo.Owner+"/"+repo.Name, "err", err)
 		}
@@ -325,31 +325,31 @@ func (s *Syncer) updateRepoSettingsFromProvider(
 	)
 }
 
-func (s *Syncer) syncRepoLabelCatalog(ctx context.Context, repo RepoRef, repoID int64) {
+func (s *Syncer) syncRepoLabelCatalog(ctx context.Context, repo RepoRef, repoID int64) bool {
 	checkedAt := time.Now().UTC()
 	reader, err := s.labelReaderFor(repo)
-	if err != nil {
-		if errors.Is(err, platform.ErrUnsupportedCapability) || errors.Is(err, platform.ErrProviderNotConfigured) {
-			return
-		}
-		_ = s.db.UpdateRepoLabelCatalogCheck(ctx, repoID, checkedAt, err.Error())
-		return
+	var catalog platform.LabelCatalog
+	if err == nil {
+		catalog, err = reader.ListLabels(ctx, platformRepoRef(repo))
 	}
-	catalog, err := reader.ListLabels(ctx, platformRepoRef(repo))
+	if errors.Is(err, platform.ErrUnsupportedCapability) || errors.Is(err, platform.ErrProviderNotConfigured) {
+		return true
+	}
 	if err != nil {
 		_ = s.db.UpdateRepoLabelCatalogCheck(ctx, repoID, checkedAt, err.Error())
-		return
+		return false
 	}
 	if catalog.NotModified {
 		if err := s.db.MarkRepoLabelCatalogSynced(ctx, repoID, checkedAt); err != nil {
 			slog.Warn("mark label catalog synced", "repo", repo.Owner+"/"+repo.Name, "err", err)
 		}
-		return
+		return true
 	}
 	labels := platformdb.DBLabels(catalog.Labels, checkedAt)
 	if err := s.db.ReplaceRepoLabelCatalog(ctx, repoID, labels, checkedAt); err != nil {
 		slog.Warn("replace label catalog", "repo", repo.Owner+"/"+repo.Name, "err", err)
 	}
+	return true
 }
 
 func (s *Syncer) RefreshRepoLabelCatalog(ctx context.Context, repo db.Repo) error {

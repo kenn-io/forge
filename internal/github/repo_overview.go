@@ -36,7 +36,7 @@ func (s *Syncer) syncRepoOverview(
 	repo RepoRef,
 	repoID int64,
 	cloneFetchOK bool,
-) bool {
+) (retry bool) {
 	selectedReleases, err := listDisplayReleases(ctx, client, repo, 3)
 	if err != nil {
 		logSyncFailure(ctx, slog.LevelWarn, "list repo releases failed", err, "repo", repo.Owner+"/"+repo.Name)
@@ -94,9 +94,9 @@ func (s *Syncer) syncRepoOverview(
 
 	if err := s.db.UpsertRepoOverview(ctx, repoID, overview); err != nil {
 		slog.Warn("store repo overview failed", "repo", repo.Owner+"/"+repo.Name, "err", err)
-		return false
+		return true
 	}
-	return true
+	return false
 }
 
 func (s *Syncer) syncProviderRepoOverview(

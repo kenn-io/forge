@@ -211,7 +211,7 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 		}
 		var changes map[int64]time.Time
 		var queryErr error
-		// Replay one interval to catch late indexing. Never advance past the
+		// Allow an extra hour for late indexing. Never advance past the
 		// start of the search: items can move between pages while we read.
 		if len(candidates) > 0 {
 			repo := group[0]
@@ -220,7 +220,7 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 			if fetcher == nil || !s.graphQLReadAllowed(queryCtx, repo, fetcher) {
 				queryErr = errors.New("GitHub GraphQL unavailable or out of quota")
 			} else {
-				changes, queryErr = fetcher.fetchOrgChanges(queryCtx, repo.Owner, since.Add(-s.interval))
+				changes, queryErr = fetcher.fetchOrgChanges(queryCtx, repo.Owner, since.Add(-s.interval-time.Hour))
 			}
 			if queryErr != nil {
 				slog.Warn("check organization changes failed", "owner", repo.Owner, "err", queryErr)
@@ -231,7 +231,7 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 		for _, c := range candidates {
 			// GitHub and the local clock can disagree about which happened first.
 			id, _ := c.ref.Key.ID()
-			if !changes[id].Before(c.row.LastSyncStartedAt.Add(-time.Minute).Truncate(time.Second)) {
+			if !changes[id].Before(c.row.LastSyncStartedAt.Add(-s.interval).Truncate(time.Second)) {
 				continue
 			}
 			skip[c.ref] = true

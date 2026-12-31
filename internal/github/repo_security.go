@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"os"
-	"time"
 
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/security"
@@ -54,26 +53,24 @@ func (s *Syncer) existingRepoClonePath(ctx context.Context, repo RepoRef) string
 	return ""
 }
 
-func (s *Syncer) syncRepoSecurity(ctx context.Context, repo RepoRef, repoID int64) {
+func (s *Syncer) syncRepoSecurity(ctx context.Context, repo RepoRef, repoID int64) bool {
 	if s == nil || s.securityRegistry == nil || s.db == nil {
-		return
+		return true
 	}
 	target := security.Target{
 		RepoID:    repoID,
 		Repo:      platformRepoRef(repo),
 		ClonePath: s.existingRepoClonePath(ctx, repo),
 	}
-	runs := s.securityRegistry.ScanRepository(ctx, target)
-	for _, run := range runs {
+	complete := true
+	for _, run := range s.securityRegistry.ScanRepository(ctx, target) {
 		if ctx.Err() != nil {
-			return
+			return false
 		}
-		if syncBudgetWait(run.Result.Err) {
+		wait := syncBudgetWait(run.Result.Err)
+		complete = complete && !wait && run.Result.Status != security.StatusError
+		if wait {
 			continue
-		}
-		attemptedAt := run.Result.ScannedAt.UTC()
-		if attemptedAt.IsZero() {
-			attemptedAt = time.Now().UTC()
 		}
 		scan := db.RepoSecurityScan{
 			RepoID:          repoID,
@@ -83,11 +80,10 @@ func (s *Syncer) syncRepoSecurity(ctx context.Context, repo RepoRef, repoID int6
 			ScannerSource:   run.Descriptor.Source,
 			Status:          string(run.Result.Status),
 			StatusReason:    run.Result.StatusReason,
-			LastAttemptedAt: attemptedAt,
+			LastAttemptedAt: run.Result.ScannedAt,
 		}
 		if run.Result.Status == security.StatusOK {
-			syncedAt := attemptedAt
-			scan.LastSyncedAt = &syncedAt
+			scan.LastSyncedAt = &run.Result.ScannedAt
 		}
 		alerts := make([]db.RepoSecurityAlert, 0, len(run.Result.Alerts))
 		for _, alert := range run.Result.Alerts {
@@ -129,4 +125,5 @@ func (s *Syncer) syncRepoSecurity(ctx context.Context, repo RepoRef, repoID int6
 			)
 		}
 	}
+	return complete
 }

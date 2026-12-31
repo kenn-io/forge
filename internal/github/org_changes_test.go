@@ -20,7 +20,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/gitclone"
+	"go.kenn.io/forge/internal/security"
 	"go.kenn.io/forge/internal/testutil/reposeed"
+	"go.kenn.io/forge/platform"
 )
 
 func orgTestRepos(t *testing.T, n int, serverURL string, client Client) *Syncer {
@@ -329,24 +331,105 @@ func TestOrgChangesStoreRetry(t *testing.T) {
 	}
 }
 
-func TestOrgChangesOverviewRetry(t *testing.T) {
+func TestOrgChangesReleaseDenied(t *testing.T) {
 	server := orgServer(t, func(orgRequest) string { return "" })
-	client := &mockClient{listReleasesErr: errors.New("release read failed")}
+	client := &mockClient{listReleasesErr: &gh.ErrorResponse{Response: &http.Response{StatusCode: http.StatusForbidden}, Message: "Resource not accessible"}}
+	s := orgTestRepos(t, 101, server.URL, client)
+	require.NoError(t, s.syncRepo(t.Context(), s.TrackedRepos()[90]))
+	require.Empty(t, orgRun(t, s))
+}
+
+func TestOrgChangesLabelRetry(t *testing.T) {
+	server := orgServer(t, func(orgRequest) string { return "" })
+	client := &labelCatalogTestClient{mockClient: &mockClient{}, listRepoLabelsFn: func(context.Context, string, string) ([]*gh.Label, error) {
+		return nil, errors.New("labels unavailable")
+	}}
 	s := orgTestRepos(t, 101, server.URL, client)
 	repo := s.TrackedRepos()[90]
 	require.NoError(t, s.syncRepo(t.Context(), repo))
-	client.listReleasesErr = nil
+	client.listRepoLabelsFn = nil
 	require.Equal(t, []string{repo.Name}, orgRun(t, s))
+	require.Equal(t, int32(2), client.calls.Load())
 	require.Empty(t, orgRun(t, s))
+}
+
+func TestOrgChangesSecurityRetry(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status security.ScanStatus
+		err    error
+		retry  bool
+	}{
+		{"offline", security.StatusError, errors.New("offline"), true},
+		{"budget", security.StatusError, platform.ErrSyncBudgetExhausted, true},
+		{"disabled", security.StatusDisabled, nil, false},
+		{"denied", security.StatusPermissionDenied, nil, false},
+		{"unsupported", security.StatusUnsupported, nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := orgServer(t, func(orgRequest) string { return "" })
+			s := orgTestRepos(t, 101, server.URL, &mockClient{})
+			repo := s.TrackedRepos()[90]
+			result := security.ScanResult{Status: tc.status, Err: tc.err}
+			require.NoError(t, s.RegisterSecurityScanner(security.FuncScanner{
+				Desc:   security.Descriptor{ID: "alerts", Name: "Alerts", Kind: platform.SecurityAlertKindDependency, Source: security.SourceProvider},
+				ScanFn: func(context.Context, security.Target) security.ScanResult { return result },
+			}))
+			require.NoError(t, s.syncRepo(t.Context(), repo))
+			result = security.ScanResult{Status: security.StatusOK}
+			if tc.retry {
+				require.Equal(t, []string{repo.Name}, orgRun(t, s))
+			}
+			require.Empty(t, orgRun(t, s))
+		})
+	}
+}
+
+func TestOrgChangesLateIndex(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		edit := time.Now().UTC()
+		server := newMemoryServer(t, orgHandler(t, func(req orgRequest) string {
+			if req.Variables.Query == "" || time.Since(edit) < 10*time.Minute {
+				return ""
+			}
+			_, after, _ := strings.Cut(req.Variables.Query, "updated:>=")
+			since, err := time.Parse(time.RFC3339, strings.Fields(after)[0])
+			if !assert.NoError(t, err) || edit.Before(since) {
+				return ""
+			}
+			return fmt.Sprintf(`{"search":{"issueCount":1,"nodes":[{"updatedAt":%q,"repository":{"databaseId":%d}}]}}`, edit.Format(time.RFC3339), testRepoID("acme", "repo090"))
+		}))
+		s := orgTestRepos(t, 101, server.URL, &mockClient{})
+		time.Sleep(6 * time.Minute)
+		require.Empty(t, orgRun(t, s))
+		time.Sleep(s.interval)
+		require.Equal(t, []string{"repo090"}, orgRun(t, s))
+	})
+}
+
+func TestOrgChangesFastClock(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		edit := time.Now().UTC().Add(-2 * time.Minute)
+		server := newMemoryServer(t, orgHandler(t, func(req orgRequest) string {
+			if req.Variables.Query == "" {
+				return ""
+			}
+			return fmt.Sprintf(`{"search":{"issueCount":1,"nodes":[{"updatedAt":%q,"repository":{"databaseId":%d}}]}}`, edit.Format(time.RFC3339), testRepoID("acme", "repo090"))
+		}))
+		s := orgTestRepos(t, 101, server.URL, &mockClient{})
+		require.NoError(t, s.syncRepo(t.Context(), s.TrackedRepos()[90]))
+		time.Sleep(s.interval)
+		require.Equal(t, []string{"repo090"}, orgRun(t, s))
+	})
 }
 
 func TestOrgChangesBoundarySecond(t *testing.T) {
 	at := time.Now().UTC().Truncate(time.Second).Add(-time.Minute + 500*time.Millisecond)
 	server := orgServer(t, func(req orgRequest) string {
 		if req.Variables.Query != "" {
-			return fmt.Sprintf(`{"search":{"issueCount":1,"nodes":[{"updatedAt":%q,"repository":{"databaseId":%d}}]}}`, at.Add(-time.Minute).Format(time.RFC3339), testRepoID("acme", "repo000"))
+			return fmt.Sprintf(`{"search":{"issueCount":1,"nodes":[{"updatedAt":%q,"repository":{"databaseId":%d}}]}}`, at.Add(-5*time.Minute).Format(time.RFC3339), testRepoID("acme", "repo000"))
 		}
-		return fmt.Sprintf(`{"repositoryOwner":{"repositories":{"nodes":[{"databaseId":%d,"pushedAt":%q}]}}}`, testRepoID("acme", "repo001"), at.Add(-5*time.Minute).Format(time.RFC3339))
+		return fmt.Sprintf(`{"repositoryOwner":{"repositories":{"nodes":[{"databaseId":%d,"pushedAt":%q}]}}}`, testRepoID("acme", "repo001"), at.Add(-time.Hour-5*time.Minute).Format(time.RFC3339))
 	})
 	s := orgTestRepos(t, 101, server.URL, &mockClient{})
 	ctx := t.Context()
@@ -356,18 +439,30 @@ func TestOrgChangesBoundarySecond(t *testing.T) {
 	require.ElementsMatch(t, []string{"repo000", "repo001"}, orgRun(t, s))
 }
 
-func TestOrgChangesGitAccessRetry(t *testing.T) {
-	server := orgServer(t, func(orgRequest) string { return "" })
-	s := orgTestRepos(t, 101, server.URL, &mockClient{})
-	source := failingGitTokenSource{err: ErrMissingWriteIdentity}
-	s.clones = gitclone.New(t.TempDir(), gitclone.HostSources{"github.com": source})
-	repo := s.TrackedRepos()[90]
-	require.NoError(t, s.syncRepo(t.Context(), repo))
-	row, err := s.db.GetRepoByID(t.Context(), repo.RepoID)
-	require.NoError(t, err)
-	require.Empty(t, row.LastSyncError)
-	require.Len(t, s.Status().GitAccess, 1)
-	require.Contains(t, orgRun(t, s), "repo090")
+func TestOrgChangesGitAccessDenied(t *testing.T) {
+	for _, downloaded := range []bool{false, true} {
+		t.Run(fmt.Sprintf("downloaded=%t", downloaded), func(t *testing.T) {
+			server := orgServer(t, func(orgRequest) string { return "" })
+			s := orgTestRepos(t, 101, server.URL, &mockClient{})
+			repo := s.TrackedRepos()[90]
+			root := t.TempDir()
+			if downloaded {
+				f := setupSyncBranchActivityFixture(t, "main")
+				t.Cleanup(f.Syncer.Stop)
+				syncActivityCommitAndPush(t, f.Work, "first", "first", "first", "main")
+				ctx := withCloneRepositoryIdentity(t.Context(), repo)
+				require.NoError(t, gitclone.New(root, nil).EnsureCloneValidated(ctx, "github", "github.com", repo.Owner, repo.Name, f.Remote, nil))
+			}
+			source := failingGitTokenSource{err: ErrMissingWriteIdentity}
+			s.clones = gitclone.New(root, gitclone.HostSources{"github.com": source})
+			require.NoError(t, s.syncRepo(t.Context(), repo))
+			row, err := s.db.GetRepoByID(t.Context(), repo.RepoID)
+			require.NoError(t, err)
+			require.Empty(t, row.LastSyncError)
+			require.Len(t, s.Status().GitAccess, 1)
+			require.Empty(t, orgRun(t, s))
+		})
+	}
 }
 
 func TestOrgChangesPushRetry(t *testing.T) {
@@ -416,7 +511,7 @@ func TestOrgChangesMovedResult(t *testing.T) {
 				return ""
 			}
 			if nextPass {
-				assert.Contains(t, req.Variables.Query, start.Add(-5*time.Minute).Format(time.RFC3339))
+				assert.Contains(t, req.Variables.Query, start.Add(-time.Hour-5*time.Minute).Format(time.RFC3339))
 				return fmt.Sprintf(`{"search":{"issueCount":1,"nodes":[{"updatedAt":%q,"repository":{"databaseId":%d}}]}}`, start.Add(time.Second).Format(time.RFC3339), testRepoID("acme", "repo090"))
 			}
 			more := req.Variables.Cursor == ""

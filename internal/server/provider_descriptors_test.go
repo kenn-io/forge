@@ -438,6 +438,12 @@ func TestDiffDescriptorRoundTripSeedsNodeRepositoryCatalog(t *testing.T) {
 	assert.Equal("repositoryDownloading", problem.Details["reason"])
 	hubServer.bg.Wait()
 	require.EqualValues(1, attempts.Load())
+	_, err = nodeServer.MCPBackend().GetPullDiff(t.Context(), item, true)
+	require.ErrorAs(err, &problem)
+	assert.True(problem.Retryable, problem.Kind)
+	assert.Equal("repositoryDownloading", problem.Details["reason"])
+	hubServer.bg.Wait()
+	require.EqualValues(2, attempts.Load())
 	serverfake.SeedPR(t, hubDB, "acme", "widget", 42, serverfake.WithSeedPRHeadSHA("head-sha"), serverfake.WithSeedPRBaseSHA("base-sha"))
 	require.NoError(hubDB.UpdateRepoProviderObservation(
 		t.Context(), repo.ID, db.RepoProviderMetadata{

@@ -198,7 +198,7 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 		var candidates, fresh []orgCandidate
 		for _, r := range group {
 			row := rows[r.Identity()]
-			if empty[row.ID] && !(repoMatchesAnyIntent(r, priority) && repoMatchesAnyIntent(r, bypass)) {
+			if empty[row.ID] && (!repoMatchesAnyIntent(r, priority) || !repoMatchesAnyIntent(r, bypass)) {
 				fresh = append(fresh, orgCandidate{r, row})
 				continue
 			}

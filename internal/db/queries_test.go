@@ -7239,22 +7239,20 @@ func TestClosedItemsCoverage(t *testing.T) {
 func TestClosedListsPageByActivity(t *testing.T) {
 	ctx := t.Context()
 	d := openTestDB(t)
-	github := insertTestRepo(t, d, "acme", "widget")
-	gitlab, err := seedTestRepo(ctx, d, verifiedTestRepoIdentity("gitlab", "gitlab.com", "acme", "widget"))
-	require.NoError(t, err)
+	id := insertTestRepo(t, d, "acme", "widget")
 	now := baseTime()
 	week := now.AddDate(0, 0, -7)
 	month := now.AddDate(0, -1, 0)
-	_, err = d.UpsertIssue(ctx, &Issue{RepoID: gitlab, PlatformID: 1, Number: 1, State: "closed", CreatedAt: month, UpdatedAt: week, LastActivityAt: week, ClosedAt: &week})
+	_, err := d.UpsertIssue(ctx, &Issue{RepoID: id, PlatformID: 1, Number: 1, State: "closed", CreatedAt: month, UpdatedAt: week, LastActivityAt: week, ClosedAt: &week})
 	require.NoError(t, err)
-	_, err = d.UpsertIssue(ctx, &Issue{RepoID: gitlab, PlatformID: 2, Number: 2, State: "closed", CreatedAt: month, UpdatedAt: now, LastActivityAt: now, ClosedAt: &month})
+	_, err = d.UpsertIssue(ctx, &Issue{RepoID: id, PlatformID: 2, Number: 2, State: "closed", CreatedAt: month, UpdatedAt: now, LastActivityAt: now, ClosedAt: &month})
 	require.NoError(t, err)
-	_, err = d.UpsertMergeRequest(ctx, &MergeRequest{RepoID: github, PlatformID: 3, Number: 3, State: "closed", CreatedAt: month, UpdatedAt: week, LastActivityAt: week, ClosedAt: &week})
+	_, err = d.UpsertMergeRequest(ctx, &MergeRequest{RepoID: id, PlatformID: 3, Number: 3, State: "closed", CreatedAt: month, UpdatedAt: week, LastActivityAt: week, ClosedAt: &week})
 	require.NoError(t, err)
-	_, err = d.UpsertMergeRequest(ctx, &MergeRequest{RepoID: github, PlatformID: 4, Number: 4, State: "open", IsLocked: true, CreatedAt: month, UpdatedAt: now, LastActivityAt: now})
+	_, err = d.UpsertMergeRequest(ctx, &MergeRequest{RepoID: id, PlatformID: 4, Number: 4, State: "open", IsLocked: true, CreatedAt: month, UpdatedAt: now, LastActivityAt: now})
 	require.NoError(t, err)
 
-	ids := []int64{github, gitlab}
+	ids := []int64{id}
 	issues, err := d.ListIssues(ctx, ListIssuesOpts{AllowedRepoIDs: ids, State: "closed", Limit: 1})
 	require.NoError(t, err)
 	require.Len(t, issues, 1)

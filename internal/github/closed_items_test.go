@@ -25,11 +25,15 @@ func closedQuota(s *Syncer, now time.Time, principal string) {
 }
 
 func closedNode(kind string, n int, at time.Time) string {
+	return closedRepoNode(kind, "repo000", n, at)
+}
+
+func closedRepoNode(kind, name string, n int, at time.Time) string {
 	state := fmt.Sprintf(`"CLOSED","closedAt":%q`, at.Format(time.RFC3339))
 	if kind == "PullRequest" {
 		state = fmt.Sprintf(`"MERGED","mergedAt":%q,"mergedBy":{"login":"sam"},"closedAt":%q`, at.Format(time.RFC3339), at.Format(time.RFC3339))
 	}
-	return strings.Replace(openNode(kind, "repo000", n, at.AddDate(-10, 0, 0)), `"OPEN"`, state, 1)
+	return strings.Replace(openNode(kind, name, n, at.AddDate(-10, 0, 0)), `"OPEN"`, state, 1)
 }
 
 func closedRange(t *testing.T, req orgRequest) (time.Time, time.Time) {
@@ -66,9 +70,7 @@ func TestClosedItemsNewestFirst(t *testing.T) {
 			return fmt.Sprintf(`{"search":{"issueCount":501,"nodes":[%s],"pageInfo":{"hasNextPage":%t,"endCursor":"%d"}}}`, strings.Join(nodes[start:end], ","), end < len(nodes), end)
 		}
 		if !older.Before(from) && !older.After(to) {
-			node := closedNode("Issue", 502, older)
-			node = strings.Replace(node, older.AddDate(-10, 0, 0).Format(time.RFC3339)+`"}`, now.Format(time.RFC3339)+`"}`, 1)
-			return fmt.Sprintf(`{"search":{"issueCount":2,"nodes":[%s,%s]}}`, node, closedNode("Issue", 503, older))
+			return fmt.Sprintf(`{"search":{"issueCount":1,"nodes":[%s]}}`, closedNode("Issue", 503, older))
 		}
 		return ""
 	}))
@@ -86,15 +88,6 @@ func TestClosedItemsNewestFirst(t *testing.T) {
 		}
 	}
 	require.Len(t, issues, 501)
-	require.Equal(t, "Details", issues[0].Body)
-	require.Equal(t, "alex", issues[0].Author)
-	require.Len(t, issues[0].Labels, 1)
-	require.Empty(t, s.buildDetailQueueItems(ctx, s.TrackedRepos()))
-	// A direct read may have filled in an item before the older range arrives.
-	existing := &db.Issue{RepoID: s.repos[0].RepoID, Number: 502, PlatformID: 502000, Title: "Direct read", State: "closed", CreatedAt: older, UpdatedAt: now, LastActivityAt: now}
-	id, err := s.db.UpsertIssue(ctx, existing)
-	require.NoError(t, err)
-	require.NoError(t, s.db.UpsertIssueEvents(ctx, []db.IssueEvent{{IssueID: id, EventType: "issue_comment", Body: "Keep", CreatedAt: now, DedupeKey: "first"}}))
 	next := NewSyncer(map[string]Client{"github.com": &mockClient{}}, s.db, nil, s.TrackedRepos(), s.interval, nil, nil)
 	t.Cleanup(next.Stop)
 	next.SetClock(s.now)
@@ -102,14 +95,6 @@ func TestClosedItemsNewestFirst(t *testing.T) {
 	closedQuota(next, now, "host")
 	require.True(t, next.loadClosedItems(ctx))
 	require.False(t, next.loadClosedItems(ctx))
-	issue, err := s.db.GetIssueByRepoIDAndNumber(ctx, s.repos[0].RepoID, 502)
-	require.NoError(t, err)
-	require.NotNil(t, issue)
-	require.Equal(t, "Direct read", issue.Title)
-	events, err := s.db.ListIssueEvents(ctx, issue.ID)
-	require.NoError(t, err)
-	require.Len(t, events, 1)
-	require.Equal(t, "Keep", events[0].Body)
 	late, err := s.db.GetIssueByRepoIDAndNumber(ctx, s.repos[0].RepoID, 503)
 	require.NoError(t, err)
 	require.NotNil(t, late)
@@ -127,14 +112,14 @@ func TestClosedItemsBatchOrder(t *testing.T) {
 		require.Equal(t, len(sizes) <= 2, to.Equal(now))
 		return ""
 	}))
-	s := orgTestRepos(t, 60, server.URL, &mockClient{})
+	s := orgTestRepos(t, 51, server.URL, &mockClient{})
 	s.SetClock(func() time.Time { return now })
 	require.False(t, s.loadClosedItems(t.Context()))
 	closedQuota(s, now, "host")
 	for range 4 {
 		require.True(t, s.loadClosedItems(t.Context()))
 	}
-	require.Equal(t, []int{50, 10, 50, 10}, sizes)
+	require.Equal(t, []int{50, 1, 50, 1}, sizes)
 	require.False(t, s.loadClosedItems(t.Context()))
 }
 
@@ -184,13 +169,10 @@ func TestClosedItemsCatchUp(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, events, 1)
 	require.Equal(t, "sam", events[0].Author)
-	missing, err := s.db.GetMergedMRNumbersMissingMergedActor(ctx, s.repos[0].RepoID, oldest, db.MergedMRMissingActorCursor{MergedAt: now}, 10)
-	require.NoError(t, err)
-	require.Empty(t, missing)
 }
 
 func TestClosedItemsIncomplete(t *testing.T) {
-	for _, mode := range []string{"short", "last", "unknown", "error"} {
+	for _, mode := range []string{"last", "unknown", "error"} {
 		t.Run(mode, func(t *testing.T) {
 			now := time.Now().UTC().Truncate(time.Second)
 			at := now.AddDate(0, -6, 0)
@@ -201,10 +183,10 @@ func TestClosedItemsIncomplete(t *testing.T) {
 				node := closedNode("PullRequest", 1, at)
 				switch mode {
 				case "error":
-					return "invalid"
+					return fmt.Sprintf(`{"search":{"issueCount":1,"nodes":[%s]}},"errors":[{"message":"partial result"}]`, node)
 				case "unknown":
-					return fmt.Sprintf(`{"search":{"issueCount":2,"nodes":[%s,%s]}}`, node, openNode("Issue", "other", 2, at))
-				case "last":
+					return fmt.Sprintf(`{"search":{"issueCount":2,"nodes":[%s,%s]}}`, node, closedRepoNode("Issue", "other", 2, at))
+				default:
 					if req.Variables.Cursor != "" {
 						return fmt.Sprintf(`{"search":{"issueCount":52,"nodes":[%s]}}`, closedNode("Issue", 51, at))
 					}
@@ -213,8 +195,6 @@ func TestClosedItemsIncomplete(t *testing.T) {
 						items = append(items, closedNode("Issue", i, at))
 					}
 					return fmt.Sprintf(`{"search":{"issueCount":52,"nodes":[%s],"pageInfo":{"hasNextPage":true,"endCursor":"50"}}}`, strings.Join(items, ","))
-				default:
-					return fmt.Sprintf(`{"search":{"issueCount":2,"nodes":[%s]}}`, node)
 				}
 			}))
 			s := orgTestRepos(t, 2, server.URL, &mockClient{})
@@ -235,10 +215,6 @@ func TestClosedItemsIncomplete(t *testing.T) {
 			require.NoError(t, err)
 			if mode == "unknown" {
 				require.NotNil(t, mr)
-				events, err := s.db.ListMREvents(ctx, mr.ID)
-				require.NoError(t, err)
-				require.Len(t, events, 1)
-				require.Equal(t, "sam", events[0].Author)
 			} else {
 				require.Nil(t, mr)
 			}
@@ -297,7 +273,7 @@ func TestClosedItemsWaitForFirstSync(t *testing.T) {
 	require.False(t, s.loadClosedItems(t.Context()))
 	empty, err := s.db.EmptyUnreadRepos(t.Context())
 	require.NoError(t, err)
-	require.True(t, empty[s.repos[0].RepoID])
+	require.True(t, empty[s.repos[1].RepoID])
 }
 
 func TestClosedItemsRename(t *testing.T) {

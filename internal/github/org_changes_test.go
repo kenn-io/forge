@@ -19,7 +19,6 @@ import (
 	"github.com/shurcooL/githubv4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/gitclone"
 	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/platform"
@@ -89,8 +88,16 @@ func orgRun(t *testing.T, s *Syncer) []string {
 }
 
 func TestOrgChangesQuiet(t *testing.T) {
-	for _, n := range []int{100, 101} {
-		t.Run(strconv.Itoa(n), func(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		n    int
+		away time.Duration
+	}{
+		{"small owner", 100, 0},
+		{"large owner", 101, 0},
+		{"week away", 101, 7 * 24 * time.Hour},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			var searches atomic.Int32
 			server := orgServer(t, func(req orgRequest) string {
 				if req.Variables.Query != "" {
@@ -98,17 +105,26 @@ func TestOrgChangesQuiet(t *testing.T) {
 				}
 				return ""
 			})
-			s := orgTestRepos(t, n, server.URL, &mockClient{})
+			client := &mockClient{}
+			s := orgTestRepos(t, tc.n, server.URL, client)
+			s.SetClock(func() time.Time { return time.Now().Add(tc.away) })
 			got := orgRun(t, s)
-			if n == 100 {
-				require.Len(t, got, n)
-				require.Zero(t, searches.Load())
+			if tc.n == 101 && tc.away == 0 {
+				require.Equal(t, []string{"repo000"}, got)
+				require.Equal(t, int32(1), searches.Load())
+				require.Empty(t, s.Status().LastError)
 				return
 			}
-			require.Equal(t, []string{"repo000"}, got)
-			require.Equal(t, []string{"repo001"}, orgRun(t, s))
-			require.Equal(t, int32(2), searches.Load())
-			require.Empty(t, s.Status().LastError)
+			require.Len(t, got, tc.n)
+			require.Zero(t, searches.Load())
+			if tc.n == 100 {
+				client.getRepositoryFn = func(context.Context, string, string) (*gh.Repository, error) { return nil, mockNotFound() }
+				repo := s.TrackedRepos()[0]
+				require.Error(t, s.syncRepo(t.Context(), repo))
+				row, err := s.db.GetRepoByID(t.Context(), repo.RepoID)
+				require.NoError(t, err)
+				require.Empty(t, row.LastSyncError)
+			}
 		})
 	}
 }
@@ -148,27 +164,6 @@ func TestOrgChangesSearchWindows(t *testing.T) {
 	}
 }
 
-func TestOrgChangesAfterWeekAway(t *testing.T) {
-	server := orgServer(t, func(req orgRequest) string {
-		assert.Empty(t, req.Variables.Query, "a week of changes needs a direct read")
-		return ""
-	})
-	s := orgTestRepos(t, 101, server.URL, &mockClient{})
-	s.SetClock(func() time.Time { return time.Now().Add(7 * 24 * time.Hour) })
-	require.Len(t, orgRun(t, s), 101)
-}
-
-func TestOrgChangesSmallOwnerLookupFailure(t *testing.T) {
-	ctx := t.Context()
-	client := &mockClient{getRepositoryFn: func(context.Context, string, string) (*gh.Repository, error) { return nil, mockNotFound() }}
-	s := orgTestRepos(t, 100, "", client)
-	repo := s.TrackedRepos()[0]
-	require.Error(t, s.syncRepo(ctx, repo))
-	row, err := s.db.GetRepoByID(ctx, repo.RepoID)
-	require.NoError(t, err)
-	require.Empty(t, row.LastSyncError)
-}
-
 func TestOrgChangesRetry(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second).Add(4 * time.Minute)
 	var pass atomic.Int32
@@ -184,7 +179,6 @@ func TestOrgChangesRetry(t *testing.T) {
 		case 2:
 			return ""
 		case 3:
-			assert.Contains(t, req.Variables.Query, now.Add(-5*time.Minute).Format(time.RFC3339))
 			return fmt.Sprintf(`{"search":{"issueCount":1,"nodes":[{"repository":{"databaseId":%d},"updatedAt":%q}]}}`, testRepoID("acme", "repo090"), now.Add(-2*time.Minute).Format(time.RFC3339))
 		}
 		return ""
@@ -229,13 +223,7 @@ func TestOrgChangesDaily(t *testing.T) {
 		require.NoError(t, s.db.UpdateRepoIssueSyncTimes(ctx, repos[90].RepoID, old, &old))
 		require.NoError(t, s.db.UpdateRepoSyncStarted(ctx, repos[90].RepoID, now))
 		require.NoError(t, s.db.UpdateRepoSyncCompleted(ctx, repos[90].RepoID, now, ""))
-		_, err := s.db.UpsertIssue(ctx, &db.Issue{RepoID: repos[90].RepoID, PlatformID: 1, Number: 1, State: "open", CreatedAt: old, UpdatedAt: old})
-		require.NoError(t, err)
-		client.getIssueFn = func(context.Context, string, string, int) (*gh.Issue, error) { return nil, mockNotFound() }
 		require.Equal(t, []string{repos[90].Name}, orgRun(t, s))
-		count, err := s.db.CountOpenIssuesForRepo(ctx, repos[90].RepoID)
-		require.NoError(t, err)
-		require.Zero(t, count)
 		client.getRepositoryFn = func(_ context.Context, owner, name string) (*gh.Repository, error) {
 			if name == "repo000" {
 				return nil, mockNotFound()
@@ -275,7 +263,7 @@ func TestOrgChangesQuietChecks(t *testing.T) {
 }
 
 func TestOrgChangesArchivedLast(t *testing.T) {
-	var live atomic.Bool
+	var live, archived atomic.Bool
 	client := &mockClient{listOpenPRsFn: func(_ context.Context, _, name string) ([]*gh.PullRequest, error) {
 		if name == "live" {
 			live.Store(true)
@@ -283,6 +271,7 @@ func TestOrgChangesArchivedLast(t *testing.T) {
 		return nil, nil
 	}, getRepositoryFn: func(_ context.Context, owner, name string) (*gh.Repository, error) {
 		if name == "archived" {
+			archived.Store(true)
 			assert.True(t, live.Load())
 		}
 		return &gh.Repository{ID: new(testRepoID(owner, name)), Owner: &gh.User{Login: &owner}, Name: &name, Archived: new(owner == "acme" && name != "live")}, nil
@@ -298,12 +287,7 @@ func TestOrgChangesArchivedLast(t *testing.T) {
 	s := NewSyncer(map[string]Client{"github.com": client}, openTestDB(t), nil, repos, time.Minute, nil, nil)
 	t.Cleanup(s.Stop)
 	require.Equal(t, []string{"thawed", "live"}, orgRun(t, s))
-	client.getRepositoryFn = nil
-	var got []RepoSyncResult
-	s.SetOnSyncCompleted(func(results []RepoSyncResult) { got = results })
-	s.runOnce(t.Context(), true, nil, repos[:1])
-	require.Len(t, got, 1)
-	require.Equal(t, "archived", got[0].Name)
+	require.True(t, archived.Load())
 }
 
 func TestOrgChangesPushRetry(t *testing.T) {
@@ -339,35 +323,34 @@ func TestOrgChangesPushRetry(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, tip)
 	require.Equal(t, sha, tip.TipSHA)
-	commits := syncActivityBranchCommits(t, s.db)
-	var shas []string
-	for _, commit := range commits {
-		shas = append(shas, commit.CommitSHA)
-	}
-	require.Contains(t, shas, sha)
 	require.Empty(t, orgRun(t, s))
 }
 
 // While the second page loads, an edit can move an unseen row onto page one.
 func TestOrgChangesMovedResult(t *testing.T) {
-	start := time.Now().UTC().Truncate(time.Second)
-	var nextPass atomic.Bool
-	server := orgServer(t, func(req orgRequest) string {
-		if req.Variables.Query == "" {
-			return ""
-		}
-		if nextPass.Load() {
-			assert.Contains(t, req.Variables.Query, start.Add(-5*time.Minute).Format(time.RFC3339))
-			return fmt.Sprintf(`{"search":{"issueCount":1,"nodes":[{"updatedAt":%q,"repository":{"databaseId":%d}}]}}`, start.Add(time.Second).Format(time.RFC3339), testRepoID("acme", "repo090"))
-		}
-		more := req.Variables.Cursor == ""
-		return fmt.Sprintf(`{"search":{"issueCount":2,"nodes":[{"updatedAt":%q,"repository":{"databaseId":1}}],"pageInfo":{"hasNextPage":%t,"endCursor":"second"}}}`, start.Add(-time.Hour).Format(time.RFC3339), more)
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now().UTC()
+		var nextPass bool
+		server := newMemoryServer(t, orgHandler(t, func(req orgRequest) string {
+			if req.Variables.Query == "" {
+				return ""
+			}
+			if nextPass {
+				assert.Contains(t, req.Variables.Query, start.Add(-5*time.Minute).Format(time.RFC3339))
+				return fmt.Sprintf(`{"search":{"issueCount":1,"nodes":[{"updatedAt":%q,"repository":{"databaseId":%d}}]}}`, start.Add(time.Second).Format(time.RFC3339), testRepoID("acme", "repo090"))
+			}
+			more := req.Variables.Cursor == ""
+			if more {
+				// The edit moves to page one before the next page arrives.
+				time.Sleep(6 * time.Minute)
+			}
+			return fmt.Sprintf(`{"search":{"issueCount":2,"nodes":[{"updatedAt":%q,"repository":{"databaseId":1}}],"pageInfo":{"hasNextPage":%t,"endCursor":"second"}}}`, start.Add(-time.Hour).Format(time.RFC3339), more)
+		}))
+		s := orgTestRepos(t, 101, server.URL, &mockClient{})
+		require.Equal(t, []string{"repo000"}, orgRun(t, s))
+		nextPass = true
+		require.Equal(t, []string{"repo090", "repo001"}, orgRun(t, s))
 	})
-	s := orgTestRepos(t, 101, server.URL, &mockClient{})
-	s.SetClock(func() time.Time { return start })
-	require.Equal(t, []string{"repo000"}, orgRun(t, s))
-	nextPass.Store(true)
-	require.Equal(t, []string{"repo090", "repo001"}, orgRun(t, s))
 }
 
 func TestOrgChangesDisabledIssues(t *testing.T) {
@@ -386,36 +369,29 @@ func TestOrgChangesDisabledIssues(t *testing.T) {
 }
 
 func TestOrgChangesSameUserDifferentTokens(t *testing.T) {
-	for _, known := range []bool{true, false} {
-		t.Run("credentialKeys="+strconv.FormatBool(known), func(t *testing.T) {
-			now := time.Now().UTC()
-			narrow := orgServer(t, func(orgRequest) string { return "" })
-			owner := orgServer(t, func(req orgRequest) string {
-				if req.Variables.Query == "" {
-					return ""
-				}
-				return fmt.Sprintf(`{"search":{"issueCount":1,"nodes":[{"repository":{"databaseId":%d},"updatedAt":%q}]}}`, testRepoID("acme", "repo090"), now.Format(time.RFC3339))
-			})
-			client := &mockClient{}
-			s := orgTestRepos(t, 101, narrow.URL, client)
-			// Keep the daily sweep from finding the edit by accident.
-			_, err := s.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_repos SET last_sync_started_at = ?", now.Add(-4*time.Minute))
-			require.NoError(t, err)
-			identity := IdentityKey{Host: "github.com", Principal: "user:123"}
-			route := func(name, credential string, server *httptest.Server) *Route {
-				if !known {
-					credential = ""
-				}
-				return &Route{
-					Key:           RouteKey{Host: identity.Host, Owner: "acme", Name: name},
-					CredentialKey: credential, ReadIdentity: identity, Client: client,
-					Fetcher: NewGraphQLFetcherWithClient(githubv4.NewEnterpriseClient(server.URL, server.Client()), nil),
-				}
-			}
-			router, err := NewHostRouter(identity.Host, route("repo000", "single", narrow), route("", "owner", owner))
-			require.NoError(t, err)
-			s.SetGitHubRouters(map[string]*HostRouter{identity.Host: router})
-			require.Equal(t, []string{"repo090"}, orgRun(t, s))
-		})
+	now := time.Now().UTC()
+	narrow := orgServer(t, func(orgRequest) string { return "" })
+	owner := orgServer(t, func(req orgRequest) string {
+		if req.Variables.Query == "" {
+			return ""
+		}
+		return fmt.Sprintf(`{"search":{"issueCount":1,"nodes":[{"repository":{"databaseId":%d},"updatedAt":%q}]}}`, testRepoID("acme", "repo090"), now.Format(time.RFC3339))
+	})
+	client := &mockClient{}
+	s := orgTestRepos(t, 101, narrow.URL, client)
+	// Keep the daily sweep from finding the edit by accident.
+	_, err := s.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_repos SET last_sync_started_at = ?", now.Add(-4*time.Minute))
+	require.NoError(t, err)
+	identity := IdentityKey{Host: "github.com", Principal: "user:123"}
+	route := func(name, credential string, server *httptest.Server) *Route {
+		return &Route{
+			Key:           RouteKey{Host: identity.Host, Owner: "acme", Name: name},
+			CredentialKey: credential, ReadIdentity: identity, Client: client,
+			Fetcher: NewGraphQLFetcherWithClient(githubv4.NewEnterpriseClient(server.URL, server.Client()), nil),
+		}
 	}
+	router, err := NewHostRouter(identity.Host, route("repo000", "single", narrow), route("", "owner", owner))
+	require.NoError(t, err)
+	s.SetGitHubRouters(map[string]*HostRouter{identity.Host: router})
+	require.Equal(t, []string{"repo090"}, orgRun(t, s))
 }

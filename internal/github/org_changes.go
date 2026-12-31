@@ -160,7 +160,6 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 		githubOwner
 		bucket     string
 		credential string
-		route      RouteKey
 	}
 	groups := make(map[groupKey][]RepoRef)
 	for _, r := range repos {
@@ -179,9 +178,6 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 				continue
 			}
 			key.credential = route.CredentialKey
-			if key.credential == "" {
-				key.route = route.Key
-			}
 		}
 		groups[key] = append(groups[key], r)
 	}

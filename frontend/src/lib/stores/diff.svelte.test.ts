@@ -254,8 +254,8 @@ describe("createDiffStore loadDiff", () => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       if (cloning) {
         return Response.json(
-          { code: "notFound", detail: "not available", details: { reason: "repositoryDownloading" } },
-          { status: 404 },
+          { code: "serviceUnavailable", detail: "not available", details: { reason: "repositoryDownloading" } },
+          { status: 503 },
         );
       }
       if (url.includes("/commits")) return Response.json({ commits: [] });

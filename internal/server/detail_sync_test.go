@@ -47,6 +47,11 @@ func TestDeferredPullDetail(t *testing.T) {
 	resp := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/pulls/gh/acme/widget/1", nil)
 	require.Equal(t, http.StatusOK, resp.Code)
 	require.NotContains(t, resp.Body.String(), "Diff data is unavailable")
+	for _, query := range []string{"commit=a&from=b", "commit=a&to=b", "from=b", "to=c"} {
+		resp := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/pulls/gh/acme/widget/1/diff?"+query, nil)
+		assert.Equal(t, http.StatusBadRequest, resp.Code, query)
+		assert.Contains(t, resp.Body.String(), "invalid scope")
+	}
 }
 
 func TestSummaryDownloadsUseOneCatalogSnapshot(t *testing.T) {
@@ -156,10 +161,10 @@ func TestPullDownloadRetries(t *testing.T) {
 				_, err := srv.activityapi.EnqueuePRSync(ctx, &itemapi.RepoNumberInput{Provider: "github", Owner: "acme", Name: "widget", Number: 1})
 				require.NoError(t, err)
 			}
-			reason := func(endpoint string) any {
+			reason := func(endpoint string, status int) any {
 				t.Helper()
 				resp := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/pulls/gh/acme/widget/1/"+endpoint, nil)
-				require.Equal(t, http.StatusNotFound, resp.Code, resp.Body.String())
+				require.Equal(t, status, resp.Code, resp.Body.String())
 				var problem httpapi.ProblemError
 				require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &problem))
 				return problem.Details["reason"]
@@ -170,10 +175,13 @@ func TestPullDownloadRetries(t *testing.T) {
 			}
 			if tc.mcp {
 				_, err := srv.MCPBackend().GetPullDiff(ctx, item, false)
-				require.Error(t, err)
+				var problem *mcpserver.Error
+				require.ErrorAs(t, err, &problem)
+				require.True(t, problem.Retryable, problem.Kind)
+				require.Equal(t, "repositoryDownloading", problem.Details["reason"])
 			}
 			for _, endpoint := range []string{"diff", "files", "commits"} {
-				require.Equal(t, "repositoryDownloading", reason(endpoint))
+				require.Equal(t, "repositoryDownloading", reason(endpoint, http.StatusServiceUnavailable))
 			}
 			if !tc.pageFirst && !tc.mcp {
 				page()
@@ -185,7 +193,7 @@ func TestPullDownloadRetries(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("no notification after provider failure")
 			}
-			require.Nil(t, reason("diff"))
+			require.Nil(t, reason("diff", http.StatusNotFound))
 			srv.bg.Wait()
 			require.EqualValues(t, 1, calls.Load())
 			if tc.mcp {

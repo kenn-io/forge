@@ -10,7 +10,6 @@ import (
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/mcpserver"
 	"go.kenn.io/forge/internal/providerplane"
-	"go.kenn.io/forge/internal/server/activityapi"
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/server/issueapi"
 	"go.kenn.io/forge/internal/server/itemapi"
@@ -418,7 +417,7 @@ func (b mcpBackend) GetPullDiff(
 	}
 	item = mcpapi.ItemAtResolvedRoute(item, resolved.Repo)
 	identity := mcpapi.PullServiceIdentity(item)
-	ctx = activityapi.WithPullDownloadRetry(ctx)
+	ctx = pullapi.WithPullDownloadRetry(ctx)
 	if includePatches {
 		result, shas, err := pulls.GetDiffService(ctx, identity, pullapi.DiffQuery{})
 		if err != nil {

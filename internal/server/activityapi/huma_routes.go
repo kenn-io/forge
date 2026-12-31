@@ -619,18 +619,11 @@ func (s *Handlers) EnqueuePRSync(ctx context.Context, input *itemapi.RepoNumberI
 	return &itemapi.AcceptedOutput{Status: http.StatusAccepted}, nil
 }
 
-type retryPullDownloadKey struct{}
-
-// WithPullDownloadRetry lets an explicit MCP read retry a failed download.
-func WithPullDownloadRetry(ctx context.Context) context.Context {
-	return context.WithValue(ctx, retryPullDownloadKey{}, true)
-}
-
 func (s *Handlers) StartPullDownload(ctx context.Context, repo db.Repo, number int) bool {
 	if _, ok := (*s.Syncer).DownloadOnUse(repo); !ok {
 		return false
 	}
-	retry, _ := ctx.Value(retryPullDownloadKey{}).(bool)
+	retry := pullapi.PullDownloadRetry(ctx)
 	return s.enqueuePullSync(repo, number, !retry, true)
 }
 

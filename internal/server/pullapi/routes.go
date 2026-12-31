@@ -2669,10 +2669,7 @@ func pullClonePreparationProblem(
 // repository's first sync lists its pull requests before its clone finishes.
 func (s *Handler) pullDiffUnavailable(ctx context.Context, repo *db.Repo, number int, detail string) error {
 	if (s.startPullDownload != nil && s.startPullDownload(ctx, *repo, number)) || (repo.LastSyncStartedAt != nil && repo.LastSyncCompletedAt == nil) {
-		return httpapi.NotFound(
-			httpapi.CodeNotFound, detail,
-			map[string]any{"reason": "repositoryDownloading"},
-		)
+		return httpapi.RepositoryDownloading(detail)
 	}
 	return httpapi.NotFound(httpapi.CodeNotFound, detail, nil)
 }
@@ -2755,6 +2752,10 @@ func (s *Handler) resolveDiffRange(
 	ctx context.Context,
 	input *getDiffInput,
 ) (*resolvedDiffRange, error) {
+	hasCommit, hasFrom, hasTo := input.Commit != "", input.From != "", input.To != ""
+	if hasFrom != hasTo || (hasCommit && (hasFrom || hasTo)) {
+		return nil, httpapi.Validation("query", "invalid scope: use 'commit' alone or 'from'+'to' together")
+	}
 	resolved, err := s.resolvePullCloneSnapshot(ctx, ItemIdentity{
 		Provider: input.Provider, PlatformHost: input.PlatformHost,
 		Owner: input.Owner, Name: input.Name, Number: input.Number,
@@ -2772,15 +2773,8 @@ func (s *Handler) resolveDiffRange(
 	diffFrom := shas.MergeBaseSHA
 	diffTo := shas.DiffHeadSHA
 
-	hasCommit := input.Commit != ""
-	hasFrom := input.From != ""
-	hasTo := input.To != ""
-
 	switch {
-	case !hasCommit && !hasFrom && !hasTo:
-		// Default: full PR diff. diffFrom/diffTo already set.
-
-	case hasCommit && !hasFrom && !hasTo:
+	case hasCommit:
 		if _, err := s.validateSHAs(
 			ctx, string(repoProviderKind(*repo)), host, input, shas, input.Commit,
 		); err != nil {
@@ -2795,7 +2789,7 @@ func (s *Handler) resolveDiffRange(
 		diffFrom = parent
 		diffTo = input.Commit
 
-	case !hasCommit && hasFrom && hasTo:
+	case hasFrom:
 		indexMap, err := s.validateSHAs(
 			ctx, string(repoProviderKind(*repo)), host, input, shas,
 			input.From, input.To,
@@ -2815,9 +2809,6 @@ func (s *Handler) resolveDiffRange(
 		}
 		diffFrom = parent
 		diffTo = input.To
-
-	default:
-		return nil, httpapi.Validation("query", "invalid scope: use 'commit' alone or 'from'+'to' together")
 	}
 
 	return &resolvedDiffRange{

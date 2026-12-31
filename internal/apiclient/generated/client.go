@@ -73316,9 +73316,10 @@ type FederationActivitySubjectIdentity struct {
 
 type FederationDiffDescriptorRequest struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema     *string         `json:"$schema,omitempty"`
-	PullNumber int64           `json:"pull_number"`
-	Repository RepositoryRoute `json:"repository"`
+	Schema        *string         `json:"$schema,omitempty"`
+	PullNumber    int64           `json:"pull_number"`
+	Repository    RepositoryRoute `json:"repository"`
+	RetryDownload *bool           `json:"retry_download,omitempty"`
 }
 
 type FederationIdentityOutputBody struct {

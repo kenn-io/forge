@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/federationauth"
 	"go.kenn.io/forge/internal/gitclone"
+	"go.kenn.io/forge/internal/mcpserver"
 	"go.kenn.io/forge/internal/providerplane"
 	"go.kenn.io/forge/internal/server/authapi"
 	"go.kenn.io/forge/internal/server/httpapi"
@@ -359,11 +361,15 @@ func TestDiffDescriptorRoundTripSeedsNodeRepositoryCatalog(t *testing.T) {
 	require.NoError(err)
 	require.NotNil(repo)
 	id := testutil.FixtureRepoID("acme", "widget")
+	var attempts atomic.Int32
 	mock := &serverfake.MockGH{
 		GetRepositoryFn: func(context.Context, string, string) (*gh.Repository, error) {
 			return &gh.Repository{ID: &id, Name: new("widget"), Owner: &gh.User{Login: new("acme")}, CloneURL: &remote, DefaultBranch: new("main")}, nil
 		},
 		GetPullRequestFn: func(context.Context, string, string, int) (*gh.PullRequest, error) {
+			if attempts.Add(1) == 1 {
+				return nil, errors.New("provider offline")
+			}
 			when := gh.Timestamp{Time: time.Now().UTC().Add(time.Minute)}
 			return &gh.PullRequest{ID: new(int64(42000)), Number: new(42), Title: new("Change"), State: new("open"), CreatedAt: &when, UpdatedAt: &when, Head: &gh.PullRequestBranch{SHA: &head, Ref: new("feature")}, Base: &gh.PullRequestBranch{SHA: &base, Ref: new("main")}}, nil
 		},
@@ -412,7 +418,12 @@ func TestDiffDescriptorRoundTripSeedsNodeRepositoryCatalog(t *testing.T) {
 			NodeID: proxyTestHubID, BaseURL: hub.URL,
 		},
 	}}
+	_, err = reposeed.Seed(t.Context(), nodeDB, serverfake.VerifiedGitHubRepoIdentity("github.com", "acme", "widget"))
+	require.NoError(err)
+	nodeClones := gitclone.New(t.TempDir(), nil)
+	t.Cleanup(nodeClones.Wait)
 	nodeServer := New(nodeDB, nil, nil, "/", nodeConfig, ServerOptions{
+		Clones:                             nodeClones,
 		FederationSpokeID:                  proxyTestNodeID,
 		FederationSpokeActive:              true,
 		FederationCredentials:              spokeCredentials,
@@ -421,11 +432,16 @@ func TestDiffDescriptorRoundTripSeedsNodeRepositoryCatalog(t *testing.T) {
 	})
 	t.Cleanup(func() { serverfake.GracefulShutdown(t, nodeServer) })
 
-	_, err = nodeServer.providerSource.GetDiffDescriptor(t.Context(), pullapi.ItemIdentity{Provider: "github", PlatformHost: "github.com", Owner: "acme", Name: "widget", Number: 42})
-	var problem *httpapi.ProblemError
-	require.ErrorAs(err, &problem)
-	require.Equal("repositoryDownloading", problem.Details["reason"])
-	hubServer.bg.Wait()
+	item := mcpserver.ItemIdentity{Type: "pr", Provider: "github", PlatformHost: "github.com", RepoKey: repo.Key, Owner: "acme", Name: "widget", Number: 42}
+	for _, patches := range []bool{false, true} {
+		_, err = nodeServer.MCPBackend().GetPullDiff(t.Context(), item, patches)
+		var problem *mcpserver.Error
+		require.ErrorAs(err, &problem)
+		assert.True(problem.Retryable, problem.Kind)
+		assert.Equal("repositoryDownloading", problem.Details["reason"])
+		hubServer.bg.Wait()
+	}
+	require.EqualValues(2, attempts.Load())
 	// Descriptors require a network URL, while the hub cloned a local test remote.
 	require.NoError(hubDB.UpdateRepoProviderObservation(
 		t.Context(), repo.ID, db.RepoProviderMetadata{

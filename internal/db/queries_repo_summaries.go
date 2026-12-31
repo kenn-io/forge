@@ -181,6 +181,15 @@ func (d *DB) UpsertRepoOverview(
 	repoID int64,
 	overview RepoOverview,
 ) error {
+	return d.writeRepoOverview(ctx, repoID, overview, true)
+}
+
+// A concurrent full read owns the overview if it finished before the batch.
+func (d *DB) SeedRepoRelease(ctx context.Context, repoID int64, release RepoRelease) error {
+	return d.writeRepoOverview(ctx, repoID, RepoOverview{LatestRelease: &release, Releases: []RepoRelease{release}}, false)
+}
+
+func (d *DB) writeRepoOverview(ctx context.Context, repoID int64, overview RepoOverview, replace bool) error {
 	timeline := make([]repoCommitTimelineJSON, 0, len(overview.CommitTimeline))
 	for _, point := range overview.CommitTimeline {
 		timeline = append(timeline, repoCommitTimelineJSON{
@@ -271,7 +280,7 @@ func (d *DB) UpsertRepoOverview(
 		        THEN forge_repo_overviews.timeline_updated_at
 		        ELSE excluded.timeline_updated_at
 		    END,
-		    updated_at = excluded.updated_at`,
+		    updated_at = excluded.updated_at WHERE ?`,
 		repoID,
 		tagName,
 		releaseName,
@@ -283,7 +292,7 @@ func (d *DB) UpsertRepoOverview(
 		string(timelineJSON),
 		string(releasesJSON),
 		nullableTime(overview.TimelineUpdatedAt),
-		time.Now().UTC(),
+		time.Now().UTC(), replace,
 	)
 	if err != nil {
 		return fmt.Errorf("upsert repo overview: %w", err)

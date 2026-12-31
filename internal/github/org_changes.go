@@ -359,7 +359,7 @@ func (s *Syncer) checkRepos(ctx context.Context, g *GraphQLFetcher, candidates [
 		var mu sync.Mutex
 		for batch := range slices.Chunk(group, batchSize) {
 			reads.Go(func() error {
-				checked, changed, failed := g.checkRepoBatch(ctx, batch, refs)
+				checked, changed, failed := s.checkRepoBatch(ctx, g, batch, refs)
 				mu.Lock()
 				for _, id := range changed {
 					owed[id] = true
@@ -375,14 +375,27 @@ func (s *Syncer) checkRepos(ctx context.Context, g *GraphQLFetcher, candidates [
 	return owed, nil
 }
 
-func (g *GraphQLFetcher) checkRepoBatch(ctx context.Context, batch []db.RepoCheck, refs map[int64]RepoRef) (checked, changed, failed []int64) {
+type repoCheckCount struct {
+	Total int `json:"totalCount"`
+}
+
+type repoCheckAnswer struct {
+	ID       int64            `json:"databaseId"`
+	Name     string           `json:"nameWithOwner"`
+	Archived bool             `json:"isArchived"`
+	Issues   *repoCheckCount  `json:"issues"`
+	PRs      *repoCheckCount  `json:"pullRequests"`
+	Release  platform.Release `json:"latestRelease"`
+}
+
+func (s *Syncer) checkRepoBatch(ctx context.Context, g *GraphQLFetcher, batch []db.RepoCheck, refs map[int64]RepoRef) (checked, changed, failed []int64) {
 	owner := refs[batch[0].ID].Owner
 	var query strings.Builder
 	query.WriteString("query {")
 	for _, row := range batch {
 		fmt.Fprintf(&query, "r%d:repository(owner:%q,name:%q){...summary} ", row.ID, owner, refs[row.ID].Name)
 	}
-	query.WriteString("} fragment summary on Repository {databaseId nameWithOwner isArchived issues(states:OPEN){totalCount} pullRequests(states:OPEN){totalCount} latestRelease{tagName}}")
+	query.WriteString("} fragment summary on Repository {databaseId nameWithOwner isArchived issues(states:OPEN){totalCount} pullRequests(states:OPEN){totalCount} latestRelease{tagName name url publishedAt}}")
 	result, err := g.fetchBatch(tokenauth.WithGitHubOwner(ctx, owner), query.String(), nil)
 	missing, unknown := map[string]bool{}, map[string]bool{}
 	for _, problem := range result.Errors {
@@ -401,34 +414,29 @@ func (g *GraphQLFetcher) checkRepoBatch(ctx context.Context, batch []db.RepoChec
 	if err != nil {
 		slog.Warn("check repository batch failed", "owner", owner, "err", err)
 	}
-	type count struct {
-		Total int `json:"totalCount"`
-	}
 	for _, row := range batch {
 		alias := "r" + strconv.FormatInt(row.ID, 10)
 		ref := refs[row.ID]
 		id, _ := ref.Key.ID()
-		var repo struct {
-			ID       int64  `json:"databaseId"`
-			Name     string `json:"nameWithOwner"`
-			Archived bool   `json:"isArchived"`
-			Issues   *count `json:"issues"`
-			PRs      *count `json:"pullRequests"`
-			Release  struct {
-				Tag string `json:"tagName"`
-			} `json:"latestRelease"`
-		}
+		var repo repoCheckAnswer
 		switch {
 		case err != nil || unknown[alias]:
 			failed = append(failed, row.ID)
 		case missing[alias]:
 			changed = append(changed, row.ID)
-		case json.Unmarshal(result.Data[alias], &repo) != nil || repo.ID == 0 || repo.Name == "" || repo.Issues == nil || repo.PRs == nil:
+		case json.Unmarshal(result.Data[alias], &repo, json.MatchCaseInsensitiveNames(true)) != nil || repo.ID == 0 || repo.Name == "" || repo.Issues == nil || repo.PRs == nil:
 			failed = append(failed, row.ID)
 		case repo.ID != id || !strings.EqualFold(repo.Name, ref.Owner+"/"+ref.Name) || repo.Archived != ref.Archived ||
-			repo.Issues.Total != row.Issues || repo.PRs.Total != row.PullRequests || !repo.Archived && row.LatestRelease != nil && repo.Release.Tag != *row.LatestRelease:
+			repo.Issues.Total != row.Issues || repo.PRs.Total != row.PullRequests || !repo.Archived && row.LatestRelease != nil && repo.Release.TagName != *row.LatestRelease:
 			changed = append(changed, row.ID)
 		default:
+			if !repo.Archived && row.LatestRelease == nil && repo.Release.TagName != "" {
+				if err := s.db.SeedRepoRelease(ctx, row.ID, repoReleaseFromPlatform(repo.Release)); err != nil {
+					slog.Warn("save listed release", "repo", repo.Name, "err", err)
+					failed = append(failed, row.ID)
+					continue
+				}
+			}
 			checked = append(checked, row.ID)
 		}
 	}

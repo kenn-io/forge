@@ -765,9 +765,12 @@ func TestOrgChangesSearchFallback(t *testing.T) {
 }
 
 func TestOrgChangesUnseenReleases(t *testing.T) {
+	published := time.Now().UTC().Truncate(time.Second)
 	server := orgServer(t, func(req orgRequest) string {
 		if strings.Contains(req.Query, "fragment summary") {
-			return repoAnswers(req, func(_ int, row map[string]any) { row["latestRelease"] = map[string]string{"tagName": "v1"} })
+			return repoAnswers(req, func(_ int, row map[string]any) {
+				row["latestRelease"] = map[string]string{"tagName": "v1", "name": "First release", "url": "https://example.com/v1", "publishedAt": published.Format(time.RFC3339)}
+			})
 		}
 		return ""
 	})
@@ -775,6 +778,24 @@ func TestOrgChangesUnseenReleases(t *testing.T) {
 	s.updateHosts(func(h *providerHostState) { h.budgets = map[string]*SyncBudget{"github.com": NewSyncBudget(2500)} })
 	require.Empty(t, orgRun(t, s))
 	require.Empty(t, orgRun(t, s))
+	summaries, err := s.db.ListRepoSummaries(t.Context())
+	require.NoError(t, err)
+	require.Len(t, summaries, 101)
+	for _, summary := range summaries {
+		if summary.Repo.Name != "repo000" {
+			continue
+		}
+		require.Nil(t, summary.Repo.LastSyncStartedAt)
+		release := summary.Overview.LatestRelease
+		require.NotNil(t, release)
+		require.Equal(t, "v1", release.TagName)
+		require.Equal(t, "First release", release.Name)
+		require.Equal(t, "https://example.com/v1", release.URL)
+		require.Equal(t, &published, release.PublishedAt)
+		require.Equal(t, []db.RepoRelease{*release}, summary.Overview.Releases)
+		return
+	}
+	t.Fatal("listed repository missing")
 }
 
 func TestOrgChangesArchivedListing(t *testing.T) {

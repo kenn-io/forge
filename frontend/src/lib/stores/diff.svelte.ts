@@ -722,7 +722,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
   // The download can finish before the first "still downloading" response arrives.
   function rereadFailedDiff(): void {
     refreshDuringRead = true;
-    if (storeError !== null && !(currentNumber && loading)) retryDiff();
+    if (storeError !== null && !loading) retryDiff();
     else if (commitsError === repositoryDownloadingMessage) loadCommits();
   }
 

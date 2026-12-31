@@ -341,6 +341,26 @@ describe("createDiffStore loadDiff", () => {
     expect(retried.sort()).toEqual(requests);
   });
 
+  it("keeps a commit diff retry running when a live update arrives", async () => {
+    const retry = Promise.withResolvers<Response>();
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json({ detail: "unavailable" }, { status: 404 }))
+      .mockReturnValueOnce(retry.promise)
+      .mockImplementation(async () => Response.json(makeDiffResult(["src/app.ts"])));
+    const store = createDiffStore({ client: testClient() });
+    store.loadCommitDiff(ownerRepoRef, "abc123");
+    await vi.waitFor(() => expect(store.getDiffError()).not.toBeNull());
+
+    store.retryDiff();
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    store.rereadFailedDiff();
+    retry.resolve(Response.json(makeDiffResult(["src/app.ts"])));
+
+    await vi.waitFor(() => expect(store.getDiff()?.files[0]?.path).toBe("src/app.ts"));
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
   it("shares individual and bulk collapse state within each repository commit", async () => {
     const diff = makeDiffResult(["src/app.go", "src/app_test.go"]);
     vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json(diff));

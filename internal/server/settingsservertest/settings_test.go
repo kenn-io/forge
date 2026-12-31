@@ -3417,3 +3417,19 @@ func TestAddOrgRejectedSavePreservesCatalog(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, repos)
 }
+
+func TestAddOrgTracksSavedPatternAfterCatalogFailure(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	mock := &serverfake.MockGH{ListReposByOwnerFn: func(_ context.Context, owner string) ([]*gh.Repository, error) {
+		return []*gh.Repository{{ID: new(int64(123)), Name: new("widget"), Owner: &gh.User{Login: &owner}}}, nil
+	}}
+	srv, d, path, syncer := servertest.SetupTestServerWithConfigContent(t, "", mock)
+	_, err := d.WriteDB().ExecContext(t.Context(), `CREATE TRIGGER refuse_repo BEFORE INSERT ON forge_repos BEGIN SELECT RAISE(FAIL, 'catalog write failed'); END`)
+	require.NoError(t, err)
+	rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos", map[string]string{"provider": "github", "host": "github.com", "owner": "acme", "name": "*"})
+	cfg, err := config.Load(path)
+	require.NoError(t, err)
+	require.Len(t, cfg.Repos, 1)
+	assert.Equal(t, http.StatusCreated, rr.Code, rr.Body.String())
+	assert.True(t, syncer.IsTrackedRepo("acme", "widget"))
+}

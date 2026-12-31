@@ -982,9 +982,11 @@ name = "*"
 `, mock)
 	recentActivity := time.Now().UTC().Add(-10 * time.Minute)
 	for i, name := range []string{"widget", "tools"} {
+		providerID := testutil.FixtureRepoID("acme", name)
+		mock.KnowRoute(providerID, "acme", name)
 		repoID, err := reposeed.Seed(t.Context(), database, db.RepoIdentity{
 			Platform: "github", PlatformHost: "github.com",
-			Key: platform.RepositoryIDKey(testutil.FixtureRepoID("acme", name)), Owner: "acme", Name: name,
+			Key: platform.RepositoryIDKey(providerID), Owner: "acme", Name: name,
 		})
 		require.NoError(err)
 		_, err = database.UpsertMergeRequest(t.Context(), &db.MergeRequest{

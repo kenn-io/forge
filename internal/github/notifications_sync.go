@@ -163,6 +163,9 @@ func (s *Syncer) SyncNotifications(ctx context.Context) error {
 		}
 		if dbRepo != nil {
 			trackedRepo.RepoID = dbRepo.ID
+			if s.interval <= notificationFullSyncInterval && !repo.Key.IsZero() && repo.Key == dbRepo.Key && !s.needsRepoRecheck(repo) {
+				trackedRepo.Key = repo.Key
+			}
 		}
 		tracked[notificationRepoKey(platformName, host, repo.Owner, repo.Name)] = trackedRepo
 	}
@@ -603,7 +606,7 @@ func (s *Syncer) persistNotificationPage(
 	for _, thread := range threads {
 		key := notificationRepoKey(platformName, host, thread.RepoOwner, thread.RepoName)
 		target, ok := targets[key]
-		if !ok {
+		if !ok || thread.RepoKey != target.repo.Key {
 			continue
 		}
 		thread.Participating = participating[thread.ID]
@@ -646,8 +649,6 @@ func (s *Syncer) persistNotificationPage(
 	return nil
 }
 
-// prepareNotificationRepo verifies a repository's provider identity and
-// persists its settings before notifications are written for it.
 func (s *Syncer) prepareNotificationRepo(
 	ctx context.Context,
 	kind platform.Kind,
@@ -655,6 +656,9 @@ func (s *Syncer) prepareNotificationRepo(
 	client notificationClient,
 	repo RepoRef,
 ) (*notificationRepoTarget, error) {
+	if !repo.Key.IsZero() {
+		return &notificationRepoTarget{repo: repo, identity: platformdb.DBRepoIdentity(platformRepoRef(repo))}, nil
+	}
 	if err := s.ensureNotificationIdentityBudget(repo, client); err != nil {
 		return nil, err
 	}
@@ -673,6 +677,7 @@ func (s *Syncer) prepareNotificationRepo(
 				repo.Owner, repo.Name, host, err,
 			)
 		}
+		s.clearRepoRecheck(repo)
 	}
 	repo.RepoID = observedRepoID
 	return &notificationRepoTarget{

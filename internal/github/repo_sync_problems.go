@@ -26,6 +26,28 @@ type RepoSyncProblem struct {
 	TokenOwner string `json:"token_owner,omitempty"`
 
 	tokenFixable bool
+	recheck      bool
+}
+
+// repoRecheckError marks a 404 from a repository lookup by ID.
+type repoRecheckError struct{ error }
+
+func (e repoRecheckError) Unwrap() error { return e.error }
+
+func (s *Syncer) needsRepoRecheck(repo RepoRef) bool {
+	s.repoSyncMu.Lock()
+	defer s.repoSyncMu.Unlock()
+	return s.repoSync[gitAccessKey(repo)].recheck
+}
+
+func (s *Syncer) clearRepoRecheck(repo RepoRef) {
+	s.repoSyncMu.Lock()
+	defer s.repoSyncMu.Unlock()
+	key := gitAccessKey(repo)
+	if problem := s.repoSync[key]; problem.recheck {
+		problem.recheck = false
+		s.repoSync[key] = problem
+	}
 }
 
 // recordRepoSync updates the repository's sync health from the result of a
@@ -52,13 +74,15 @@ func (s *Syncer) recordRepoSync(repo RepoRef, err error) {
 	if err != nil {
 		message = err.Error()
 	}
+	_, recheck := errors.AsType[repoRecheckError](err)
+	recheck = recheck || previous.recheck
 	changed := false
 	switch {
 	case err == nil && failing:
 		delete(s.repoSync, key)
 		delete(s.repoSync, routeKey)
 		changed = true
-	case err != nil && (!failing || previous.Error != message):
+	case err != nil && (!failing || previous.Error != message || previous.recheck != recheck):
 		if s.repoSync == nil {
 			s.repoSync = make(map[string]RepoSyncProblem)
 		}
@@ -73,6 +97,7 @@ func (s *Syncer) recordRepoSync(repo RepoRef, err error) {
 			Error:        message,
 			Since:        since,
 			tokenFixable: tokenFixable(err),
+			recheck:      recheck,
 		}
 		changed = true
 	}

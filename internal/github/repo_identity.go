@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"slices"
 	"strings"
 
@@ -12,6 +13,7 @@ import (
 
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/platform"
+	platformgithub "go.kenn.io/forge/platform/github"
 )
 
 // repoObservation pairs a tracked repository with its provider route and catalog ID.
@@ -151,6 +153,9 @@ func (s *Syncer) syncRepoIdentity(
 	resolved, err := reader.GetRepository(ctx, platformRepoRef(repo))
 	if err != nil {
 		s.observeRepoFailure(ctx, repo, err)
+		if !repo.Key.IsZero() && platformgithub.StatusCode(err) == http.StatusNotFound {
+			err = repoRecheckError{err}
+		}
 		return db.RepoIdentity{}, nil, err
 	}
 	identity = platformdb.DBRepositoryIdentity(resolved)

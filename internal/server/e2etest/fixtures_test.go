@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -313,7 +314,14 @@ func (m *mockGH) CreatePullRequestReviewCommentReply(
 
 func (m *mockGH) ListNotifications(ctx context.Context, opts ghclient.NotificationListOptions) ([]ghclient.NotificationThread, bool, error) {
 	if m.listNotificationsFn != nil {
-		return m.listNotificationsFn(ctx, opts)
+		threads, more, err := m.listNotificationsFn(ctx, opts)
+		out := slices.Clone(threads)
+		for i, thread := range out {
+			if thread.RepoKey.IsZero() {
+				out[i].RepoKey = platform.RepositoryIDKey(testutil.FixtureRepoID(thread.RepoOwner, thread.RepoName))
+			}
+		}
+		return out, more, err
 	}
 	return nil, false, nil
 }

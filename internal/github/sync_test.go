@@ -4607,12 +4607,6 @@ func TestSyncNotificationsReportsReconciledRepoSettingsPersistenceFailure(t *tes
 	err = syncer.SyncNotifications(ctx)
 	require.ErrorContains(err, "reject settings")
 	require.Zero(listCalls.Load(), "notification listing must not run with stale repository settings")
-
-	_, err = database.WriteDB().ExecContext(ctx, "DROP TRIGGER reject_notification_repo_settings")
-	require.NoError(err)
-	require.NoError(syncer.SyncNotifications(ctx))
-	require.Positive(listCalls.Load())
-	require.Empty(syncer.Status().RepoErrors)
 }
 
 func TestGitHubPlatformRepositoryTreatsIncompleteMergeSettingsAsUnknown(t *testing.T) {

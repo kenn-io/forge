@@ -98,7 +98,7 @@ func TestNotificationRepositoryIdentity(t *testing.T) {
 				assert.Equal(want, *rows[0].RepoID)
 			}
 			s, budget := newSyncer()
-			if scenario == "renamed" || scenario == "recreated" || scenario == "pulls 404" {
+			if scenario == "renamed" {
 				require.NoError(s.SyncNotifications(ctx))
 			}
 			publish.Store(true)

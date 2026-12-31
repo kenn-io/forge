@@ -31,6 +31,12 @@ checksum_source = "mise-versions"
 url = "https://github.com/air-verse/air/releases/download/v1.67.4/air_1.67.4_darwin_amd64.tar.gz"
 url_api = "https://api.github.com/repos/air-verse/air/releases/assets/497980660"
 
+[tools.air."platforms.windows-arm64"]
+checksum = "sha256:112652a568f645486c6701db7a99c81cf404b4d4b066826903b02642c926e8a2"
+checksum_source = "mise-versions"
+url = "https://github.com/air-verse/air/releases/download/v1.67.4/air_1.67.4_windows_arm64.tar.gz"
+url_api = "https://api.github.com/repos/air-verse/air/releases/assets/497980608"
+
 [tools.air."platforms.windows-x64"]
 checksum = "sha256:c35dbd568cff98055cc382d003bfda06bcdae82389568fb5e60ce5da278fa79d"
 checksum_source = "mise-versions"
@@ -87,6 +93,11 @@ checksum = "sha256:d4a155adfbfd09155eb3ba05c9e3a544f39297d7a68616d3c7759f67ab5c4
 url = "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-darwin-x64-baseline.zip"
 url_api = "https://api.github.com/repos/oven-sh/bun/releases/assets/665259631"
 
+[tools.bun."platforms.windows-arm64"]
+checksum = "sha256:2d57a0eec0cb44d95c918c3f9734f60455a1306ae5085d76fc68f44e3ee30d09"
+url = "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-windows-aarch64.zip"
+url_api = "https://api.github.com/repos/oven-sh/bun/releases/assets/665259874"
+
 [tools.bun."platforms.windows-x64"]
 checksum = "sha256:cd2c0fccc78f3ede1f50ca827a15f063eda13d4d150a3d0674f4f6e323d864a5"
 url = "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-windows-x64.zip"
@@ -126,6 +137,12 @@ checksum_source = "mise-versions"
 url = "https://github.com/F1bonacc1/process-compose/releases/download/v1.130.0/process-compose_darwin_amd64.tar.gz"
 url_api = "https://api.github.com/repos/F1bonacc1/process-compose/releases/assets/908019727"
 
+[tools."github:F1bonacc1/process-compose"."platforms.windows-arm64"]
+checksum = "sha256:d93f9ba6b1292ad995a53dd653b8a7307fcde596e2acfd52c396c5b48887becd"
+checksum_source = "mise-versions"
+url = "https://github.com/F1bonacc1/process-compose/releases/download/v1.130.0/process-compose_windows_arm64.zip"
+url_api = "https://api.github.com/repos/F1bonacc1/process-compose/releases/assets/908019734"
+
 [tools."github:F1bonacc1/process-compose"."platforms.windows-x64"]
 checksum = "sha256:295ff33e891c010c7236e45939df8a53e3acda6f46017a9e1f44ac6ccbebe34e"
 checksum_source = "mise-versions"
@@ -156,6 +173,11 @@ url_api = "https://gitlab.com/api/v4/projects/gitlab-org%2Fcli/packages/generic/
 checksum = "sha256:741f8ce806751cf3e6381acb39284dbe0eb8d5c44a3f4ab6bf78fd91eb362e0b"
 url = "https://gitlab.com/gitlab-org/cli/-/releases/v1.128.0/downloads/glab_1.128.0_darwin_amd64.tar.gz"
 url_api = "https://gitlab.com/api/v4/projects/gitlab-org%2Fcli/packages/generic/glab/1%2E128%2E0/glab_1%2E128%2E0_darwin_amd64%2Etar%2Egz"
+
+[tools.glab."platforms.windows-arm64"]
+checksum = "sha256:a2e8a2ac9dc918a6ce1334c2a784accd581d9845329abf6aea72fe1ca1f1a13c"
+url = "https://gitlab.com/gitlab-org/cli/-/releases/v1.128.0/downloads/glab_1.128.0_windows_arm64.zip"
+url_api = "https://gitlab.com/api/v4/projects/gitlab-org%2Fcli/packages/generic/glab/1%2E128%2E0/glab_1%2E128%2E0_windows_arm64%2Ezip"
 
 [tools.glab."platforms.windows-x64"]
 checksum = "sha256:641d86af5d72c17a7d79154a6436e9c68a54c69db2172020cc4036e0776a4832"
@@ -206,6 +228,12 @@ url = "https://github.com/golangci/golangci-lint/releases/download/v2.16.0/golan
 url_api = "https://api.github.com/repos/golangci/golangci-lint/releases/assets/855358190"
 provenance = "github-attestations"
 
+[tools.golangci-lint."platforms.windows-arm64"]
+checksum = "sha256:f0441ab6d2510278e337ef9e5d62ad4e5bcc3ffc52828016054a19750448e420"
+url = "https://github.com/golangci/golangci-lint/releases/download/v2.16.0/golangci-lint-2.16.0-windows-arm64.zip"
+url_api = "https://api.github.com/repos/golangci/golangci-lint/releases/assets/855358704"
+provenance = "github-attestations"
+
 [tools.golangci-lint."platforms.windows-x64"]
 checksum = "sha256:56481aba18cd0c47d93598c85e369090375e83c0ee1da0b4e08f381d6cec8219"
 url = "https://github.com/golangci/golangci-lint/releases/download/v2.16.0/golangci-lint-2.16.0-windows-amd64.zip"
@@ -232,6 +260,10 @@ url = "https://nodejs.org/dist/v26.13.0/node-v26.13.0-darwin-arm64.tar.gz"
 [tools.node."platforms.macos-x64"]
 checksum = "sha256:525c9b29bb0263d687de60a4cec0e2a6db876a8eb032369e5795eca71e7c358e"
 url = "https://nodejs.org/dist/v26.13.0/node-v26.13.0-darwin-x64.tar.gz"
+
+[tools.node."platforms.windows-arm64"]
+checksum = "sha256:a9427139595156ef484e1fb08957676e09d4232368dd1743a2a9f93f3d241b14"
+url = "https://nodejs.org/dist/v26.13.0/node-v26.13.0-win-arm64.zip"
 
 [tools.node."platforms.windows-x64"]
 checksum = "sha256:dcc60d59a0746999f99064a01c020445d54d84228c691cdbf25b49ac3b59150a"
@@ -279,6 +311,12 @@ checksum_source = "mise-versions"
 url = "https://github.com/sveltejs/ai-tools/releases/download/svelte-code-writer-v2026.03.12-173240/svelte-code-writer.zip"
 url_api = "https://api.github.com/repos/sveltejs/ai-tools/releases/assets/372498874"
 
+[tools.svelte-code-writer."platforms.windows-arm64"]
+checksum = "sha256:715dac30eeedbcd5ade817b33d1bda09466bab3e5a2a7b1a8c69dc303297f38f"
+checksum_source = "mise-versions"
+url = "https://github.com/sveltejs/ai-tools/releases/download/svelte-code-writer-v2026.03.12-173240/svelte-code-writer.zip"
+url_api = "https://api.github.com/repos/sveltejs/ai-tools/releases/assets/372498874"
+
 [tools.svelte-code-writer."platforms.windows-x64"]
 checksum = "sha256:715dac30eeedbcd5ade817b33d1bda09466bab3e5a2a7b1a8c69dc303297f38f"
 checksum_source = "mise-versions"
@@ -313,6 +351,12 @@ url = "https://github.com/sveltejs/ai-tools/releases/download/svelte-core-bestpr
 url_api = "https://api.github.com/repos/sveltejs/ai-tools/releases/assets/372498859"
 
 [tools.svelte-core-bestpractices."platforms.macos-x64"]
+checksum = "sha256:3268efaf12d16c3c298fb311a82159425a26010d9530d4b2fbfa51adf98bff85"
+checksum_source = "mise-versions"
+url = "https://github.com/sveltejs/ai-tools/releases/download/svelte-core-bestpractices-v2026.03.12-173239/svelte-core-bestpractices.zip"
+url_api = "https://api.github.com/repos/sveltejs/ai-tools/releases/assets/372498859"
+
+[tools.svelte-core-bestpractices."platforms.windows-arm64"]
 checksum = "sha256:3268efaf12d16c3c298fb311a82159425a26010d9530d4b2fbfa51adf98bff85"
 checksum_source = "mise-versions"
 url = "https://github.com/sveltejs/ai-tools/releases/download/svelte-core-bestpractices-v2026.03.12-173239/svelte-core-bestpractices.zip"

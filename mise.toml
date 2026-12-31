@@ -1,11 +1,9 @@
 min_version = "2026.11.16"
 
-[tool_config]
-locked = true
-
 [settings]
+locked = true
 lockfile = true
-lockfile_platforms = ["linux-x64", "linux-arm64", "macos-arm64", "macos-x64", "windows-x64"]
+lockfile_platforms = ["linux-x64", "linux-arm64", "macos-arm64", "macos-x64", "windows-x64", "windows-arm64"]
 
 [tool_alias]
 svelte-code-writer = "github:sveltejs/ai-tools"
@@ -37,8 +35,10 @@ description = "Run a kennlint command, such as config or frontmatter"
 tools = { "go:go.kenn.io/kit/cmd/kennlint" = "0.72.0" }
 run = "kennlint"
 
+# On Windows mise runs tasks in cmd, so tasks with shell syntax name bash.
 [tasks.svelte-skills]
 description = "Sync the Svelte AI skills into skills/ and link them for each agent"
+shell = "bash -o errexit -c"
 run = 'python3 scripts/update-svelte-skills.py --skill svelte-code-writer "$(mise where svelte-code-writer)" --skill svelte-core-bestpractices "$(mise where svelte-core-bestpractices)"'
 
 [tasks.svelte-skills.tools]
@@ -59,6 +59,7 @@ run = "process-compose -f process-compose.yml up"
 
 [tasks.dev-compose]
 description = "Run docker compose with host gh auth token injection"
+shell = "bash -o errexit -c"
 run = '''
 dev_user="$(id -u):$(id -g)"
 # Rootless Docker maps root in the container to this account.

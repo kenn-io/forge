@@ -125,7 +125,7 @@ check-vite-plus-bin:
 
 # Install the global Vite+ launcher
 vite-plus-install:
-	mise install npm:vite-plus
+	mise install
 
 # Build frontend SPA and copy into embed directory
 frontend: frontend-deps
@@ -317,7 +317,7 @@ roborev-api-generate: frontend-deps
 
 # Install air for backend live reload
 air-install:
-	mise install air
+	mise install
 
 # Run Go server in dev mode with live reload and API artifact refresh (use alongside `make frontend-dev`)
 dev: ensure-embed-dir

@@ -1,6 +1,3 @@
-[tool_config]
-locked = true
-
 [tools]
 # Run the real fj credential test on Linux x64. Install fj from conda-forge
 # so CI doesn't depend on Codeberg release downloads.

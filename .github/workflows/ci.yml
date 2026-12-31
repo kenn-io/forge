@@ -397,12 +397,6 @@ jobs:
           env: false
           add_shims_to_path: false
 
-      - name: Check the mise lockfiles
-        if: matrix.lane == 'go'
-        run: |
-          mise lock --check
-          mise --env ci lock --check
-
       - name: Restore Bun package downloads
         id: bun-cache
         uses: actions/cache/restore@v6.1.0

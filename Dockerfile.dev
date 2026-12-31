@@ -1,5 +1,7 @@
 FROM jdxcode/mise:2026.12.16@sha256:56408e625c655ac0a9ae581fbfc88f986ac84c2493baa4ece90601d526d872e9 AS mise
 
+FROM oven/bun:1.4.4@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d AS bun
+
 FROM golang:1.27.5
 
 # "|" falls back to the source repo on any proxy error, including HTTP/2 stream resets mid-download.
@@ -7,13 +9,14 @@ ENV GOPROXY="https://proxy.golang.org|direct"
 
 RUN apt-get update && apt-get install -y --no-install-recommends curl git make openssh-client openssl socat tmux && rm -rf /var/lib/apt/lists/*
 
-# Bun, and air for Go live reload, at the versions in mise.lock
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+
+# Go live reload
 COPY --from=mise /usr/local/bin/mise /usr/local/bin/mise
-COPY mise.toml mise.lock /opt/forge/
+COPY docker/mise.toml docker/mise.lock /opt/forge/
 RUN cd /opt/forge && export MISE_DATA_DIR=/opt/mise MISE_TRUSTED_CONFIG_PATHS=/opt/forge \
-    && mise install air bun \
-    && ln -s "$(mise which air)" "$(mise which bun)" /usr/local/bin/ \
-    && air -v && bun --version
+    && mise install \
+    && find $(mise bin-paths) -mindepth 1 -maxdepth 1 -type f -executable -exec ln -s {} /usr/local/bin/ \;
 
 # Compose and the fleet fixture mount volumes on these directories. A new volume
 # takes the owner of the directory it covers.

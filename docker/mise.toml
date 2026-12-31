@@ -1,0 +1,10 @@
+# Tools for the Dockerfile.dev image. Keep them the same as in ../mise.toml.
+min_version = "2026.11.16"
+
+[settings]
+locked = true
+lockfile = true
+lockfile_platforms = ["linux-x64", "linux-arm64"]
+
+[tools]
+air = "1.67.4"

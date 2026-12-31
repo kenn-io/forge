@@ -168,8 +168,7 @@ func (s *Syncer) usesOrgChanges(r RepoRef) bool {
 
 // splitUnchanged keeps configured order for changed and explicitly requested
 // repositories. Only the daily sweep moves to the back of the worker queue.
-func (s *Syncer) splitUnchanged(ctx context.Context, all, repos, priority, bypass []RepoRef, eligible map[string]bool) (read, quiet []RepoRef, runErr error) {
-	counts := countGitHubRepos(all)
+func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, repos, priority, bypass []RepoRef, eligible map[string]bool) (read, quiet []RepoRef, runErr error) {
 	type groupKey struct {
 		githubOwner
 		bucket     string

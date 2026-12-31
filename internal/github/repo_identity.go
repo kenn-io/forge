@@ -24,8 +24,8 @@ type repoObservation struct {
 
 // reconcileArchivedRepos checks eligible archived repositories for an upstream
 // unarchive and returns those still archived for a last read of their open items.
-// A scoped refresh uses the live list immediately. Full passes do this after
-// live reads, so the updated tracked refs take effect on the next pass.
+// Only full passes using organization search defer these checks until after
+// live reads. Other repositories can rejoin the current pass immediately.
 func (s *Syncer) reconcileArchivedRepos(
 	ctx context.Context,
 	repos []RepoRef,

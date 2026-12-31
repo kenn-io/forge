@@ -285,12 +285,19 @@ func TestOrgChangesArchivedLast(t *testing.T) {
 		if name == "archived" {
 			assert.True(t, live.Load())
 		}
-		return &gh.Repository{ID: new(testRepoID(owner, name)), Owner: &gh.User{Login: &owner}, Name: &name, Archived: new(name == "archived")}, nil
+		return &gh.Repository{ID: new(testRepoID(owner, name)), Owner: &gh.User{Login: &owner}, Name: &name, Archived: new(owner == "acme" && name != "live")}, nil
 	}}
-	repos := []RepoRef{{Owner: "acme", Name: "archived", Archived: true}, {Owner: "acme", Name: "live"}}
+	repos := []RepoRef{
+		{Owner: "acme", Name: "archived", Archived: true},
+		{Owner: "small", Name: "thawed", Archived: true},
+		{Owner: "acme", Name: "live"},
+	}
+	for i := range 99 {
+		repos = append(repos, RepoRef{Owner: "acme", Name: fmt.Sprintf("frozen%d", i), Archived: true})
+	}
 	s := NewSyncer(map[string]Client{"github.com": client}, openTestDB(t), nil, repos, time.Minute, nil, nil)
 	t.Cleanup(s.Stop)
-	require.Equal(t, []string{"live"}, orgRun(t, s))
+	require.Equal(t, []string{"thawed", "live"}, orgRun(t, s))
 	client.getRepositoryFn = nil
 	var got []RepoSyncResult
 	s.SetOnSyncCompleted(func(results []RepoSyncResult) { got = results })

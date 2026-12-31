@@ -27,8 +27,8 @@ live in [`notifications-in-activity.md`](./notifications-in-activity.md).
 - Above 100 tracked GitHub repositories per host and owner, query changed issues,
   pull requests, and pushes per credential. Advance quiet repositories only on a
   complete answer. Keep pending checks in the detail queue, and rotate full reads
-  daily for deletions and releases. Check archived repositories after live reads
-  unless the refresh targets specific repositories.
+  daily for deletions and releases. Defer archive checks until after live reads
+  only for these owners and only during full passes.
 
 - **Detail-fetched honesty:** marking an item detail-fetched requires comments,
   reviews, review threads, commits, and system timeline events to match that

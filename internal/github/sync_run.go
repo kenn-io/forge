@@ -829,22 +829,30 @@ func (s *Syncer) runOnceWithSlot(
 	if bypassNextSyncAfter {
 		nextAfter = nil
 	}
-	allRepos := repos
+	var counts githubOwnerCounts
+	var deferredArchives []RepoRef
+	if onlyRepos == nil {
+		counts = countGitHubRepos(repos)
+		repos = slices.DeleteFunc(repos, func(repo RepoRef) bool {
+			if !repo.Archived || !counts.usesOrgChanges(repo) {
+				return false
+			}
+			deferredArchives = append(deferredArchives, repo)
+			return true
+		})
+	}
 	var archived []repoObservation
 	archivedEligibility := make(map[string]bool)
 	ctx = withDrainTimeouts(ctx)
-	reconcileArchived := func() []RepoRef {
-		archivedEligibility = s.repoEligibility(allRepos, nextAfter, ctx.Value(userRefreshKey{}) != nil)
-		bypass := s.repoEligibility(selectRepos(allRepos, bypassRepos), nil, true)
-		var live []RepoRef
-		live, archived = s.reconcileArchivedRepos(ctx, allRepos, archivedEligibility, bypassRepos, bypass)
+	reconcileArchived := func(selected []RepoRef) []RepoRef {
+		eligible := s.repoEligibility(selected, nextAfter, ctx.Value(userRefreshKey{}) != nil)
+		maps.Copy(archivedEligibility, eligible)
+		bypass := s.repoEligibility(selectRepos(selected, bypassRepos), nil, true)
+		live, observations := s.reconcileArchivedRepos(ctx, selected, eligible, bypassRepos, bypass)
+		archived = append(archived, observations...)
 		return live
 	}
-	if onlyRepos != nil {
-		repos = reconcileArchived()
-	} else {
-		repos = excludeArchivedRepos(allRepos)
-	}
+	repos = reconcileArchived(repos)
 	repos = prioritizeRepos(repos, priorityRepos)
 
 	if rateLimitSnapshotCtx.Err() == nil {
@@ -859,7 +867,7 @@ func (s *Syncer) runOnceWithSlot(
 	var activeRepos []RepoRef
 	var orgErr error
 	if onlyRepos == nil {
-		repos, activeRepos, orgErr = s.splitUnchanged(ctx, allRepos, repos, priorityRepos, bypassRepos, cadenceEligibleBuckets)
+		repos, activeRepos, orgErr = s.splitUnchanged(ctx, counts, repos, priorityRepos, bypassRepos, cadenceEligibleBuckets)
 	}
 	quiet := activeRepos
 	total := len(repos)
@@ -1058,8 +1066,8 @@ dispatch:
 		}
 	}
 	if !canceled.Load() && ctx.Err() == nil {
-		if onlyRepos == nil {
-			reconcileArchived()
+		if len(deferredArchives) > 0 {
+			reconcileArchived(deferredArchives)
 		}
 		s.recordDrainTimeouts(ctx, state, results)
 		for _, repo := range append(archived, state.archived...) {

@@ -178,6 +178,15 @@ func (b *SyncBudget) setPaceLead(d time.Duration) {
 	b.paceLead = min(max(d, minOptionalPaceLead), maxOptionalPaceLead)
 }
 
+// Spare returns optional requests earned so far, counting all spending.
+func (b *SyncBudget) Spare() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.rollLocked()
+	elapsed := b.now().UTC().Sub(b.windowStart)
+	return max(0, int(float64(b.optionalLimitLocked())*elapsed.Hours())-b.spent)
+}
+
 // CanSpendPaced admits watched refreshes and detail fetches ahead of an even hourly pace.
 // Only their own spend counts toward pacing; total spend still enforces the optional ceiling.
 func (b *SyncBudget) CanSpendPaced(n int) bool {

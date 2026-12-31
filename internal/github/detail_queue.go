@@ -89,8 +89,11 @@ func (s *Syncer) drainDetailQueue(
 	for _, r := range quiet {
 		unchanged[detailRepoKey(repoPlatform(r), repoHost(r), r.Owner, r.Name)] = true
 	}
+	isQuiet := func(item QueueItem) bool {
+		return unchanged[detailRepoKey(item.Platform, item.PlatformHost, item.RepoOwner, item.RepoName)]
+	}
 	for i, item := range items {
-		if unchanged[detailRepoKey(item.Platform, item.PlatformHost, item.RepoOwner, item.RepoName)] {
+		if isQuiet(item) {
 			items[i].LargeRepo, items[i].Starred, items[i].Watched = true, false, false
 		}
 	}
@@ -212,7 +215,9 @@ func (s *Syncer) drainDetailQueue(
 			continue
 		}
 		budget := s.hosts().budgets[bucket]
-		if budget == nil {
+		if budget == nil || qi.dailyDue && !qi.CIHadPending && !qi.MergeabilityPending &&
+			!updatedSinceLastFetch(qi) && probedAt.Sub(qi.UpdatedAt) >= dailyRefetchInterval &&
+			isQuiet(*qi) && budget.Spare() < qi.WorstCaseCost() {
 			probe.abandon()
 			continue
 		}

@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -18,6 +20,7 @@ import (
 	"github.com/shurcooL/githubv4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/gitclone"
 	"go.kenn.io/forge/internal/security"
 	"go.kenn.io/forge/internal/testutil/reposeed"
@@ -42,12 +45,15 @@ func orgTestRepos(t *testing.T, n int, serverURL string, client Client) *Syncer 
 	s := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos, 5*time.Minute, nil, nil)
 	t.Cleanup(s.Stop)
 	if serverURL != "" {
-		s.SetFetchers(map[string]*GraphQLFetcher{"github.com": NewGraphQLFetcherWithClient(githubv4.NewEnterpriseClient(serverURL, http.DefaultClient), nil)})
+		g := NewGraphQLFetcherWithClient(githubv4.NewEnterpriseClient(serverURL, http.DefaultClient), nil)
+		g.httpClient, g.endpoint = http.DefaultClient, serverURL
+		s.SetFetchers(map[string]*GraphQLFetcher{"github.com": g})
 	}
 	return s
 }
 
 type orgRequest struct {
+	Query     string
 	Variables struct{ Query, Owner, Cursor string }
 }
 
@@ -66,6 +72,9 @@ func orgHandler(t *testing.T, answer func(orgRequest) string) http.Handler {
 			return
 		}
 		response := answer(req)
+		if response == "" && strings.Contains(req.Query, "fragment summary") {
+			response = repoAnswers(req, nil)
+		}
 		if response == "" {
 			if req.Variables.Query != "" {
 				response = `{"search":{"issueCount":0,"nodes":[]}}`
@@ -91,13 +100,14 @@ func orgRun(t *testing.T, s *Syncer) []string {
 
 func TestOrgChangesQuiet(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		n    int
-		away time.Duration
+		name  string
+		n     int
+		away  time.Duration
+		reads int
 	}{
-		{"small owner", 100, 0},
-		{"large owner", 101, 0},
-		{"week away", 101, 7 * 24 * time.Hour},
+		{"small owner", 100, 0, 100},
+		{"large owner", 101, 0, 0},
+		{"week away", 101, 7 * 24 * time.Hour, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var searches atomic.Int32
@@ -111,13 +121,12 @@ func TestOrgChangesQuiet(t *testing.T) {
 			s := orgTestRepos(t, tc.n, server.URL, client)
 			s.SetClock(func() time.Time { return time.Now().Add(tc.away) })
 			got := orgRun(t, s)
-			if tc.n == 101 && tc.away == 0 {
-				require.Empty(t, got)
+			require.Len(t, got, tc.reads)
+			if tc.n == 101 {
 				require.Equal(t, int32(1), searches.Load())
 				require.Empty(t, s.Status().LastError)
 				return
 			}
-			require.Len(t, got, tc.n)
 			require.Zero(t, searches.Load())
 		})
 	}
@@ -172,32 +181,29 @@ func TestOrgChangesSearchWindows(t *testing.T) {
 }
 
 func TestOrgChangesRetry(t *testing.T) {
-	server := orgServer(t, func(orgRequest) string { return `null,"errors":[{"message":"unavailable"}]` })
+	var searches []string
+	server := orgServer(t, func(req orgRequest) string {
+		if req.Variables.Query != "" {
+			searches = append(searches, req.Variables.Query)
+		}
+		return `null,"errors":[{"message":"unavailable"}]`
+	})
 	s := orgTestRepos(t, 101, server.URL, &mockClient{})
-	require.Len(t, orgRun(t, s), 101)
-	require.Empty(t, s.Status().LastError)
+	for range 2 {
+		require.Empty(t, orgRun(t, s))
+		require.Contains(t, s.Status().LastError, "unavailable")
+	}
+	require.Len(t, searches, 2)
+	require.Equal(t, searches[0], searches[1])
 }
 
 func TestOrgChangesDaily(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		server := newMemoryServer(t, orgHandler(t, func(orgRequest) string { return "" }))
-		s := orgTestRepos(t, 101, server.URL, &mockClient{})
-		last := map[string]time.Time{}
-		for _, repo := range s.TrackedRepos() {
-			last[repo.Name] = time.Now().Add(-7 * time.Hour)
-		}
-		for range 24 * time.Hour / s.interval {
-			time.Sleep(s.interval)
-			names := orgRun(t, s)
-			require.Less(t, len(names), 10)
-			for _, name := range names {
-				last[name] = time.Now()
-			}
-			for name, at := range last {
-				require.LessOrEqual(t, time.Since(at), 24*time.Hour, name)
-			}
-		}
-	})
+	server := orgServer(t, func(orgRequest) string { return "" })
+	s := orgTestRepos(t, 101, server.URL, &mockClient{})
+	_, err := s.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_repos SET last_sync_started_at=?", time.Now().Add(-25*time.Hour))
+	require.NoError(t, err)
+	require.Equal(t, []string{"repo000"}, orgRun(t, s))
+	require.Equal(t, []string{"repo001"}, orgRun(t, s))
 }
 
 func TestOrgChangesQuietChecks(t *testing.T) {
@@ -435,6 +441,300 @@ func TestOrgChangesDuringSlowRead(t *testing.T) {
 				first = false
 				require.Equal(t, []string{name}, orgRun(t, s))
 			})
+		})
+	}
+}
+
+func TestOrgChangesNoSpare(t *testing.T) {
+	server := orgServer(t, func(orgRequest) string { return "" })
+	s := orgTestRepos(t, 101, server.URL, &mockClient{})
+	s.updateHosts(func(state *providerHostState) {
+		state.budgets = map[string]*SyncBudget{"github.com": NewSyncBudget(2500)}
+	})
+	s.SetClock(func() time.Time { return time.Now().Add(24 * time.Hour) })
+	require.Empty(t, orgRun(t, s))
+}
+
+// One repo awaiting a retry must not widen the organization-wide search.
+func TestOrgChangesOwedRepoDoesNotWidenSearch(t *testing.T) {
+	var since atomic.Value
+	server := orgServer(t, func(req orgRequest) string {
+		if _, tail, ok := strings.Cut(req.Variables.Query, "updated:>="); ok {
+			since.Store(strings.Fields(tail)[0])
+		}
+		return ""
+	})
+	s := orgTestRepos(t, 101, server.URL, &mockClient{})
+	s.updateHosts(func(state *providerHostState) {
+		state.budgets = map[string]*SyncBudget{"github.com": NewSyncBudget(2500)}
+	})
+	id := s.TrackedRepos()[0].RepoID
+	require.NoError(t, s.db.UpdateRepoSyncCompleted(t.Context(), id, time.Now().Add(-72*time.Hour), ""))
+	require.NoError(t, s.db.UpdateRepoSyncStarted(t.Context(), id, time.Now().Add(-time.Minute)))
+	orgRun(t, s)
+	at, err := time.Parse(time.RFC3339, since.Load().(string))
+	require.NoError(t, err)
+	assert.Less(t, time.Since(at), 2*time.Hour, "search since %s", at)
+}
+
+// A small owner's archived repo whose read fails must not look mid-first-sync.
+func TestOrgChangesSmallOwnerArchivedFailedRead(t *testing.T) {
+	client := &mockClient{getRepositoryFn: func(_ context.Context, owner, name string) (*gh.Repository, error) {
+		return &gh.Repository{ID: new(testRepoID(owner, name)), Name: &name, Owner: &gh.User{Login: &owner}, Archived: new(true)}, nil
+	}, getIssueFn: func(context.Context, string, string, int) (*gh.Issue, error) {
+		return nil, errors.New("offline")
+	}}
+	s := newOrgRepos(t, 1, "", client)
+	repos := s.TrackedRepos()
+	repos[0].Archived = true
+	s.SetRepos(repos)
+	issue, err := NormalizeIssue(repos[0].RepoID, buildOpenIssue(1, time.Now().UTC()))
+	require.NoError(t, err)
+	_, err = s.db.UpsertIssue(t.Context(), issue)
+	require.NoError(t, err)
+	orgRun(t, s)
+	row, err := s.db.GetRepoByID(t.Context(), repos[0].RepoID)
+	require.NoError(t, err)
+	require.Nil(t, row.LastSyncStartedAt)
+	require.Nil(t, row.LastSyncCompletedAt)
+}
+
+var repoAliases = regexp.MustCompile(`(r[0-9]+):repository\(owner:"acme",name:"(repo[0-9]+)"`)
+
+func repoAnswers(req orgRequest, edit func(int, map[string]any)) string {
+	data := map[string]any{}
+	for _, match := range repoAliases.FindAllStringSubmatch(req.Query, -1) {
+		name := match[2]
+		n, _ := strconv.Atoi(name[4:])
+		row := map[string]any{"databaseId": testRepoID("acme", name), "nameWithOwner": "acme/" + name, "isArchived": false, "issues": map[string]int{"totalCount": 0}, "pullRequests": map[string]int{"totalCount": 0}, "latestRelease": nil}
+		if edit != nil {
+			edit(n, row)
+		}
+		data[match[1]] = row
+	}
+	b, _ := json.Marshal(data)
+	return string(b)
+}
+
+func TestOrgChangesByName(t *testing.T) {
+	ctx := t.Context()
+	server := orgServer(t, func(req orgRequest) string {
+		if !strings.Contains(req.Query, "fragment summary") {
+			return ""
+		}
+		return repoAnswers(req, func(i int, row map[string]any) {
+			switch i {
+			case 0:
+				row["nameWithOwner"] = "acme/renamed"
+			case 1:
+				row["databaseId"] = 1
+			case 2:
+				row["isArchived"] = true
+			case 3:
+				row["latestRelease"] = map[string]string{"tagName": "v2"}
+			case 4:
+				row["pullRequests"] = map[string]int{"totalCount": 1}
+			case 8:
+				row["isArchived"] = true
+				row["latestRelease"] = map[string]string{"tagName": "ignored"}
+			}
+		})
+	})
+	client := &mockClient{getIssueFn: func(context.Context, string, string, int) (*gh.Issue, error) { return nil, mockNotFound() }}
+	s := orgTestRepos(t, 101, server.URL, client)
+	repos := s.TrackedRepos()
+	repos[7].Archived = true
+	repos[8].Archived = true
+	s.SetRepos(repos)
+	at := time.Now().UTC().Add(-time.Hour)
+	require.NoError(t, s.db.UpsertRepoOverview(ctx, repos[5].RepoID, db.RepoOverview{LatestRelease: &db.RepoRelease{TagName: "gone", PublishedAt: &at}}))
+	issue, err := NormalizeIssue(repos[6].RepoID, buildOpenIssue(1, at))
+	require.NoError(t, err)
+	_, err = s.db.UpsertIssue(ctx, issue)
+	require.NoError(t, err)
+	require.NoError(t, s.db.UpdateRepoIssueSyncTimes(ctx, repos[6].RepoID, at, &at))
+	s.interval = 6 * time.Hour
+	s.updateHosts(func(h *providerHostState) { h.budgets = map[string]*SyncBudget{"github.com": NewSyncBudget(2500)} })
+	s.SetClock(func() time.Time { return time.Now().Add(12 * time.Hour) })
+	// Check the formerly archived repository by ID after the listing.
+	require.ElementsMatch(t, []string{"repo000", "repo001", "repo002", "repo003", "repo004", "repo005", "repo006"}, orgRun(t, s))
+	row, err := s.db.GetRepoByID(ctx, repos[7].RepoID)
+	require.NoError(t, err)
+	require.True(t, row.LastSyncStartedAt.After(*row.LastSyncCompletedAt))
+	open, err := s.db.GetPreviouslyOpenIssueNumbers(ctx, repos[6].RepoID, nil)
+	require.NoError(t, err)
+	require.Empty(t, open)
+}
+
+func TestOrgChangesPartialChecks(t *testing.T) {
+	for _, mode := range []string{"entry", "no path", "persistent", "differences"} {
+		t.Run(mode, func(t *testing.T) {
+			var calls [][]string
+			server := orgServer(t, func(req orgRequest) string {
+				if !strings.Contains(req.Query, "fragment summary") {
+					return ""
+				}
+				names := []string{}
+				for _, m := range repoAliases.FindAllStringSubmatch(req.Query, -1) {
+					names = append(names, m[2])
+				}
+				calls = append(calls, names)
+				if len(calls) > 1 {
+					return ""
+				}
+				switch mode {
+				case "entry":
+					return repoAnswers(req, nil) + `,"errors":[{"type":"NOT_FOUND","path":["r1"]},{"type":"FORBIDDEN","path":["r2","issues"]}]`
+				case "no path":
+					return repoAnswers(req, nil) + `,"errors":[{"message":"unavailable"}]`
+				case "persistent":
+					return `{}`
+				default:
+					return repoAnswers(req, func(_ int, row map[string]any) { row["isArchived"] = true })
+				}
+			})
+			s := orgTestRepos(t, 101, server.URL, &mockClient{})
+			s.SetParallelism(1)
+			s.updateHosts(func(h *providerHostState) { h.budgets = map[string]*SyncBudget{"github.com": NewSyncBudget(2500)} })
+			s.interval = 6 * time.Hour
+			if mode == "persistent" {
+				s.interval = 5 * time.Minute
+			}
+			got := orgRun(t, s)
+			switch mode {
+			case "entry":
+				require.Equal(t, []string{"repo000"}, got)
+				require.Len(t, calls, 1)
+				orgRun(t, s)
+				require.Len(t, calls, 3)
+				require.Contains(t, calls[2], "repo001")
+				require.NotContains(t, calls[2], "repo002")
+			case "no path":
+				require.Empty(t, got)
+				require.Len(t, calls, 3)
+				orgRun(t, s)
+				require.Len(t, calls, 4)
+				require.Equal(t, calls[0], calls[3])
+			case "persistent":
+				require.Empty(t, got)
+				next := NewSyncer(map[string]Client{"github.com": &mockClient{}}, s.db, nil, s.TrackedRepos(), s.interval, nil, nil)
+				t.Cleanup(next.Stop)
+				next.SetFetchers(s.hosts().fetchers)
+				orgRun(t, next)
+				orgRun(t, next)
+				require.Len(t, calls, 3)
+				require.Equal(t, "repo050", calls[1][0])
+				require.Equal(t, "repo100", calls[2][0])
+			default:
+				require.Len(t, got, 50)
+				require.Len(t, calls, 1)
+			}
+		})
+	}
+}
+
+func TestOrgChangesArchiveOnly(t *testing.T) {
+	ctx := t.Context()
+	var lists, reads, checks atomic.Int32
+	var closed atomic.Bool
+	now := time.Now().UTC()
+	server := orgServer(t, func(req orgRequest) string {
+		if strings.Contains(req.Query, "fragment summary") {
+			checks.Add(1)
+			return repoAnswers(req, func(i int, row map[string]any) {
+				row["isArchived"] = true
+				if i == 0 && !closed.Load() {
+					row["issues"] = map[string]int{"totalCount": 1}
+				}
+			})
+		}
+		if strings.Contains(req.Variables.Query, "is:open") && strings.Contains(req.Variables.Query, "repo000 ") {
+			if lists.Add(1) == 1 {
+				return `null,"errors":[{"message":"unavailable"}]`
+			}
+			if !closed.Load() {
+				return fmt.Sprintf(`{"search":{"issueCount":1,"nodes":[%s]}}`, openNode("Issue", "repo000", 1, now))
+			}
+		}
+		return ""
+	})
+	client := &mockClient{getRepositoryFn: func(_ context.Context, o, n string) (*gh.Repository, error) {
+		return &gh.Repository{ID: new(testRepoID(o, n)), Owner: &gh.User{Login: &o}, Name: &n, Archived: new(true)}, nil
+	}, getIssueFn: func(context.Context, string, string, int) (*gh.Issue, error) {
+		if reads.Add(1) == 1 {
+			return nil, platform.ErrSyncBudgetExhausted
+		}
+		issue := buildOpenIssue(1, now)
+		if closed.Load() {
+			issue.State = new("closed")
+			issue.ClosedAt = makeTimestamp(now)
+		}
+		return issue, nil
+	}}
+	s := newOrgRepos(t, 101, server.URL, client)
+	repos := s.TrackedRepos()
+	for i := range repos {
+		repos[i].Archived = true
+	}
+	s.SetRepos(repos)
+	s.updateHosts(func(h *providerHostState) {
+		h.rateTrackers = map[string]*RateTracker{"github.com": NewRateTracker(s.db, "github.com", "host", "core")}
+	})
+	s.RunOnce(ctx)
+	require.NotEmpty(t, s.nextSyncAfter)
+	id := repos[0].RepoID
+	for i := range 2 {
+		row, err := s.db.GetRepoByID(ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, row.LastSyncStartedAt)
+		require.Nil(t, row.LastSyncCompletedAt)
+		orgRun(t, s)
+		require.EqualValues(t, i+1, reads.Load())
+	}
+	orgRun(t, s)
+	require.Positive(t, checks.Load())
+	require.EqualValues(t, 3, lists.Load())
+	require.EqualValues(t, 2, reads.Load())
+	closed.Store(true)
+	s.interval = 6 * time.Hour
+	s.SetClock(func() time.Time { return now.Add(13 * time.Hour) })
+	orgRun(t, s)
+	issue, err := s.db.GetIssueByRepoIDAndNumber(ctx, id, 1)
+	require.NoError(t, err)
+	require.Equal(t, "closed", issue.State)
+}
+
+func TestOrgChangesQuietDetails(t *testing.T) {
+	for _, mode := range []string{"old", "comment", "truncated"} {
+		t.Run(mode, func(t *testing.T) {
+			h := newDrainFreshnessHarness(t)
+			h.syncer.updateHosts(func(state *providerHostState) { state.budgets = map[string]*SyncBudget{h.bucket: NewSyncBudget(10000)} })
+			now := time.Now().UTC()
+			old := now.Add(-48 * time.Hour)
+			_, err := h.syncer.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_merge_requests SET ci_had_pending=1,updated_at=?,detail_fetched_at=?", old, old)
+			require.NoError(t, err)
+			var unconditional atomic.Bool
+			h.client.getIssueFn = func(_ context.Context, _, _ string, number int) (*gh.Issue, error) {
+				unconditional.Store(true)
+				issue := buildOpenIssue(number, now)
+				issue.ID = new(int64(number))
+				return issue, nil
+			}
+			updated := old
+			var fetched *time.Time
+			if mode != "old" {
+				updated = now
+			}
+			if mode == "comment" {
+				fetched = &old
+			}
+			_, err = h.syncer.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_issues SET updated_at=?,detail_fetched_at=?", updated, fetched)
+			require.NoError(t, err)
+			repos := h.syncer.TrackedRepos()
+			h.syncer.drainDetailQueue(WithSyncBudget(t.Context()), map[string]bool{h.bucket: true}, repos, repos...)
+			require.Positive(t, h.client.conditionalCalls.Load())
+			require.Equal(t, mode == "comment", h.client.issue.conditionalCalls.Load() > 0)
+			require.Equal(t, mode == "truncated", unconditional.Load())
 		})
 	}
 }

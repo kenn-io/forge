@@ -533,7 +533,9 @@ func (s *Syncer) liveRepoSyncTimes(ctx context.Context) (map[string]time.Time, [
 	oldest := make(map[string]time.Time)
 	var retry []RepoRef
 	now := time.Now().UTC()
-	for _, repo := range s.TrackedRepos() {
+	repos := s.TrackedRepos()
+	counts := countGitHubRepos(repos)
+	for _, repo := range repos {
 		if repo.Archived {
 			continue
 		}
@@ -547,7 +549,9 @@ func (s *Syncer) liveRepoSyncTimes(ctx context.Context) (map[string]time.Time, [
 			last = *stored.LastSyncCompletedAt
 		}
 		if last.IsZero() || stored != nil && stored.LastSyncError != "" {
-			retry = append(retry, repo)
+			if !counts.usesOrgChanges(repo) {
+				retry = append(retry, repo)
+			}
 			continue
 		}
 		if last.After(now) {

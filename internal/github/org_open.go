@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/shurcooL/githubv4"
@@ -13,6 +14,7 @@ import (
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
 	platformgithub "go.kenn.io/forge/platform/github"
+	"golang.org/x/sync/errgroup"
 )
 
 type orgOpenNode struct {
@@ -100,39 +102,54 @@ func (g *GraphQLFetcher) fetchItems(ctx context.Context, owner string, names []s
 	}
 }
 
-func (s *Syncer) listOpenItems(ctx context.Context, state *runState, groups [][]orgCandidate) {
+func (s *Syncer) listOpenItems(ctx context.Context, state *runState, groups [][]orgCandidate) map[int64]bool {
+	covered := make(map[int64]bool)
+	var mu sync.Mutex
 	ctx = WithEssentialSyncBudget(WithSyncSpendKind(ctx, SyncSpendDiscovery))
 	deadline := s.nowUTC().Add(s.interval)
-	stopped := make(map[string]bool)
+	var stopped sync.Map
+	var reads errgroup.Group
+	reads.SetLimit(max(1, int(s.parallelism.Load())))
 	for _, group := range groups {
 		bucket, _ := s.bucketKeyForRepo(group[0].ref, false)
 		for batch := range slices.Chunk(group, 50) {
-			if stopped[bucket] || ctx.Err() != nil || !s.nowUTC().Before(deadline) {
-				break
-			}
-			repo := batch[0].ref
-			if err := s.listOpenBatch(ctx, batch); err != nil {
-				s.recordRunError(state, repo, err, fmt.Sprintf("list open items for %s/%s: %v", repo.Owner, repo.Name, err))
-				if errors.Is(err, platform.ErrRateLimited) || errors.Is(err, platform.ErrSyncBudgetExhausted) {
-					stopped[bucket] = true
+			reads.Go(func() error {
+				if _, stop := stopped.Load(bucket); stop || ctx.Err() != nil || !s.nowUTC().Before(deadline) {
+					return nil
 				}
-			}
+				repo := batch[0].ref
+				ids, err := s.listOpenBatch(ctx, batch)
+				if err == nil {
+					mu.Lock()
+					for _, id := range ids {
+						covered[id] = true
+					}
+					mu.Unlock()
+				} else {
+					s.recordRunError(state, repo, err, fmt.Sprintf("list open items for %s/%s: %v", repo.Owner, repo.Name, err))
+					if errors.Is(err, platform.ErrRateLimited) || errors.Is(err, platform.ErrSyncBudgetExhausted) {
+						stopped.Store(bucket, true)
+					}
+				}
+				return nil
+			})
 		}
 	}
+	_ = reads.Wait()
+	return covered
 }
 
-func (s *Syncer) listOpenBatch(ctx context.Context, batch []orgCandidate) error {
+func (s *Syncer) listOpenBatch(ctx context.Context, batch []orgCandidate) ([]int64, error) {
 	repo := batch[0].ref
 	fetcher := s.fetcherForContext(ctx, repo)
 	if fetcher == nil {
-		return errors.New("GitHub GraphQL unavailable")
+		return nil, errors.New("GitHub GraphQL unavailable")
 	}
 	if !s.graphQLReadAllowed(ctx, repo, fetcher) {
-		return platform.ErrRateLimited
+		return nil, platform.ErrRateLimited
 	}
 	at := slices.MinFunc(batch, func(a, b orgCandidate) int { return a.row.CreatedAt.Compare(b.row.CreatedAt) }).row.CreatedAt
-	_, err := s.searchItems(ctx, fetcher, batch, "is:open", 0, at)
-	return err
+	return s.searchItems(ctx, fetcher, batch, "is:open", 0, at)
 }
 
 // A search that includes an unknown repository can still publish known items,

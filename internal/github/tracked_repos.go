@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"go.kenn.io/forge/internal/platformdb"
 	"go.kenn.io/forge/platform"
 )
 
@@ -215,6 +216,31 @@ func (s *Syncer) SetReposWithContext(ctx context.Context, repos []RepoRef, retry
 		refs = append(refs, platformRepoRef(repo))
 	}
 	if s.AutomaticSyncEnabled() && s.archiveLifecycle != nil {
+		counts := countGitHubRepos(repos)
+		var known map[platform.RepositoryIdentity]bool
+		for i, repo := range repos {
+			if !counts.usesOrgChanges(repo) || repo.ConfiguredRepoPath != "" || repo.Key.IsZero() {
+				continue
+			}
+			if known == nil {
+				entries, err := s.db.ListRepos(ctx)
+				if err != nil {
+					slog.Warn("list known repositories", "err", err)
+					break
+				}
+				known = make(map[platform.RepositoryIdentity]bool, len(entries))
+				for _, row := range entries {
+					known[platform.RepositoryIdentity{Provider: row.Platform, PlatformHost: row.PlatformHost, Key: row.Key}] = true
+				}
+			}
+			if !known[repo.Identity()] {
+				if _, err := s.db.ObserveRepository(ctx, platformdb.DBRepoIdentity(refs[i])); err != nil {
+					slog.Warn("record listed repository", "owner", repo.Owner, "name", repo.Name, "err", err)
+					continue
+				}
+				known[repo.Identity()] = true
+			}
+		}
 		seeded, err := s.archiveLifecycle.EnsureConfigured(ctx, refs)
 		if err != nil {
 			return fmt.Errorf("seed archive discovery: %w", err)
@@ -251,8 +277,7 @@ func (s *Syncer) IsTrackedRepo(owner, name string) bool {
 }
 
 // ArchivedRepositories returns the identities of tracked repositories their
-// provider reports archived. Live sync skips them, so their sync times stop
-// moving, while archive collection keeps their history current.
+// provider reports archived. Archive collection keeps their history current.
 func (s *Syncer) ArchivedRepositories() map[platform.RepositoryIdentity]bool {
 	s.reposMu.Lock()
 	defer s.reposMu.Unlock()

@@ -2,10 +2,14 @@ package github
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
+	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/shurcooL/githubv4"
@@ -13,6 +17,7 @@ import (
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
 	platformgithub "go.kenn.io/forge/platform/github"
+	"golang.org/x/sync/errgroup"
 )
 
 type orgItem struct {
@@ -123,6 +128,13 @@ type orgCandidate struct {
 	row db.Repo
 }
 
+func (c orgCandidate) lastRead() time.Time {
+	if c.row.LastSyncStartedAt == nil {
+		return time.Time{}
+	}
+	return *c.row.LastSyncStartedAt
+}
+
 type githubOwner struct{ host, owner string }
 
 func ownerOf(r RepoRef) githubOwner {
@@ -196,38 +208,46 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 		at := s.nowUTC()
 		since := at
 		var candidates, fresh []orgCandidate
+		listArchive := func(c orgCandidate) {
+			if err := s.db.UpdateRepoSyncStarted(ctx, c.row.ID, at); err != nil {
+				runErr = err
+				return
+			}
+			fresh = append(fresh, c)
+		}
 		for _, r := range group {
 			row := rows[r.Identity()]
-			if empty[row.ID] && (!repoMatchesAnyIntent(r, priority) || !repoMatchesAnyIntent(r, bypass)) {
-				fresh = append(fresh, orgCandidate{r, row})
+			if row.ID == 0 {
 				continue
 			}
-			if row.LastSyncCompletedAt == nil || row.LastSyncError != "" || repoMatchesAnyIntent(r, priority) || repoMatchesAnyIntent(r, bypass) {
+			c := orgCandidate{r, row}
+			requested, bypassed := repoMatchesAnyIntent(r, priority), repoMatchesAnyIntent(r, bypass)
+			if !r.Archived && empty[row.ID] && !(requested && bypassed) {
+				skip[r] = true
+				fresh = append(fresh, c)
 				continue
 			}
-			if row.LastSyncStartedAt != nil {
-				if row.LastSyncCompletedAt.Before(*row.LastSyncStartedAt) {
-					continue
+			if requested || bypassed || row.LastSyncCompletedAt == nil || row.LastSyncError != "" ||
+				row.LastSyncStartedAt != nil && row.LastSyncStartedAt.After(*row.LastSyncCompletedAt) {
+				if r.Archived {
+					listArchive(c)
 				}
-				// Spread daily reads over 12 hours for repositories added together.
-				due := dailyRefetchInterval - time.Duration(row.ID%720)*time.Minute
-				if at.Sub(*row.LastSyncStartedAt) >= due {
-					continue
-				}
+				continue
 			}
 			if row.LastSyncCompletedAt.Before(since) {
 				since = *row.LastSyncCompletedAt
 			}
-			candidates = append(candidates, orgCandidate{r, row})
+			candidates = append(candidates, c)
 		}
 		var changes map[int64]time.Time
 		var queryErr error
+		var fetcher *GraphQLFetcher
+		queryCtx := WithEssentialSyncBudget(WithSyncSpendKind(ctx, SyncSpendDiscovery))
 		// Allow an extra hour for late indexing. Never advance past the
 		// start of the search: items can move between pages while we read.
 		if len(candidates) > 0 {
 			repo := group[0]
-			queryCtx := WithEssentialSyncBudget(WithSyncSpendKind(ctx, SyncSpendDiscovery))
-			fetcher := s.fetcherForContext(queryCtx, repo)
+			fetcher = s.fetcherForContext(queryCtx, repo)
 			if fetcher == nil || !s.graphQLReadAllowed(queryCtx, repo, fetcher) {
 				queryErr = errors.New("GitHub GraphQL unavailable or out of quota")
 			} else {
@@ -235,60 +255,74 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 			}
 			if queryErr != nil {
 				slog.Warn("check organization changes failed", "owner", repo.Owner, "err", queryErr)
+				runErr = fmt.Errorf("check changes for %s: %w", repo.Owner, queryErr)
 			}
 		}
-		// Put first reads behind changes and spread them over a day.
-		share := (time.Duration(len(group))*s.interval + dailyRefetchInterval - 1) / dailyRefetchInterval
-		if budget, ok := s.BudgetForRepo(group[0]); ok {
-			snapshot := budget.Snapshot()
-			elapsed := time.Hour - snapshot.ResetAt.Sub(s.nowUTC())
-			if time.Duration(snapshot.Spent)*time.Hour >= time.Duration(snapshot.BackgroundLimit)*elapsed {
-				share = 0
-			}
-		}
-		var ids []int64
+		var unchanged []orgCandidate
 		for _, c := range candidates {
 			id, _ := c.ref.Key.ID()
-			var cutoff time.Time
-			if c.row.LastSyncStartedAt == nil {
-				if queryErr != nil {
-					// Individual reads cover failed checks except for listed repositories.
-					runErr = fmt.Errorf("check changes for %s: %w", c.ref.Owner, queryErr)
-				}
-				cutoff = c.row.CreatedAt.Add(-s.interval)
-			} else {
-				if queryErr != nil {
-					continue
-				}
-				// GitHub and the local clock can disagree about which happened first.
-				cutoff = c.row.LastSyncStartedAt.Add(-s.interval)
+			cutoff := c.row.CreatedAt
+			if c.row.LastSyncStartedAt != nil {
+				cutoff = *c.row.LastSyncStartedAt
 			}
-			if queryErr == nil && !changes[id].Before(cutoff.Truncate(time.Second)) {
+			if queryErr == nil && !changes[id].Before(cutoff.Add(-s.interval).Truncate(time.Second)) {
+				if c.ref.Archived {
+					s.archivedItems.Delete(c.row.ID)
+					listArchive(c)
+				}
+				continue
+			}
+			unchanged = append(unchanged, c)
+		}
+		share := int((time.Duration(len(group))*s.interval + dailyRefetchInterval - 1) / dailyRefetchInterval)
+		budget, _ := s.BudgetForRepo(group[0])
+		var owed map[int64]bool
+		if queryErr == nil && len(unchanged) > 0 {
+			owed, err = s.checkRepos(queryCtx, fetcher, unchanged, at, budget)
+			if err != nil {
+				runErr = err
+			}
+		}
+		if budget != nil {
+			share = min(share, budget.Spare()/14-len(owed))
+		}
+		var daily []orgCandidate
+		var ids []int64
+		for _, c := range unchanged {
+			if owed[c.row.ID] {
+				if c.ref.Archived {
+					s.archivedItems.Delete(c.row.ID)
+					fresh = append(fresh, c)
+				}
 				continue
 			}
 			skip[c.ref] = true
-			if c.row.LastSyncStartedAt == nil && share > 0 {
-				first = append(first, c.ref)
-				share--
-				continue
-			}
-			quiet = append(quiet, c.ref)
 			if queryErr == nil {
 				ids = append(ids, c.row.ID)
 			}
+			if c.ref.Archived {
+				continue
+			}
+			// Spread repositories added together across the second half of a day.
+			due := dailyRefetchInterval - time.Duration(c.row.ID%720)*time.Minute
+			if queryErr == nil && share > 0 && (c.row.LastSyncStartedAt == nil || at.Sub(*c.row.LastSyncStartedAt) >= due) {
+				daily = append(daily, c)
+			} else {
+				quiet = append(quiet, c.ref)
+			}
 		}
-		if len(fresh) > 100 {
-			for _, c := range fresh {
-				skip[c.ref] = true
+		slices.SortStableFunc(daily, func(a, b orgCandidate) int {
+			return a.lastRead().Compare(b.lastRead())
+		})
+		for i, c := range daily {
+			if i < share {
+				first = append(first, c.ref)
+			} else {
+				quiet = append(quiet, c.ref)
 			}
-			for share > 0 && len(fresh) > 0 {
-				first = append(first, fresh[0].ref)
-				fresh = fresh[1:]
-				share--
-			}
-			if len(fresh) > 0 {
-				lists = append(lists, fresh)
-			}
+		}
+		if len(fresh) > 0 {
+			lists = append(lists, fresh)
 		}
 		if err := s.db.MarkReposCurrent(ctx, ids, at); err != nil {
 			slog.Warn("mark unchanged repositories current failed", "err", err)
@@ -296,8 +330,112 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 	}
 	for _, r := range repos {
 		if !skip[r] {
+			if r.Archived {
+				r.RepoID = rows[r.Identity()].ID
+			}
 			read = append(read, r)
 		}
 	}
 	return append(read, first...), quiet, lists, len(first), runErr
+}
+
+// Spread checks over six hours. Keep failed entries due, behind older work.
+func (s *Syncer) checkRepos(ctx context.Context, g *GraphQLFetcher, candidates []orgCandidate, at time.Time, budget *SyncBudget) (map[int64]bool, error) {
+	const batchSize = 50
+	const period = 6 * time.Hour
+	before := at.Add(-12 * time.Hour)
+	refs := make(map[int64]RepoRef, len(candidates))
+	ids := make([]int64, 0, len(candidates))
+	for _, c := range candidates {
+		refs[c.row.ID] = c.ref
+		ids = append(ids, c.row.ID)
+	}
+	batches := (time.Duration(len(ids))*s.interval + batchSize*period - 1) / (batchSize * period)
+	due, err := s.db.DueRepoChecks(ctx, ids, before, int(batches)*batchSize)
+	if err != nil {
+		return nil, err
+	}
+	owed := make(map[int64]bool)
+	for group := range slices.Chunk(due, batchSize*max(1, int(s.parallelism.Load()))) {
+		if ctx.Err() != nil || budget != nil && len(owed) > budget.Spare()/14 {
+			break
+		}
+		var reads errgroup.Group
+		var mu sync.Mutex
+		for batch := range slices.Chunk(group, batchSize) {
+			reads.Go(func() error {
+				checked, changed, failed := g.checkRepoBatch(ctx, batch, refs)
+				mu.Lock()
+				for _, id := range changed {
+					owed[id] = true
+				}
+				mu.Unlock()
+				return errors.Join(s.db.MarkReposChecked(ctx, checked, at, nil), s.db.MarkReposChecked(ctx, changed, at.Add(-issueFullReadInterval), &at), s.db.MarkReposChecked(ctx, failed, before, nil))
+			})
+		}
+		if err := reads.Wait(); err != nil {
+			return owed, err
+		}
+	}
+	return owed, nil
+}
+
+func (g *GraphQLFetcher) checkRepoBatch(ctx context.Context, batch []db.RepoCheck, refs map[int64]RepoRef) (checked, changed, failed []int64) {
+	owner := refs[batch[0].ID].Owner
+	var query strings.Builder
+	query.WriteString("query {")
+	for _, row := range batch {
+		fmt.Fprintf(&query, "r%d:repository(owner:%q,name:%q){...summary} ", row.ID, owner, refs[row.ID].Name)
+	}
+	query.WriteString("} fragment summary on Repository {databaseId nameWithOwner isArchived issues(states:OPEN){totalCount} pullRequests(states:OPEN){totalCount} latestRelease{tagName}}")
+	result, err := g.fetchBatch(tokenauth.WithGitHubOwner(ctx, owner), query.String(), nil)
+	missing, unknown := map[string]bool{}, map[string]bool{}
+	for _, problem := range result.Errors {
+		if len(problem.Path) == 0 {
+			err = errors.New(problem.Message)
+			break
+		}
+		alias, _ := problem.Path[0].(string)
+		if problem.Type == "NOT_FOUND" && len(problem.Path) == 1 {
+			missing[alias] = true
+		} else {
+			unknown[alias] = true
+			slog.Warn("check repository failed", "owner", owner, "path", problem.Path, "err", problem.Message)
+		}
+	}
+	if err != nil {
+		slog.Warn("check repository batch failed", "owner", owner, "err", err)
+	}
+	type count struct {
+		Total int `json:"totalCount"`
+	}
+	for _, row := range batch {
+		alias := "r" + strconv.FormatInt(row.ID, 10)
+		ref := refs[row.ID]
+		id, _ := ref.Key.ID()
+		var repo struct {
+			ID       int64  `json:"databaseId"`
+			Name     string `json:"nameWithOwner"`
+			Archived bool   `json:"isArchived"`
+			Issues   *count `json:"issues"`
+			PRs      *count `json:"pullRequests"`
+			Release  struct {
+				Tag string `json:"tagName"`
+			} `json:"latestRelease"`
+		}
+		switch {
+		case err != nil || unknown[alias]:
+			failed = append(failed, row.ID)
+		case missing[alias]:
+			changed = append(changed, row.ID)
+		case json.Unmarshal(result.Data[alias], &repo) != nil || repo.ID == 0 || repo.Name == "" || repo.Issues == nil || repo.PRs == nil:
+			failed = append(failed, row.ID)
+		case repo.ID != id || !strings.EqualFold(repo.Name, ref.Owner+"/"+ref.Name) || repo.Archived != ref.Archived ||
+			repo.Issues.Total != row.Issues || repo.PRs.Total != row.PullRequests || !repo.Archived && repo.Release.Tag != row.LatestRelease:
+			changed = append(changed, row.ID)
+		default:
+			checked = append(checked, row.ID)
+		}
+	}
+	return
 }

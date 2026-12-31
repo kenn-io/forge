@@ -28,12 +28,12 @@ live in [`notifications-in-activity.md`](./notifications-in-activity.md).
 
 - Above 100 tracked GitHub repositories per host and owner, query changed issues,
   pull requests, and pushes per credential. Advance quiet repositories only on a
-  complete answer. Keep pending checks in the detail queue, and rotate full reads
-  daily for deletions and releases. Defer archive checks until after live reads
-  only for these owners and only during full passes.
-  List open items together for more than 100 new repositories per credential.
-  Record completion without a start until the first individual read. Load details
-  on open, on changes, or in the daily rotation while under budget pace.
+  complete answer. List new repositories' open items together. Check identities,
+  archive state, open counts, and live releases by name in batches. Record a
+  full issue list or a matching check in `issues_full_read_at`; backdate it on
+  differences to force a full list and on errors to retry behind older checks.
+  Mark archived reads complete only after listing and revisiting open items.
+  Keep changes and pending checks ahead of daily reads, which use spare quota.
 
 - **Detail-fetched honesty:** marking an item detail-fetched requires comments,
   reviews, review threads, commits, and system timeline events to match that

@@ -134,7 +134,7 @@ func TestClosedItemsCatchUp(t *testing.T) {
 	var ranges [][2]time.Time
 	server := newMemoryServer(t, orgHandler(t, func(req orgRequest) string {
 		from, to := closedRange(t, req)
-		if to.Sub(from) > 48*time.Hour {
+		if to.Equal(now) && to.Sub(from) > 48*time.Hour {
 			return `{"search":{"issueCount":1250}}`
 		}
 		ranges = append(ranges, [2]time.Time{from, to})
@@ -144,25 +144,25 @@ func TestClosedItemsCatchUp(t *testing.T) {
 		issue, err := s.db.GetIssueByRepoIDAndNumber(ctx, s.repos[0].RepoID, 1)
 		require.NoError(t, err)
 		require.NotNil(t, issue, "publish the newest closures before searching older ones")
-		due, err := s.db.DueClosedItems(ctx, oldest, now)
-		require.NoError(t, err)
-		require.Len(t, due, 2)
-		require.True(t, due[0].Through.Equal(start))
-		require.True(t, due[1].Through.Equal(now.Add(-6*time.Hour)))
 		return ""
 	}))
 	s = orgTestRepos(t, 2, server.URL, &mockClient{})
 	s.SetClock(func() time.Time { return now })
 	closedQuota(s, now, "host")
 	for i, at := range []time.Time{start, now.Add(-6 * time.Hour)} {
-		require.NoError(t, s.db.ExtendClosedItems(ctx, map[int64]string{s.repos[i].RepoID: "acme/" + s.repos[i].Name}, oldest, oldest, at))
+		require.NoError(t, s.db.ExtendClosedItems(ctx, map[int64]string{s.repos[i].RepoID: "acme/" + s.repos[i].Name}, oldest, at))
 	}
 	require.True(t, s.loadClosedItems(ctx))
-	require.Len(t, ranges, 2)
-	require.Equal(t, now, ranges[0][1])
-	require.Equal(t, 73*time.Hour*500/1250, ranges[0][1].Sub(ranges[0][0]))
-	require.Equal(t, ranges[0][0], ranges[1][1])
-	require.Equal(t, start.Add(-time.Hour), ranges[1][0])
+	since := now.Add(-73 * time.Hour * 500 / 1250)
+	require.Equal(t, [][2]time.Time{{since, now}}, ranges)
+	due, err := s.db.DueClosedItems(ctx, oldest, now.Add(-6*time.Hour))
+	require.NoError(t, err)
+	require.Len(t, due, 1)
+	require.Equal(t, s.repos[0].RepoID, due[0].ID)
+	require.True(t, due[0].Since.Equal(since))
+	require.True(t, due[0].Through.Equal(now))
+	require.True(t, s.loadClosedItems(ctx))
+	require.Equal(t, [][2]time.Time{{since, now}, {oldest, since}}, ranges)
 	require.False(t, s.loadClosedItems(ctx))
 	mr, err := s.db.GetMergeRequest(ctx, "github", "github.com", "acme", "repo000", 2)
 	require.NoError(t, err)

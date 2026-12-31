@@ -1394,9 +1394,9 @@ func (d *DB) DueClosedItems(ctx context.Context, oldest, refresh time.Time) ([]C
 	return repos, rows.Err()
 }
 
-// ExtendClosedItems joins only touching ranges. Once all coverage has aged out,
-// start over with the newest range instead of filling the expired gap.
-func (d *DB) ExtendClosedItems(ctx context.Context, routes map[int64]string, oldest, since, through time.Time) error {
+// ExtendClosedItems joins touching ranges and keeps the newer range across a gap.
+// The next backward search resumes at its start.
+func (d *DB) ExtendClosedItems(ctx context.Context, routes map[int64]string, since, through time.Time) error {
 	payload, err := json.Marshal(routes)
 	if err != nil {
 		return err
@@ -1404,11 +1404,11 @@ func (d *DB) ExtendClosedItems(ctx context.Context, routes map[int64]string, old
 	_, err = d.execContext(ctx, `
         UPDATE forge_repos SET
             closed_items_since = CASE WHEN closed_items_since IS NULL OR closed_items_through < ?1
-                                      THEN ?2 ELSE min(closed_items_since, ?2) END,
-            closed_items_through = max(coalesce(closed_items_through, ?3), ?3)
-        WHERE (id, repo_path_key) IN (SELECT CAST(key AS INTEGER), lower(value) FROM json_each(?4))
+                                      THEN ?1 ELSE min(closed_items_since, ?1) END,
+            closed_items_through = max(coalesce(closed_items_through, ?2), ?2)
+        WHERE (id, repo_path_key) IN (SELECT CAST(key AS INTEGER), lower(value) FROM json_each(?3))
           AND (closed_items_since IS NULL OR closed_items_through < ?1
-               OR (closed_items_since <= ?3 AND closed_items_through >= ?2))`, oldest, since, through, string(payload))
+               OR (closed_items_since <= ?2 AND closed_items_through >= ?1))`, since, through, string(payload))
 	return err
 }
 

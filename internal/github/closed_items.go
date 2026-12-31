@@ -74,7 +74,7 @@ func (s *Syncer) loadClosedItems(ctx context.Context) bool {
 		if err != nil || !admission.Allowed {
 			continue
 		}
-		if err := s.searchClosedRange(admission.Context, b, oldest); err != nil {
+		if err := s.searchClosedRange(admission.Context, b); err != nil {
 			slog.Warn("load closed GitHub items", "owner", b.owner, "host", b.host, "err", err)
 			if s.closedRetry == nil {
 				s.closedRetry = make(map[int64]time.Time)
@@ -89,7 +89,7 @@ func (s *Syncer) loadClosedItems(ctx context.Context) bool {
 	return false
 }
 
-func (s *Syncer) searchClosedRange(ctx context.Context, b *closedBatch, oldest time.Time) error {
+func (s *Syncer) searchClosedRange(ctx context.Context, b *closedBatch) error {
 	for since, through := b.since, b.through; ; {
 		span, limit := through.Sub(since), 1000
 		if span > 24*time.Hour {
@@ -109,15 +109,10 @@ func (s *Syncer) searchClosedRange(ctx context.Context, b *closedBatch, oldest t
 		if ids == nil {
 			return errors.New("GitHub search returned an unknown repository")
 		}
-		// Catch-up coverage only touches the stored range after the oldest slice.
-		if b.catchUp && since.After(b.since) {
-			through, since = since, b.since
-			continue
-		}
 		routes := make(map[int64]string, len(b.repos))
 		for _, c := range b.repos {
 			routes[c.row.ID] = c.ref.Owner + "/" + c.ref.Name
 		}
-		return s.db.ExtendClosedItems(ctx, routes, oldest, since, b.through)
+		return s.db.ExtendClosedItems(ctx, routes, since, through)
 	}
 }

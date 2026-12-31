@@ -7223,7 +7223,7 @@ func TestClosedItemsCoverage(t *testing.T) {
 	require.Equal(t, id, rows[0].ID)
 	require.False(t, rows[0].Synced)
 	extend := func(from, to time.Time) {
-		require.NoError(t, d.ExtendClosedItems(ctx, map[int64]string{id: "acme/one"}, oldest, from, to))
+		require.NoError(t, d.ExtendClosedItems(ctx, map[int64]string{id: "acme/one"}, from, to))
 	}
 	extend(oldest.AddDate(-1, 0, 0), oldest.Add(-time.Hour))
 	extend(refresh, now)

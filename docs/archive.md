@@ -9,7 +9,7 @@ generated: { by: human:rodboev, at: "2026-12-03T00:15:03Z" }
 
 You can use Kenn Forge to backfill provider activity into its local SQLite database and run local reports on it. Archive work runs alongside live sync and spends only spare provider capacity, so it keeps a reserve for live work without waiting for sync to go idle. Reports read only local data and do not spend provider requests.
 
-On GitHub, Forge automatically loads issues and pull requests closed in the past year, starting with the most recent closures. It uses spare quota and checks for new closures about every six hours. You can search titles and descriptions before opening an item. Opening it loads comments and reviews. The `archive pause` command pauses this work too.
+On GitHub, Forge automatically loads issues and pull requests closed in the past year, starting with the most recent closures. It uses spare quota and checks for new closures about every six hours. You can search titles before opening an item. Opening it loads comments and reviews. The `archive pause` command pauses this work too.
 
 ## Sync capacity
 

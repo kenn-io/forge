@@ -111,7 +111,7 @@ url_api = "https://api.github.com/repos/oven-sh/bun/releases/assets/665260164"
 [[tools."github:F1bonacc1/process-compose"]]
 version = "1.130.0"
 backend = "github:F1bonacc1/process-compose"
-specifiers = ["latest"]
+specifiers = ["1.130.0"]
 
 [tools."github:F1bonacc1/process-compose"."platforms.linux-arm64"]
 checksum = "sha256:dfc9200f1d27f07a89598e82a6bca47325c14885b7d8f0c8df3fcbebcdc271ee"

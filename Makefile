@@ -56,7 +56,7 @@ export GOFLAGS
 DEV_LOG_DIR ?= tmp/logs
 DEV_BACKEND_LOG ?= $(DEV_LOG_DIR)/backend-dev.log
 # renovate: datasource=npm depName=vite-plus
-VITE_PLUS_VERSION := 1.8.0
+VITE_PLUS_VERSION := 1.12.0
 VITE_PLUS_BIN := node ./node_modules/vite-plus/bin/vp
 VITE_PLUS_FRONTEND_BIN := node ../node_modules/vite-plus/bin/vp
 VITE_PLUS_PACKAGE_BIN := node ../../node_modules/vite-plus/bin/vp

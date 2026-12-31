@@ -103,7 +103,8 @@ func (s *Syncer) syncRepoResolving(
 		return err
 	}
 
-	if err := s.db.UpdateRepoSyncStarted(ctx, repoID, time.Now().UTC()); err != nil {
+	startedAt := time.Now().UTC()
+	if err := s.db.UpdateRepoSyncStarted(ctx, repoID, startedAt); err != nil {
 		return fmt.Errorf("mark sync started for %s/%s: %w", repo.Owner, repo.Name, err)
 	}
 
@@ -197,7 +198,8 @@ func (s *Syncer) syncRepoResolving(
 	if syncErr != nil {
 		syncErrStr = syncErr.Error()
 	}
-	if err := s.db.UpdateRepoSyncCompleted(ctx, repoID, time.Now().UTC(), syncErrStr); err != nil {
+	// The read is only current as of its start; later changes may be missing from it.
+	if err := s.db.UpdateRepoSyncCompleted(ctx, repoID, startedAt, syncErrStr); err != nil {
 		slog.Error("mark sync completed", "repo", repo.Owner+"/"+repo.Name, "err", err)
 	}
 	// Keep the API result, but retry the missed fetch even if GitHub reports no changes.

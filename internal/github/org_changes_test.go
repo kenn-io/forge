@@ -111,7 +111,7 @@ func TestOrgChangesQuiet(t *testing.T) {
 			s.SetClock(func() time.Time { return time.Now().Add(tc.away) })
 			got := orgRun(t, s)
 			if tc.n == 101 && tc.away == 0 {
-				require.Equal(t, []string{"repo000"}, got)
+				require.Empty(t, got)
 				require.Equal(t, int32(1), searches.Load())
 				require.Empty(t, s.Status().LastError)
 				return
@@ -225,24 +225,27 @@ func TestOrgChangesDaily(t *testing.T) {
 			}
 			return &gh.Repository{ID: new(testRepoID(owner, name)), Owner: &gh.User{Login: &owner}, Name: &name}, nil
 		}
-		seen := map[string]bool{}
-		read := func() []string {
-			t.Helper()
-			names := orgRun(t, s)
-			require.Contains(t, names, "repo000")
-			for _, name := range names {
-				seen[name] = true
-			}
-			return names
+		last := map[string]time.Time{}
+		for _, repo := range s.TrackedRepos() {
+			last[repo.Name] = time.Now().Add(-7 * time.Hour)
 		}
-		for range 100 {
+		missing := false
+		for range 2 * 24 * time.Hour / s.interval {
 			time.Sleep(s.interval)
-			read()
+			names := orgRun(t, s)
+			require.Less(t, len(names), 10)
+			if missing {
+				require.Contains(t, names, "repo000")
+			}
+			for _, name := range names {
+				last[name] = time.Now()
+				missing = missing || name == "repo000"
+			}
+			for name, at := range last {
+				require.LessOrEqual(t, time.Since(at), 24*time.Hour, name)
+			}
 		}
-		require.Len(t, seen, 100)
-		time.Sleep(24*time.Hour - 100*s.interval)
-		require.Len(t, read(), 90)
-		require.Len(t, seen, 101)
+		require.True(t, missing)
 	})
 }
 
@@ -347,7 +350,7 @@ func TestOrgChangesMovedResult(t *testing.T) {
 				return ""
 			}
 			if nextPass {
-				assert.Contains(t, req.Variables.Query, start.Add(-7*time.Hour-5*time.Minute).Format(time.RFC3339))
+				assert.Contains(t, req.Variables.Query, start.Add(-5*time.Minute).Format(time.RFC3339))
 				return fmt.Sprintf(`{"search":{"issueCount":1,"nodes":[{"updatedAt":%q,"repository":{"databaseId":%d}}]}}`, start.Add(time.Second).Format(time.RFC3339), testRepoID("acme", "repo090"))
 			}
 			more := req.Variables.Cursor == ""
@@ -358,9 +361,9 @@ func TestOrgChangesMovedResult(t *testing.T) {
 			return fmt.Sprintf(`{"search":{"issueCount":2,"nodes":[{"updatedAt":%q,"repository":{"databaseId":1}}],"pageInfo":{"hasNextPage":%t,"endCursor":"second"}}}`, start.Add(-time.Hour).Format(time.RFC3339), more)
 		}))
 		s := orgTestRepos(t, 101, server.URL, &mockClient{})
-		require.Equal(t, []string{"repo000"}, orgRun(t, s))
+		require.Empty(t, orgRun(t, s))
 		nextPass = true
-		require.Equal(t, []string{"repo090", "repo001"}, orgRun(t, s))
+		require.Equal(t, []string{"repo090"}, orgRun(t, s))
 	})
 }
 

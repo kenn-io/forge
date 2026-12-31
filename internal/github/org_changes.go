@@ -146,7 +146,7 @@ func (counts githubOwnerCounts) usesOrgChanges(r RepoRef) bool {
 }
 
 // splitUnchanged keeps configured order for changed and explicitly requested
-// repositories. Only the daily sweep moves to the back of the worker queue.
+// repositories.
 func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, repos, priority, bypass []RepoRef, eligible map[string]bool) (read, quiet []RepoRef, runErr error) {
 	type groupKey struct {
 		githubOwner
@@ -185,28 +185,25 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 		rows[platform.RepositoryIdentity{Provider: row.Platform, PlatformHost: row.PlatformHost, Key: row.Key}] = row
 	}
 	skip := make(map[RepoRef]bool)
-	var daily []RepoRef
 	for _, group := range groups {
 		at := s.nowUTC()
-		var newest time.Time
 		since := at
 		var candidates []orgCandidate
 		for _, r := range group {
 			row := rows[r.Identity()]
-			if row.LastSyncCompletedAt != nil && row.LastSyncCompletedAt.After(newest) {
-				newest = *row.LastSyncCompletedAt
-			}
 			if repoMatchesAnyIntent(r, priority) || repoMatchesAnyIntent(r, bypass) {
 				continue
 			}
 			if row.LastSyncStartedAt == nil || row.LastSyncCompletedAt == nil || row.LastSyncCompletedAt.Before(*row.LastSyncStartedAt) {
 				continue
 			}
-			if row.LastSyncError != "" || at.Sub(*row.LastSyncStartedAt) > dailyRefetchInterval {
+			// Spread daily reads over 12 hours for repositories added together.
+			due := dailyRefetchInterval - time.Duration(row.ID%720)*time.Minute
+			if row.LastSyncError != "" || at.Sub(*row.LastSyncStartedAt) >= due {
 				continue
 			}
-			if row.LastSyncStartedAt.Before(since) {
-				since = *row.LastSyncStartedAt
+			if row.LastSyncCompletedAt.Before(since) {
+				since = *row.LastSyncCompletedAt
 			}
 			candidates = append(candidates, orgCandidate{r, row})
 		}
@@ -228,14 +225,6 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 				continue
 			}
 		}
-		slices.SortStableFunc(candidates, func(a, b orgCandidate) int {
-			return a.row.LastSyncStartedAt.Compare(*b.row.LastSyncStartedAt)
-		})
-		// A full read is only useful after the six-hour incremental window.
-		// Cover the remaining hours, including any missed passes during sleep.
-		const window = dailyRefetchInterval - issueFullReadInterval
-		elapsed := min(max(at.Sub(newest), s.interval), dailyRefetchInterval)
-		share := (time.Duration(len(group))*elapsed + window - 1) / window
 		var ids []int64
 		for _, c := range candidates {
 			// GitHub and the local clock can disagree about which happened first.
@@ -244,11 +233,6 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 				continue
 			}
 			skip[c.ref] = true
-			if share > 0 && at.Sub(*c.row.LastSyncStartedAt) >= issueFullReadInterval {
-				daily = append(daily, c.ref)
-				share--
-				continue
-			}
 			quiet = append(quiet, c.ref)
 			ids = append(ids, c.row.ID)
 		}
@@ -261,5 +245,5 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 			read = append(read, r)
 		}
 	}
-	return append(read, daily...), quiet, runErr
+	return read, quiet, runErr
 }

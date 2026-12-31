@@ -106,8 +106,9 @@ func TestClosedItemsBatchOrder(t *testing.T) {
 	server := newMemoryServer(t, orgHandler(t, func(req orgRequest) string {
 		from, to := closedRange(t, req)
 		if from.Equal(now.AddDate(-1, 0, 0)) && to.Equal(now) {
-			return `{"search":{"issueCount":501}}`
+			return `{"search":{"issueCount":1000}}`
 		}
+		require.Equal(t, now.Sub(now.AddDate(-1, 0, 0))/2, to.Sub(from))
 		sizes = append(sizes, strings.Count(req.Variables.Query, "repo:acme/"))
 		require.Equal(t, len(sizes) <= 2, to.Equal(now))
 		return ""

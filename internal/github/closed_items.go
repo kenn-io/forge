@@ -99,7 +99,7 @@ func (s *Syncer) searchClosedRange(ctx context.Context, b *closedBatch, oldest t
 		filter := "is:closed closed:" + since.Format(time.RFC3339) + ".." + through.Format(time.RFC3339)
 		ids, err := s.searchItems(ctx, b.fetcher, b.repos, filter, limit, time.Time{})
 		if count, ok := errors.AsType[errTooManyItems](err); ok {
-			span := max(24*time.Hour, through.Sub(since)*time.Duration(limit)/time.Duration(count)).Truncate(time.Second)
+			span := max(24*time.Hour, through.Sub(since)/time.Duration(count)*time.Duration(limit)).Truncate(time.Second)
 			since = through.Add(-span)
 			continue
 		}

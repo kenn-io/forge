@@ -31,6 +31,7 @@ export function discardDocsDraft(folder: string, doc: string): void {
   drafts.discard(draftKey(folder, doc));
 }
 
+/** Return false if the move failed or the new draft won't survive a reload. */
 export function moveDocsDraft(folder: string, from: string, to: string): boolean {
-  return drafts.move(draftKey(folder, from), draftKey(folder, to));
+  return drafts.move(draftKey(folder, from), draftKey(folder, to)) && !drafts.inMemoryOnly(draftKey(folder, to));
 }

@@ -548,13 +548,11 @@ func (s *Syncer) liveRepoSyncTimes(ctx context.Context) (map[string]time.Time, [
 		if stored != nil && stored.LastSyncCompletedAt != nil {
 			last = *stored.LastSyncCompletedAt
 		}
-		if last.IsZero() || stored != nil && stored.LastSyncError != "" {
-			if !counts.usesOrgChanges(repo) {
-				retry = append(retry, repo)
-			}
+		if stored != nil && stored.LastSyncError != "" || last.IsZero() && !counts.usesOrgChanges(repo) {
+			retry = append(retry, repo)
 			continue
 		}
-		if last.After(now) {
+		if last.IsZero() || last.After(now) {
 			continue
 		}
 		key, err := s.bucketKeyForRepo(repo, false)

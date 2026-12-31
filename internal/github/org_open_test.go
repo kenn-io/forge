@@ -425,7 +425,16 @@ func TestOrgOpenReusedName(t *testing.T) {
 		}
 		return ""
 	})
-	s := newOrgRepos(t, 101, server.URL, &mockClient{})
+	client := &mockClient{getRepositoryFn: func(_ context.Context, owner, name string) (*gh.Repository, error) {
+		id := testRepoID(owner, name)
+		if name == "repo090" {
+			name = "renamed"
+		}
+		return &gh.Repository{ID: &id, Owner: &gh.User{Login: &owner}, Name: &name}, nil
+	}, getIssueFn: func(_ context.Context, _, _ string, number int) (*gh.Issue, error) {
+		return buildOpenIssue(number, time.Now()), nil
+	}}
+	s := newOrgRepos(t, 101, server.URL, client)
 	orgRun(t, s)
 	repos := s.TrackedRepos()
 	issue, err := s.db.GetIssueByRepoIDAndNumber(t.Context(), repos[91].RepoID, 2)
@@ -434,6 +443,11 @@ func TestOrgOpenReusedName(t *testing.T) {
 	row, err := s.db.GetRepoByID(t.Context(), repos[90].RepoID)
 	require.NoError(t, err)
 	require.Nil(t, row.LastSyncCompletedAt)
+	orgRun(t, s)
+	row, err = s.db.GetRepoByID(t.Context(), repos[90].RepoID)
+	require.NoError(t, err)
+	require.Equal(t, "renamed", row.Name)
+	require.NotNil(t, row.LastSyncCompletedAt)
 }
 
 func TestOrgOpenYieldsAfterInterval(t *testing.T) {

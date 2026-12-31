@@ -780,6 +780,9 @@ func (s *Server) addConfiguredRepo(
 		s.configReloadMu.Unlock()
 		return nil, httpapi.SaveConfigProblem(err)
 	}
+	if err := s.settingsapi.PersistResolvedRepos(ctx, expanded); err != nil {
+		slog.Warn("could not catalog saved repositories before sync", "err", err)
+	}
 	added := s.settingsapi.MergeTrackedRepos(expanded)
 	s.streamapi.ApplyWorkspaceConfigLocked()
 	s.cfgMu.Unlock()

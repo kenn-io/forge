@@ -8,7 +8,7 @@ import (
 	"github.com/shurcooL/githubv4"
 )
 
-type GraphQLPR struct {
+type GraphQLPRFields struct {
 	AuthorAssociation *string
 	ID                string
 	DatabaseId        int64 `graphql:"databaseId"`
@@ -26,20 +26,14 @@ type GraphQLPR struct {
 	MergedAt          *time.Time
 	MergedBy          *GraphQLActorRef
 	ClosedAt          *time.Time
-	Additions         int
-	Deletions         int
-	ChangedFiles      *int
 	MergeCommit       *struct {
 		OID string `graphql:"oid"`
 	}
-	Mergeable        string
-	MergeStateStatus string
-	ReviewDecision   string
-	HeadRefName      string
-	BaseRefName      string
-	HeadRefOid       string `graphql:"headRefOid"`
-	BaseRefOid       string `graphql:"baseRefOid"`
-	HeadRepository   *struct {
+	HeadRefName    string
+	BaseRefName    string
+	HeadRefOid     string `graphql:"headRefOid"`
+	BaseRefOid     string `graphql:"baseRefOid"`
+	HeadRepository *struct {
 		URL string
 	}
 	// AutoMergeRequest is set while GitHub auto-merge is enabled.
@@ -56,7 +50,17 @@ type GraphQLPR struct {
 	ReviewRequests struct {
 		Nodes []GraphQLReviewRequest
 	} `graphql:"reviewRequests(first: 100)"`
-	Comments struct {
+}
+
+type GraphQLPR struct {
+	GraphQLPRFields
+	Additions        int
+	Deletions        int
+	ChangedFiles     *int
+	Mergeable        string
+	MergeStateStatus string
+	ReviewDecision   string
+	Comments         struct {
 		Nodes    []GraphQLComment
 		PageInfo GraphQLPageInfo
 	} `graphql:"comments(first: 100)"`
@@ -366,7 +370,7 @@ func (a GraphQLAssignee) Login() string {
 	}
 }
 
-type GraphQLIssue struct {
+type GraphQLIssueFields struct {
 	AuthorAssociation *string
 	ID                string
 	DatabaseId        int64 `graphql:"databaseId"`
@@ -382,14 +386,18 @@ type GraphQLIssue struct {
 	Labels            struct {
 		Nodes []GraphQLLabel
 	} `graphql:"labels(first: 100)"`
+	Assignees struct {
+		Nodes []GraphQLAssigneeID
+	} `graphql:"assignees(first: 100)"`
+}
+
+type GraphQLIssue struct {
+	GraphQLIssueFields
 	Comments struct {
 		TotalCount int
 		Nodes      []GraphQLComment
 		PageInfo   GraphQLPageInfo
 	} `graphql:"comments(first: 100)"`
-	Assignees struct {
-		Nodes []GraphQLAssigneeID
-	} `graphql:"assignees(first: 100)"`
 	TimelineItems struct {
 		Nodes    []GraphQLIssueTimelineItem
 		PageInfo GraphQLPageInfo

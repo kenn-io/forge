@@ -1235,6 +1235,10 @@ base_path = "/"
   new releases, and checks that start or rerun after the last read can take
   up to a day to appear. Open a pull request or refresh a repository to check
   it right away.
+  When you add more than 100 repositories at once with one account and token,
+  Forge lists open issues and pull requests first. Open one to load its details.
+  Forge fetches comments, reviews, and checks for the rest over about a day,
+  or longer if new activity uses up the hourly request budget.
 - After a restart, accounts with rate tracking resume their schedule from their
   oldest healthy live repository's successful sync plus `sync_interval`, while
   overdue accounts and failed or never-synced repositories refresh at startup.

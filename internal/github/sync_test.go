@@ -15207,6 +15207,10 @@ func TestBulkGraphQLGateUsesLocalIssueCount(t *testing.T) {
 
 	syncer := NewSyncer(nil, d, nil, []RepoRef{repo}, time.Minute, nil, nil)
 
+	assert.True(syncer.shouldUseBulkGraphQLForIssues(ctx, repo, repoID, 1))
+	for number := 1; number <= largeRepoBulkGraphQLThreshold; number++ {
+		require.NoError(d.UpdateIssueDetailFetched(ctx, "github", "github.com", repo.Owner, repo.Name, number))
+	}
 	assert.False(syncer.shouldUseBulkGraphQLForIssues(ctx, repo, repoID, 1),
 		"local open count should gate large-repo bulk behavior even when the fetched set is small")
 }

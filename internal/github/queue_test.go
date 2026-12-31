@@ -34,24 +34,16 @@ func TestQueueItemWorstCaseCost(t *testing.T) {
 	}
 }
 
-func TestBuildQueueNeverFetchedOpenPR(t *testing.T) {
+func TestBuildQueueOpenBeforeClosedForSameUpdateTime(t *testing.T) {
 	t.Parallel()
 
-	assert := assert.New(t)
-
-	items := []QueueItem{{
-		Type:      QueueItemPR,
-		Number:    1,
-		IsOpen:    true,
-		UpdatedAt: testNow.Add(-1 * time.Hour),
-		// DetailFetchedAt nil => never fetched
-	}}
-
-	q := BuildQueue(items, testNow)
-	assert.Len(q, 1)
-	// +500 (never fetched) +50 (open) +1000/(1+1)=500
-	// = 1050. Spec says ~1500+, recency with 1h = 500.
-	assert.Greater(q[0].Score, 1000.0)
+	fetched := testNow.Add(-time.Hour)
+	q := BuildQueue([]QueueItem{
+		{Number: 1, UpdatedAt: testNow, DetailFetchedAt: &fetched},
+		{Number: 2, IsOpen: true, UpdatedAt: testNow, DetailFetchedAt: &fetched},
+	}, testNow)
+	require.Len(t, q, 2)
+	assert.Equal(t, 2, q[0].Number)
 }
 
 func TestBuildQueueStarredUpdatedPR(t *testing.T) {
@@ -71,9 +63,9 @@ func TestBuildQueueStarredUpdatedPR(t *testing.T) {
 
 	q := BuildQueue(items, testNow)
 	assert.Len(q, 1)
-	// +1000 (updated) +200 (starred) +50 (open)
-	// +1000/(1+0.083)=~923 => ~2173
-	assert.Greater(q[0].Score, 2100.0)
+	// +2000 (updated) +200 (starred) +50 (open)
+	// +1000/(1+0.083)=~923 => ~3173
+	assert.Greater(q[0].Score, 3100.0)
 }
 
 func TestBuildQueueRecentlyFetchedUnchangedExcluded(t *testing.T) {
@@ -336,4 +328,15 @@ func TestDailyCoverageIncludesNeverFetchedItemsWithLimitedCapacity(t *testing.T)
 		items[queue[0].Number-1].DetailFetchedAt = &now
 	}
 	assert.Equal(t, []int{1, 2, 3}, checked)
+}
+
+func TestBuildQueueChangedBeforeFirstReads(t *testing.T) {
+	t.Parallel()
+	queue := BuildQueue([]QueueItem{
+		{Number: 1, IsOpen: true, UpdatedAt: testNow.Add(-72 * time.Hour)},
+		{Number: 2, IsOpen: true, Starred: true, UpdatedAt: testNow},
+		{Number: 3, IsOpen: true, UpdatedAt: testNow.Add(-9 * time.Hour), DetailFetchedAt: new(testNow.Add(-10 * time.Hour))},
+	}, testNow)
+	require.Len(t, queue, 3)
+	assert.Equal(t, []int{3, 2, 1}, []int{queue[0].Number, queue[1].Number, queue[2].Number})
 }

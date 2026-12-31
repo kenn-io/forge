@@ -1360,9 +1360,35 @@ func (d *DB) ListRepos(ctx context.Context) ([]Repo, error) {
 	return repos, rows.Err()
 }
 
+// EmptyUnreadRepos excludes even closed items: an earlier direct read may
+// have missed a reopening that predates the first organization search.
+func (d *DB) EmptyUnreadRepos(ctx context.Context) (map[int64]bool, error) {
+	rows, err := d.roQueryContext(ctx, `SELECT id FROM forge_repos r
+        WHERE last_sync_started_at IS NULL AND last_sync_completed_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM forge_merge_requests WHERE repo_id = r.id)
+          AND NOT EXISTS (SELECT 1 FROM forge_issues WHERE repo_id = r.id)`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	empty := make(map[int64]bool)
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		empty[id] = true
+	}
+	return empty, rows.Err()
+}
+
 // MarkReposCurrent advances successful reads confirmed by an organization query.
 // A concurrent failed or unfinished read must still be retried.
 func (d *DB) MarkReposCurrent(ctx context.Context, ids []int64, at time.Time) error {
+	return markReposCurrent(ctx, d.rwStmts, ids, at)
+}
+
+func markReposCurrent(ctx context.Context, writer execer, ids []int64, at time.Time) error {
 	if len(ids) == 0 {
 		return nil
 	}
@@ -1370,9 +1396,10 @@ func (d *DB) MarkReposCurrent(ctx context.Context, ids []int64, at time.Time) er
 	if err != nil {
 		return err
 	}
-	_, err = d.execContext(ctx, `UPDATE forge_repos SET last_sync_completed_at = ?1
+	_, err = writer.ExecContext(ctx, `UPDATE forge_repos SET last_sync_completed_at = ?1
 		WHERE id IN (SELECT value FROM json_each(?2)) AND last_sync_error = ''
-		  AND last_sync_started_at <= last_sync_completed_at AND last_sync_completed_at < ?1`, canonicalUTCTime(at), string(payload))
+		  AND (last_sync_started_at IS NULL OR last_sync_started_at <= last_sync_completed_at)
+          AND (last_sync_completed_at IS NULL OR last_sync_completed_at < ?1)`, canonicalUTCTime(at), string(payload))
 	return err
 }
 
@@ -3188,30 +3215,58 @@ func (d *DB) GetMergedMRNumbersMissingMergedActor(
 // InsertNewMergeRequests stores the merge requests that have no row yet, in one
 // transaction, and returns their number. It leaves existing rows alone.
 func (d *DB) InsertNewMergeRequests(ctx context.Context, mrs []*MergeRequest) (int, error) {
-	inserted := 0
+	var inserted int
 	err := d.Tx(ctx, func(tx *sql.Tx) error {
-		for _, mr := range mrs {
-			var exists bool
-			if err := tx.QueryRowContext(ctx,
-				`SELECT EXISTS (SELECT 1 FROM forge_merge_requests WHERE repo_id = ? AND number = ?)`,
-				mr.RepoID, mr.Number,
-			).Scan(&exists); err != nil {
-				return fmt.Errorf("find merge request #%d: %w", mr.Number, err)
-			}
-			if exists {
-				continue
-			}
-			if _, _, _, err := commitMergeRequestParentSnapshotTx(ctx, tx, mr, mr.Labels); err != nil {
-				return err
-			}
-			inserted++
-		}
-		return nil
+		var err error
+		inserted, err = insertNewMergeRequests(ctx, tx, mrs)
+		return err
 	})
 	if err != nil {
 		return 0, err
 	}
 	return inserted, nil
+}
+
+func insertNewMergeRequests(ctx context.Context, tx *sql.Tx, mrs []*MergeRequest) (int, error) {
+	inserted := 0
+	for _, mr := range mrs {
+		var exists bool
+		if err := tx.QueryRowContext(ctx,
+			`SELECT EXISTS (SELECT 1 FROM forge_merge_requests WHERE repo_id = ? AND number = ?)`,
+			mr.RepoID, mr.Number,
+		).Scan(&exists); err != nil {
+			return 0, fmt.Errorf("find merge request #%d: %w", mr.Number, err)
+		}
+		if exists {
+			continue
+		}
+		if _, _, _, err := commitMergeRequestParentSnapshotTx(ctx, tx, mr, mr.Labels); err != nil {
+			return 0, err
+		}
+		inserted++
+	}
+	return inserted, nil
+}
+
+// InsertNewOpenItems publishes a complete search without replacing direct reads.
+func (d *DB) InsertNewOpenItems(ctx context.Context, ids []int64, at time.Time, mrs []*MergeRequest, issues []*Issue) error {
+	return d.Tx(ctx, func(tx *sql.Tx) error {
+		if _, err := insertNewMergeRequests(ctx, tx, mrs); err != nil {
+			return err
+		}
+		for _, issue := range issues {
+			var exists bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM forge_issues WHERE repo_id = ? AND number = ?)`, issue.RepoID, issue.Number).Scan(&exists); err != nil {
+				return err
+			}
+			if !exists {
+				if _, _, _, err := commitIssueParentSnapshotTx(ctx, tx, issue, issue.Labels); err != nil {
+					return err
+				}
+			}
+		}
+		return markReposCurrent(ctx, tx, ids, at)
+	})
 }
 
 // CountIndexedOpenMergeRequestsForRepo counts a repository's open merge requests
@@ -4199,11 +4254,11 @@ func (d *DB) GetPreviouslyOpenIssueNumbers(
 	return closed, rows.Err()
 }
 
-func (d *DB) CountOpenIssuesForRepo(ctx context.Context, repoID int64) (int, error) {
+func (d *DB) CountIndexedOpenIssuesForRepo(ctx context.Context, repoID int64) (int, error) {
 	var count int
 	err := d.roQueryRowContext(ctx,
 		`SELECT COUNT(*) FROM forge_issues
-		WHERE repo_id = ? AND state = 'open'`,
+		WHERE repo_id = ? AND state = 'open' AND (snapshot_revision > 1 OR detail_fetched_at IS NOT NULL)`,
 		repoID,
 	).Scan(&count)
 	if err != nil {

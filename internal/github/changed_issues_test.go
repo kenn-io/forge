@@ -108,9 +108,9 @@ func TestChangedIssuesAfterRestart(t *testing.T) {
 		require.NoError(t, s.indexSyncRepo(ctx, repo, repo.RepoID, false))
 	}
 	assert.Equal(t, int32(1), unchanged.Load())
-	count, err := d.CountOpenIssuesForRepo(ctx, repo.RepoID)
+	numbers, err := d.GetPreviouslyOpenIssueNumbers(ctx, repo.RepoID, nil)
 	require.NoError(t, err)
-	assert.Equal(t, 3, count)
+	assert.ElementsMatch(t, []int{1, 2, 3}, numbers)
 }
 
 func TestChangedIssues(t *testing.T) {
@@ -229,9 +229,9 @@ func TestChangedIssuesReconcileRemovals(t *testing.T) {
 	check := func(want int) {
 		t.Helper()
 		require.NoError(t, s.indexSyncRepo(ctx, repo, repo.RepoID, false))
-		count, err := d.CountOpenIssuesForRepo(ctx, repo.RepoID)
+		numbers, err := d.GetPreviouslyOpenIssueNumbers(ctx, repo.RepoID, nil)
 		require.NoError(t, err)
-		assert.Equal(t, want, count)
+		assert.Len(t, numbers, want)
 	}
 	check(1)
 	mc.openIssues = nil

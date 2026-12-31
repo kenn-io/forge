@@ -21,7 +21,7 @@
       "groupSlug": "rust-dependencies"
     },
     {
-      "matchManagers": ["bun", "custom.regex"],
+      "matchManagers": ["bun"],
       "groupName": "JavaScript dependencies",
       "groupSlug": "javascript-dependencies"
     },
@@ -129,6 +129,14 @@
     }
   ],
   "customManagers": [
+    {
+      "description": ["The Node.js version in the docs screenshot image. The rewrite covers the whole address, so the file name changes too."],
+      "customType": "regex",
+      "managerFilePatterns": ["/^docs/screenshots/Dockerfile$/"],
+      "matchStrings": ["https://nodejs\\.org/dist/v(?<currentValue>\\d+\\.\\d+\\.\\d+)/[^\\s\"]*"],
+      "depNameTemplate": "node",
+      "datasourceTemplate": "node-version"
+    },
     {
       "customType": "regex",
       "managerFilePatterns": ["/(^|/)\\.github/workflows/ci\\.yml$/"],

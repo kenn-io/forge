@@ -49,9 +49,7 @@ func TestBuildQueueNeverFetchedOpenPR(t *testing.T) {
 
 	q := BuildQueue(items, testNow)
 	assert.Len(q, 1)
-	// +500 (never fetched) +50 (open) +1000/(1+1)=500
-	// = 1050. Spec says ~1500+, recency with 1h = 500.
-	assert.Greater(q[0].Score, 1000.0)
+	assert.Greater(q[0].Score, 500.0)
 }
 
 func TestBuildQueueStarredUpdatedPR(t *testing.T) {
@@ -342,8 +340,8 @@ func TestBuildQueueChangedBeforeFirstReads(t *testing.T) {
 	t.Parallel()
 	queue := BuildQueue([]QueueItem{
 		{Number: 1, IsOpen: true, UpdatedAt: testNow.Add(-72 * time.Hour)},
-		{Number: 2, IsOpen: true, UpdatedAt: testNow.Add(-time.Hour)},
-		{Number: 3, IsOpen: true, UpdatedAt: testNow, DetailFetchedAt: new(testNow.Add(-time.Hour))},
+		{Number: 2, IsOpen: true, UpdatedAt: testNow},
+		{Number: 3, IsOpen: true, UpdatedAt: testNow.Add(-3 * time.Hour), DetailFetchedAt: new(testNow.Add(-4 * time.Hour))},
 	}, testNow)
 	require.Len(t, queue, 3)
 	assert.Equal(t, []int{3, 2, 1}, []int{queue[0].Number, queue[1].Number, queue[2].Number})

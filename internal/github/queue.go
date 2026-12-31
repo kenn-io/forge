@@ -157,9 +157,6 @@ func score(qi *QueueItem, now time.Time) float64 {
 	if updatedSinceLastFetch(qi) {
 		s += 1000
 	}
-	if qi.DetailFetchedAt == nil {
-		s += 500
-	}
 	if qi.Starred {
 		s += 200
 	}

@@ -77,22 +77,12 @@ func (s *Syncer) syncRepoResolving(
 	ctx = WithSyncSpendKind(ctx, SyncSpendDiscovery)
 	resolvedRef, repoID, resolvedRepo, err := s.reconcileRepoIdentityObservation(ctx, repo, true)
 	if err != nil {
-		err = fmt.Errorf("resolve repo identity %s/%s: %w", repo.Owner, repo.Name, err)
-		if !s.usesOrgChanges(repo) {
-			return err
-		}
-		if errors.Is(err, platform.ErrNotFound) || platformgithub.StatusCode(err) == 404 {
-			err = fmt.Errorf("%s: %w", missingRepo, err)
-		}
-		if repo.RepoID == 0 {
-			if stored, lookupErr := s.db.GetRepoByIdentity(ctx, platformdb.DBRepoIdentity(platformRepoRef(repo))); lookupErr == nil && stored != nil {
-				repo.RepoID = stored.ID
+		if repoID != 0 {
+			if markErr := s.db.UpdateRepoSyncStarted(ctx, repoID, time.Now().UTC()); markErr != nil {
+				slog.Warn("mark sync started after failed lookup", "repo", repo.Owner+"/"+repo.Name, "err", markErr)
 			}
 		}
-		if repo.RepoID != 0 {
-			s.recordAbortedRepoSync(ctx, repo, repo.RepoID, err)
-		}
-		return err
+		return fmt.Errorf("resolve repo identity %s/%s: %w", repo.Owner, repo.Name, err)
 	}
 	*observation = repoObservation{tracked: repo, resolved: resolvedRef, id: repoID}
 	repo = resolvedRef
@@ -133,13 +123,9 @@ func (s *Syncer) syncRepoResolving(
 		}
 	}
 	initialClone := s.needsInitialClone(ctx, repo)
-	var cloneErr string
 	cloneFetchOK := false
 	fetchClone := func() {
 		if err := s.ensureClone(ctx, repo); err != nil {
-			if s.usesOrgChanges(repo) {
-				cloneErr = err.Error()
-			}
 			if !isReportedGitAccessFailure(err) {
 				slog.Warn("bare clone fetch failed", "repo", repo.Owner+"/"+repo.Name, "err", err)
 			}
@@ -207,12 +193,18 @@ func (s *Syncer) syncRepoResolving(
 	if syncBudgetWait(syncErr) {
 		return syncErr
 	}
-	syncErrStr := cloneErr
+	syncErrStr := ""
 	if syncErr != nil {
 		syncErrStr = syncErr.Error()
 	}
 	if err := s.db.UpdateRepoSyncCompleted(ctx, repoID, time.Now().UTC(), syncErrStr); err != nil {
 		slog.Error("mark sync completed", "repo", repo.Owner+"/"+repo.Name, "err", err)
+	}
+	// Keep the API result, but retry the missed fetch even if GitHub reports no changes.
+	if s.clones != nil && !cloneFetchOK {
+		if err := s.db.UpdateRepoSyncStarted(ctx, repoID, time.Now().UTC()); err != nil {
+			slog.Warn("mark sync started after failed fetch", "repo", repo.Owner+"/"+repo.Name, "err", err)
+		}
 	}
 
 	return syncErr

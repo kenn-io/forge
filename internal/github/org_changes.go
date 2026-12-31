@@ -15,8 +15,6 @@ import (
 	platformgithub "go.kenn.io/forge/platform/github"
 )
 
-const missingRepo = "repository not found"
-
 type orgItem struct {
 	UpdatedAt  time.Time
 	Repository struct {
@@ -118,10 +116,8 @@ func (g *GraphQLFetcher) fetchOrgChanges(ctx context.Context, owner string, sinc
 }
 
 type orgCandidate struct {
-	ref     RepoRef
-	row     db.Repo
-	missing bool
-	ageFrom time.Time
+	ref RepoRef
+	row db.Repo
 }
 
 type githubOwner struct{ host, owner string }
@@ -144,13 +140,6 @@ func countGitHubRepos(repos []RepoRef) githubOwnerCounts {
 
 func (counts githubOwnerCounts) usesOrgChanges(r RepoRef) bool {
 	return repoPlatform(r) == platform.KindGitHub && counts[ownerOf(r)] > 100
-}
-
-// Only failures need to recheck the tracked set outside a full pass.
-func (s *Syncer) usesOrgChanges(r RepoRef) bool {
-	s.reposMu.Lock()
-	defer s.reposMu.Unlock()
-	return countGitHubRepos(s.repos).usesOrgChanges(r)
 }
 
 // splitUnchanged keeps configured order for changed and explicitly requested
@@ -197,36 +186,26 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 	for _, group := range groups {
 		at := s.nowUTC()
 		var newest time.Time
+		since := at
 		var candidates []orgCandidate
 		for _, r := range group {
 			row := rows[r.Identity()]
 			if row.LastSyncCompletedAt != nil && row.LastSyncCompletedAt.After(newest) {
 				newest = *row.LastSyncCompletedAt
 			}
-		}
-		since := newest
-		for _, r := range group {
-			row := rows[r.Identity()]
-			missing := strings.HasPrefix(row.LastSyncError, missingRepo)
 			if repoMatchesAnyIntent(r, priority) || repoMatchesAnyIntent(r, bypass) {
 				continue
 			}
 			if row.LastSyncStartedAt == nil || row.LastSyncCompletedAt == nil || row.LastSyncCompletedAt.Before(*row.LastSyncStartedAt) {
 				continue
 			}
-			ageFrom := *row.LastSyncStartedAt
-			if !missing {
-				if row.LastSyncError != "" || at.Sub(*row.LastSyncCompletedAt) > dailyRefetchInterval {
-					continue
-				}
-				if row.LastSyncCompletedAt.Before(since) {
-					since = *row.LastSyncCompletedAt
-				}
-				if row.IssuesFullReadAt != nil {
-					ageFrom = *row.IssuesFullReadAt
-				}
+			if row.LastSyncError != "" || at.Sub(*row.LastSyncCompletedAt) > dailyRefetchInterval {
+				continue
 			}
-			candidates = append(candidates, orgCandidate{r, row, missing, ageFrom})
+			if row.LastSyncCompletedAt.Before(since) {
+				since = *row.LastSyncCompletedAt
+			}
+			candidates = append(candidates, orgCandidate{r, row})
 		}
 		var changes map[int64]time.Time
 		var queryErr error
@@ -246,7 +225,9 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 				continue
 			}
 		}
-		slices.SortStableFunc(candidates, func(a, b orgCandidate) int { return a.ageFrom.Compare(b.ageFrom) })
+		slices.SortStableFunc(candidates, func(a, b orgCandidate) int {
+			return a.row.LastSyncStartedAt.Compare(*b.row.LastSyncStartedAt)
+		})
 		// A full read is only useful after the six-hour incremental window.
 		// Cover the remaining hours, including any missed passes during sleep.
 		const window = dailyRefetchInterval - issueFullReadInterval
@@ -260,19 +241,13 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 				continue
 			}
 			skip[c.ref] = true
-			minimumAge := issueFullReadInterval
-			if c.missing {
-				minimumAge = dailyRefetchInterval
-			}
-			if share > 0 && at.Sub(c.ageFrom) >= minimumAge {
+			if share > 0 && at.Sub(*c.row.LastSyncStartedAt) >= issueFullReadInterval {
 				daily = append(daily, c.ref)
 				share--
 				continue
 			}
 			quiet = append(quiet, c.ref)
-			if !c.missing {
-				ids = append(ids, c.row.ID)
-			}
+			ids = append(ids, c.row.ID)
 		}
 		if err := s.db.MarkReposCurrent(ctx, ids, at); err != nil {
 			runErr = err

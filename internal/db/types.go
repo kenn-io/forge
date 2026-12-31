@@ -48,8 +48,7 @@ type Repo struct {
 	CloneURL      string `json:"-"`
 	DefaultBranch string `json:"-"`
 	// Private is nil until the provider reports the repository's privacy.
-	Private               *bool      `json:"-"`
-	IssuesFullReadAt      *time.Time `json:"-"`
+	Private               *bool `json:"-"`
 	LastSyncStartedAt     *time.Time
 	LastSyncCompletedAt   *time.Time
 	LastSyncError         string

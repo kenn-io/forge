@@ -177,7 +177,7 @@ func (s *Syncer) reconcileRepoIdentityObservation(
 	}
 	identity, resolved, err := s.syncRepoIdentity(identityCtx, repo)
 	if err != nil {
-		return RepoRef{}, 0, nil, err
+		return RepoRef{}, previousID, nil, err
 	}
 	entry, err := s.db.ObserveRepository(ctx, identity)
 	if err != nil {

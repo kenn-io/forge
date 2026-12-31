@@ -880,7 +880,6 @@ func TestSyncRepoSkipsBranchActivityWhenCloneFetchFails(t *testing.T) {
 
 	require.NoError(fixture.Syncer.syncRepo(t.Context(), fixture.Repo))
 
-	assert.Empty(requireSyncActivityRepoRow(t, fixture.DB).LastSyncError)
 	tip, err := fixture.DB.GetBranchTip(t.Context(), repoRow.ID, "main")
 	require.NoError(err)
 	require.NotNil(tip)

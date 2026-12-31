@@ -21,7 +21,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/gitclone"
 	"go.kenn.io/forge/internal/testutil/reposeed"
-	"go.kenn.io/forge/platform"
 )
 
 func orgTestRepos(t *testing.T, n int, serverURL string, client Client) *Syncer {
@@ -119,14 +118,6 @@ func TestOrgChangesQuiet(t *testing.T) {
 			}
 			require.Len(t, got, tc.n)
 			require.Zero(t, searches.Load())
-			if tc.n == 100 {
-				client.getRepositoryFn = func(context.Context, string, string) (*gh.Repository, error) { return nil, mockNotFound() }
-				repo := s.TrackedRepos()[0]
-				require.Error(t, s.syncRepo(t.Context(), repo))
-				row, err := s.db.GetRepoByID(t.Context(), repo.RepoID)
-				require.NoError(t, err)
-				require.Empty(t, row.LastSyncError)
-			}
 		})
 	}
 }
@@ -213,41 +204,33 @@ func TestOrgChangesRetry(t *testing.T) {
 
 func TestOrgChangesDaily(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		ctx := t.Context()
 		server := newMemoryServer(t, orgHandler(t, func(orgRequest) string { return "" }))
 		client := &mockClient{}
 		s := orgTestRepos(t, 101, server.URL, client)
-		repos := s.TrackedRepos()
-		now := time.Now().UTC()
-
-		// An incremental read must not put off finding a deleted issue.
-		old := now.Add(-10 * time.Hour)
-		require.NoError(t, s.db.UpdateRepoIssueSyncTimes(ctx, repos[90].RepoID, old, &old))
-		require.NoError(t, s.db.UpdateRepoSyncStarted(ctx, repos[90].RepoID, now))
-		require.NoError(t, s.db.UpdateRepoSyncCompleted(ctx, repos[90].RepoID, now, ""))
-		require.Equal(t, []string{repos[90].Name}, orgRun(t, s))
 		client.getRepositoryFn = func(_ context.Context, owner, name string) (*gh.Repository, error) {
 			if name == "repo000" {
 				return nil, mockNotFound()
 			}
 			return &gh.Repository{ID: new(testRepoID(owner, name)), Owner: &gh.User{Login: &owner}, Name: &name}, nil
 		}
-		seen := map[string]int{}
+		seen := map[string]bool{}
+		read := func() []string {
+			t.Helper()
+			names := orgRun(t, s)
+			require.Contains(t, names, "repo000")
+			for _, name := range names {
+				seen[name] = true
+			}
+			return names
+		}
 		for range 100 {
 			time.Sleep(s.interval)
-			for _, name := range orgRun(t, s) {
-				seen[name]++
-			}
+			read()
 		}
 		require.Len(t, seen, 100)
-		require.Equal(t, 1, seen["repo000"])
 		time.Sleep(24*time.Hour - 100*s.interval)
-		catchUp := orgRun(t, s)
-		require.Len(t, catchUp, 88)
-		require.Contains(t, catchUp, "repo090")
-		require.NotContains(t, catchUp, "repo000")
-		time.Sleep(s.interval)
-		require.Equal(t, []string{"repo000"}, orgRun(t, s))
+		require.Len(t, read(), 89)
+		require.Len(t, seen, 101)
 	})
 }
 
@@ -297,7 +280,11 @@ func TestOrgChangesGitAccessRetry(t *testing.T) {
 	s := orgTestRepos(t, 101, server.URL, &mockClient{})
 	source := failingGitTokenSource{err: ErrMissingWriteIdentity}
 	s.clones = gitclone.New(t.TempDir(), gitclone.HostSources{"github.com": source})
-	require.NoError(t, s.syncRepo(t.Context(), s.TrackedRepos()[90]))
+	repo := s.TrackedRepos()[90]
+	require.NoError(t, s.syncRepo(t.Context(), repo))
+	row, err := s.db.GetRepoByID(t.Context(), repo.RepoID)
+	require.NoError(t, err)
+	require.Empty(t, row.LastSyncError)
 	require.Len(t, s.Status().GitAccess, 1)
 	require.Contains(t, orgRun(t, s), "repo090")
 }
@@ -365,72 +352,16 @@ func TestOrgChangesMovedResult(t *testing.T) {
 	})
 }
 
-func TestOrgChangesDisabledIssues(t *testing.T) {
-	for _, n := range []int{100, 101} {
-		t.Run(strconv.Itoa(n), func(t *testing.T) {
-			ctx := t.Context()
-			start := time.Now().UTC().Truncate(time.Second)
-			now := start
-			client := &mockClient{openIssues: []*gh.Issue{buildOpenIssue(1, start)}}
-			var listErr error
-			client.listIssuesPageFn = func(context.Context, string, string, string, int, time.Time) ([]*gh.Issue, bool, error) {
-				return client.openIssues, false, listErr
-			}
-			client.getIssueFn = func(context.Context, string, string, int) (*gh.Issue, error) { return nil, mockNotFound() }
-			s := orgTestRepos(t, n, "", client)
-			s.SetClock(func() time.Time { return now })
-			repo := s.TrackedRepos()[0]
-			read := func() {
-				t.Helper()
-				require.NoError(t, s.indexSyncRepo(ctx, repo, repo.RepoID, false))
-			}
-			read()
-			client.openIssues = nil
-			now = now.Add(time.Hour)
-			listErr = platform.RepositoryFeatureDisabled(platform.KindGitHub, "github.com", platform.RepositoryFeatureIssues, errors.New("issues disabled"))
-			read()
-			// A skipped probe just before issues return must not postpone a full list on small accounts.
-			now = now.Add(repositoryFeatureProbeInterval - time.Minute)
-			read()
-			if n == 101 {
-				through, full, err := s.db.RepoIssueSyncTimes(ctx, repo.RepoID)
-				require.NoError(t, err)
-				require.Equal(t, start, through)
-				require.Equal(t, now, full)
-				return
-			}
-			now = now.Add(time.Minute)
-			listErr = nil
-			read()
-			count, err := s.db.CountOpenIssuesForRepo(ctx, repo.RepoID)
-			require.NoError(t, err)
-			require.Zero(t, count)
-		})
-	}
-}
-
 func TestOrgChangesRestoredAccess(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		var restored bool
-		server := newMemoryServer(t, orgHandler(t, func(req orgRequest) string {
-			if restored && req.Variables.Query != "" {
-				return fmt.Sprintf(`{"search":{"issueCount":1,"nodes":[{"repository":{"databaseId":%d},"updatedAt":%q}]}}`, testRepoID("acme", "repo000"), time.Now().UTC().Format(time.RFC3339))
-			}
-			return ""
-		}))
-		client := &mockClient{getRepositoryFn: func(context.Context, string, string) (*gh.Repository, error) { return nil, mockNotFound() }}
-		s := orgTestRepos(t, 101, server.URL, client)
-		require.Equal(t, []string{"repo000"}, orgRun(t, s))
-		require.Contains(t, s.Status().LastError, "repository not found")
-		// This credential has lost access to every repository it covers.
-		_, err := s.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_repos SET last_sync_error = ?", missingRepo)
-		require.NoError(t, err)
-		time.Sleep(s.interval)
-		client.getRepositoryFn = nil
-		restored = true
-		require.Contains(t, orgRun(t, s), "repo000")
-		require.Empty(t, s.Status().LastError)
-	})
+	server := orgServer(t, func(orgRequest) string { return "" })
+	client := &mockClient{getRepositoryFn: func(context.Context, string, string) (*gh.Repository, error) { return nil, mockNotFound() }}
+	s := orgTestRepos(t, 101, server.URL, client)
+	for _, repo := range s.TrackedRepos() {
+		require.Error(t, s.syncRepo(t.Context(), repo))
+	}
+	client.getRepositoryFn = nil
+	require.Len(t, orgRun(t, s), 101)
+	require.Empty(t, s.Status().LastError)
 }
 
 func TestOrgChangesSameUserDifferentTokens(t *testing.T) {

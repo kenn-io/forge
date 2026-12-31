@@ -551,7 +551,7 @@
   />
 
   {#if (listType === "mrs" ? pulls.getFilterState() : issues.getIssueFilterState()) !== "open"}
-    <p class="state-note">Showing items closed after tracking began</p>
+    <p class="state-note">Older closed items may be missing</p>
   {/if}
   {#if activeListError !== null && activeLoadedItems.length > 0}
     <ListLoadErrorBanner error={activeListError} onretry={loadList} />

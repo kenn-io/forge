@@ -555,7 +555,7 @@
   />
 
   {#if pulls.getFilterState() !== "open"}
-    <p class="state-note">Showing items closed after kenn-forge began tracking them</p>
+    <p class="state-note">Older closed items may be missing</p>
   {/if}
   {#if listError !== null && pulls.getPulls().length > 0}
     <ListLoadErrorBanner error={listError} onretry={() => pulls.loadPulls()} />

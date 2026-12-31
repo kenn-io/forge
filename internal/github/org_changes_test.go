@@ -403,7 +403,7 @@ func TestOrgChangesLateIndex(t *testing.T) {
 			_, after, _ := strings.Cut(req.Variables.Query, "updated:>=")
 			since, err := time.Parse(time.RFC3339, strings.Fields(after)[0])
 			if err != nil {
-				t.Error(err)
+				assert.Fail(t, "bad search cutoff", err)
 				return ""
 			}
 			if edit.Before(since) {

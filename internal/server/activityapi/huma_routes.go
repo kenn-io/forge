@@ -335,12 +335,11 @@ func (s *Handlers) listRepoSummariesRouteCore(
 	}
 
 	defaultPlatformHost := s.DefaultPlatformHost()
-	pending := (*s.Syncer).PendingSummaryDownloads(ctx, summaries)
 	out := make([]itemapi.RepoSummaryResponse, 0, len(summaries))
 	for _, summary := range summaries {
-		row := s.ToRepoSummaryResponse(summary, defaultPlatformHost)
-		row.DownloadPending = pending[summary.Repo.ID]
-		out = append(out, row)
+		out = append(out, s.ToRepoSummaryResponse(
+			summary, defaultPlatformHost,
+		))
 	}
 
 	return &listRepoSummariesOutput{Body: out}, nil
@@ -615,21 +614,16 @@ func (s *Handlers) EnqueuePRSync(ctx context.Context, input *itemapi.RepoNumberI
 			httpapi.CodePullNotFound, "pull request not found", nil,
 		)
 	}
-	s.enqueuePullSync(repo.Repo, input.Number, false, (*s.Syncer).DownloadPending(ctx, repo.Repo))
+	s.enqueuePullSync(ctx, repo.Repo, input.Number, false)
 	return &itemapi.AcceptedOutput{Status: http.StatusAccepted}, nil
 }
 
 func (s *Handlers) StartPullDownload(ctx context.Context, repo db.Repo, number int) bool {
-	if _, ok := (*s.Syncer).DownloadOnUse(repo); !ok {
-		return false
-	}
-	retry := pullapi.PullDownloadRetry(ctx)
-	return s.enqueuePullSync(repo, number, !retry, true)
+	return s.enqueuePullSync(ctx, repo, number, true)
 }
 
-func (s *Handlers) enqueuePullSync(repo db.Repo, number int, reader, download bool) bool {
-	kind := httpapi.ProviderKind(repo)
-	host := httpapi.ProviderHost(repo)
+func (s *Handlers) enqueuePullSync(ctx context.Context, repo db.Repo, number int, diffRead bool) bool {
+	kind, host := httpapi.ProviderKind(repo), httpapi.ProviderHost(repo)
 	key := prDetailSyncKey(repo, number)
 	attrs := []any{
 		"type", "pr",
@@ -654,8 +648,9 @@ func (s *Handlers) enqueuePullSync(repo db.Repo, number int, reader, download bo
 			ctx, kind, host, repo.Owner, repo.Name, number,
 		)
 	}
-	if download {
-		return s.StartDetailSyncOnce(key, attrs, repo, number, sync, reader)
+	pending := (*s.Syncer).DownloadPending(ctx, repo)
+	if diffRead || pending {
+		return s.StartDetailSyncOnce(key, attrs, repo, number, sync, diffRead && !pullapi.PullDownloadRetry(ctx), pending)
 	}
 	return s.EnqueueDetailSyncOrRerun(key, attrs, repo, number, sync)
 }

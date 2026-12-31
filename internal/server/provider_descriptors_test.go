@@ -394,7 +394,14 @@ func TestDiffDescriptorRoundTripSeedsNodeRepositoryCatalog(t *testing.T) {
 	observedAt := time.Date(2026, time.August, 22, 14, 0, 0, 0, time.UTC)
 	hubServer.now = func() time.Time { return observedAt }
 	t.Cleanup(func() { serverfake.GracefulShutdown(t, hubServer) })
-	hub := httptest.NewTLSServer(hubServer)
+	hub := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		assert.NoError(err)
+		// Protocol 4 hubs reject unknown request fields.
+		assert.NotContains(string(body), "retry_download")
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		hubServer.ServeHTTP(w, r)
+	}))
 	t.Cleanup(hub.Close)
 
 	spokeCredentials, err := federationauth.Open(t.TempDir() + "/spoke-credentials.json")
@@ -424,15 +431,13 @@ func TestDiffDescriptorRoundTripSeedsNodeRepositoryCatalog(t *testing.T) {
 	t.Cleanup(func() { serverfake.GracefulShutdown(t, nodeServer) })
 
 	item := mcpserver.ItemIdentity{Type: "pr", Provider: "github", PlatformHost: "github.com", RepoKey: repo.Key, Owner: "acme", Name: "widget", Number: 42}
-	for _, patches := range []bool{false, true} {
-		_, err = nodeServer.MCPBackend().GetPullDiff(t.Context(), item, patches)
-		var problem *mcpserver.Error
-		require.ErrorAs(err, &problem)
-		assert.True(problem.Retryable, problem.Kind)
-		assert.Equal("repositoryDownloading", problem.Details["reason"])
-		hubServer.bg.Wait()
-	}
-	require.EqualValues(2, attempts.Load())
+	_, err = nodeServer.MCPBackend().GetPullDiff(t.Context(), item, false)
+	var problem *mcpserver.Error
+	require.ErrorAs(err, &problem)
+	assert.True(problem.Retryable, problem.Kind)
+	assert.Equal("repositoryDownloading", problem.Details["reason"])
+	hubServer.bg.Wait()
+	require.EqualValues(1, attempts.Load())
 	serverfake.SeedPR(t, hubDB, "acme", "widget", 42, serverfake.WithSeedPRHeadSHA("head-sha"), serverfake.WithSeedPRBaseSHA("base-sha"))
 	require.NoError(hubDB.UpdateRepoProviderObservation(
 		t.Context(), repo.ID, db.RepoProviderMetadata{

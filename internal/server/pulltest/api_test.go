@@ -811,14 +811,6 @@ func TestAPIGetPullEmitsDiffWarningWhenSHAsMissing(t *testing.T) {
 	assert.NotContains(warning, clonesDir)
 	assert.NotContains(warning, "refs/")
 	assert.NotContains(warning, "rev-parse")
-
-	// A pattern match can legitimately have no diff before its first download.
-	ref.ConfiguredRepoPath = ""
-	syncer.SetRepos([]ghclient.RepoRef{ref})
-	resp, err = client.HTTP.GetPullWithResponse(t.Context(), input)
-	require.NoError(err)
-	require.NotNil(resp.JSON200)
-	assert.Empty(resp.JSON200.Warnings)
 }
 
 // TestAPIGetPullNoDiffWarningWhenSHAsPresent verifies the warning does

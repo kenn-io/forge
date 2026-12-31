@@ -163,11 +163,12 @@ func TestPatternDownloadsOnlyOnUse(t *testing.T) {
 	pr := buildOpenPRWithSHA(1, time.Now().UTC().Truncate(time.Second), head)
 	pr.Base.SHA = &base
 	var archived atomic.Bool
+	var reads atomic.Int32
 	client := &mockClient{
 		getRepositoryFn: func(_ context.Context, owner, name string) (*gh.Repository, error) {
-			return &gh.Repository{ID: new(testRepoID(owner, name)), Name: &name, Owner: &gh.User{Login: &owner}, CloneURL: &f.Remote, Archived: new(archived.Load() && name == "two"), DefaultBranch: new("main")}, nil
+			return &gh.Repository{ID: new(testRepoID(owner, name)), Name: &name, Owner: &gh.User{Login: &owner}, CloneURL: &f.Remote, Archived: new(archived.Load() && name != "one"), DefaultBranch: new("main")}, nil
 		},
-		getPullRequestFn: func(context.Context, string, string, int) (*gh.PullRequest, error) { return pr, nil },
+		getPullRequestFn: func(context.Context, string, string, int) (*gh.PullRequest, error) { reads.Add(1); return pr, nil },
 		openPRs:          []*gh.PullRequest{pr},
 	}
 	repos := []RepoRef{}
@@ -195,6 +196,7 @@ func TestPatternDownloadsOnlyOnUse(t *testing.T) {
 	require.NoError(t, s.SyncProbedMR(bg, platform.KindGitHub, "github.com", ProbedMR{WatchedMR: visible}))
 	archived.Store(true)
 	repos[1].Archived = true
+	repos[2].Archived = true
 	s.SetRepos(repos)
 	_, archiveErr := s.SyncArchiveItem(WithArchiveSyncBudget(ctx), platformRepoRef(repos[1]), db.ArchiveItemTypeMergeRequest, 1)
 	require.NoError(t, archiveErr)
@@ -225,6 +227,11 @@ func TestPatternDownloadsOnlyOnUse(t *testing.T) {
 	require.Equal(t, tip, syncActivityGitRun(t, s.existingRepoClonePath(ctx, repos[0]), "rev-parse", "refs/remotes/origin/main"))
 	require.NoError(t, s.SyncMROnProviderIfChanged(ctx, platform.KindGitHub, "github.com", "owner", "two", 1))
 	require.NotEmpty(t, s.existingRepoClonePath(ctx, repos[1]), "opening the archived pull downloads its code")
+	before := reads.Load()
+	for _, name := range []string{"named", "two"} {
+		require.NoError(t, s.SyncMROnProviderIfChanged(ctx, platform.KindGitHub, "github.com", "owner", name, 1))
+		assert.Equal(t, before, reads.Load(), name)
+	}
 }
 
 func TestAddedGitHubRepoGetsMergeBasesOnFollowUp(t *testing.T) {

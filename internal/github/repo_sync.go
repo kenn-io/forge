@@ -65,44 +65,13 @@ func downloadsOnUse(repo RepoRef) bool {
 	return repoPlatform(repo) == platform.KindGitHub && repo.ConfiguredRepoPath == ""
 }
 
-// DownloadOnUse returns the tracked pattern match, if any.
-func (s *Syncer) DownloadOnUse(repo db.Repo) (RepoRef, bool) {
-	if s == nil || s.clones == nil {
-		return RepoRef{}, false
-	}
-	ref, ok := s.trackedRepoByProviderKey(platform.Kind(repo.Platform), repo.PlatformHost, repo.Key)
-	return ref, ok && downloadsOnUse(ref)
-}
-
 // DownloadPending reports whether the first Git download still awaits a reader.
 func (s *Syncer) DownloadPending(ctx context.Context, repo db.Repo) bool {
-	ref, ok := s.DownloadOnUse(repo)
-	return ok && s.existingRepoClonePath(ctx, ref) == ""
-}
-
-// PendingSummaryDownloads checks release status against one catalog snapshot.
-func (s *Syncer) PendingSummaryDownloads(ctx context.Context, summaries []db.RepoSummary) map[int64]bool {
 	if s == nil || s.clones == nil {
-		return nil
+		return false
 	}
-	tracked := make(map[platform.RepositoryIdentity]RepoRef)
-	for _, ref := range s.TrackedRepos() {
-		if !ref.Key.IsZero() && downloadsOnUse(ref) {
-			tracked[ref.Identity()] = ref
-		}
-	}
-	pending := make(map[int64]bool)
-	for _, summary := range summaries {
-		if summary.Overview.LatestRelease == nil || summary.Overview.CommitsSinceRelease != nil {
-			continue
-		}
-		repo := summary.Repo
-		identity := platform.RepositoryIdentity{Provider: repo.Platform, PlatformHost: repo.PlatformHost, Key: repo.Key}.Canonical()
-		if ref, ok := tracked[identity]; ok && s.existingRepoClonePath(ctx, ref) == "" {
-			pending[repo.ID] = true
-		}
-	}
-	return pending
+	ref, ok := s.trackedRepoByProviderKey(platform.Kind(repo.Platform), repo.PlatformHost, repo.Key)
+	return ok && downloadsOnUse(ref) && s.existingRepoClonePath(ctx, ref) == ""
 }
 
 func (s *Syncer) defersDownload(ctx context.Context, repo RepoRef) bool {

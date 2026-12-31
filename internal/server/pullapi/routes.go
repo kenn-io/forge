@@ -729,7 +729,7 @@ func (s *Handler) buildPullDetailResponse(
 		MergeBaseSHA:         mr.MergeBaseSHA,
 		WorktreeLinks:        toWorktreeLinkResponses(dbLinks, s.selfFleetKey("")),
 		WorkflowApproval:     s.workflowApprovalState(ctx, repo.Owner, repo.Name, mr),
-		Warnings:             s.diffWarnings(ctx, *repo, mr),
+		Warnings:             s.diffWarnings(mr),
 		DetailLoaded:         mr.DetailFetchedAt != nil,
 		DeferredMergePending: s.DeferredMergeInFlight(*repo, mr.Number) || providerAutoMergePending(mr),
 		AutoMergeEnabled:     providerAutoMergePending(mr),
@@ -963,11 +963,11 @@ func syntheticMRLifecycleEvent(
 // warnings field) or after a refresh would see no indication that the
 // diff is unavailable. We therefore emit a sanitized warning whenever a
 // PR that should have diff data is missing it.
-func (s *Handler) diffWarnings(ctx context.Context, repo db.Repo, mr *db.MergeRequest) []string {
+func (s *Handler) diffWarnings(mr *db.MergeRequest) []string {
 	if mr == nil {
 		return nil
 	}
-	if !s.syncer.HasDiffSync() || (mr.DiffHeadSHA == "" && s.syncer.DownloadPending(ctx, repo)) {
+	if !s.syncer.HasDiffSync() {
 		return nil
 	}
 	// Closed (including merged) PRs also get diff SHAs populated via

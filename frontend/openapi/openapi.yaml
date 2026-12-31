@@ -3776,8 +3776,6 @@ components:
           type: integer
         repository:
           $ref: "#/components/schemas/RepositoryRoute"
-        retry_download:
-          type: boolean
       required:
         - repository
         - pull_number
@@ -10107,8 +10105,6 @@ components:
           type: integer
         default_platform_host:
           type: string
-        download_pending:
-          type: boolean
         draft_pr_count:
           format: int64
           type: integer

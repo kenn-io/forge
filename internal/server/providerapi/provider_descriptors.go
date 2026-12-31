@@ -14,7 +14,6 @@ import (
 	ghclient "go.kenn.io/forge/internal/github"
 	"go.kenn.io/forge/internal/providerplane"
 	"go.kenn.io/forge/internal/server/httpapi"
-	"go.kenn.io/forge/internal/server/pullapi"
 	"go.kenn.io/forge/platform"
 )
 
@@ -25,9 +24,8 @@ type FederationRepositoryDescriptorInput struct {
 type FederationRepositoryDescriptorOutput = httpapi.BodyOutput[providerplane.RepositoryDescriptor]
 
 type federationDiffDescriptorRequest struct {
-	RetryDownload bool                          `json:"retry_download,omitempty"`
-	Repository    providerplane.RepositoryRoute `json:"repository"`
-	PullNumber    int                           `json:"pull_number" minimum:"1"`
+	Repository providerplane.RepositoryRoute `json:"repository"`
+	PullNumber int                           `json:"pull_number" minimum:"1"`
 }
 
 type federationDiffDescriptorInput struct {
@@ -189,9 +187,6 @@ func (s *Handlers) federationDiffDescriptor(
 		strings.TrimSpace(snapshot.DiffBaseSHA) == "" ||
 		strings.TrimSpace(snapshot.MergeBaseSHA) == "" {
 		const detail = "diff metadata is not available for this pull request"
-		if input.Body.RetryDownload {
-			ctx = pullapi.WithPullDownloadRetry(ctx)
-		}
 		if s.StartPullDownload(ctx, snapshot.Repository, snapshot.PullNumber) {
 			return nil, httpapi.RepositoryDownloading(detail)
 		}

@@ -304,7 +304,7 @@ func (s *HubProviderSource) GetDiffDescriptor(
 		)
 	}
 	var descriptor providerplane.DiffDescriptor
-	httpRequest, err := generated.NewFederationGetDiffDescriptorRequest(ctx, "/api/v1", &generated.FederationGetDiffDescriptorRequestOptions{Body: &generated.FederationGetDiffDescriptorBody{Repository: generated.RepositoryRoute{Provider: route.Provider, PlatformHost: route.PlatformHost, Owner: route.Owner, Name: route.Name}, PullNumber: int64(item.Number), RetryDownload: new(pullapi.PullDownloadRetry(ctx))}})
+	httpRequest, err := generated.NewFederationGetDiffDescriptorRequest(ctx, "/api/v1", &generated.FederationGetDiffDescriptorRequestOptions{Body: &generated.FederationGetDiffDescriptorBody{Repository: generated.RepositoryRoute{Provider: route.Provider, PlatformHost: route.PlatformHost, Owner: route.Owner, Name: route.Name}, PullNumber: int64(item.Number)}})
 	if err != nil {
 		return providerplane.DiffDescriptor{}, err
 	}

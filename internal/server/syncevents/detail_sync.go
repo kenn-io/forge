@@ -75,7 +75,7 @@ func (s *Handlers) EnqueueDetailSync(
 	number int,
 	fn func(context.Context) error,
 ) bool {
-	return s.enqueueDetailSyncOpts(key, attrs, repo, number, fn, nil, deduplicate)
+	return s.enqueueDetailSyncOpts(key, attrs, repo, number, fn, nil, deduplicate, false)
 }
 
 func (s *Handlers) EnqueueDetailSyncWithCompletion(
@@ -86,7 +86,7 @@ func (s *Handlers) EnqueueDetailSyncWithCompletion(
 	fn func(context.Context) error,
 	after func(context.Context),
 ) bool {
-	return s.enqueueDetailSyncOpts(key, attrs, repo, number, fn, after, deduplicate)
+	return s.enqueueDetailSyncOpts(key, attrs, repo, number, fn, after, deduplicate, false)
 }
 
 // enqueueDetailSyncOrRerun schedules one rerun after the in-flight sync
@@ -101,7 +101,7 @@ func (s *Handlers) EnqueueDetailSyncOrRerun(
 	number int,
 	fn func(context.Context) error,
 ) bool {
-	return s.enqueueDetailSyncOpts(key, attrs, repo, number, fn, nil, rerun)
+	return s.enqueueDetailSyncOpts(key, attrs, repo, number, fn, nil, rerun, false)
 }
 
 // EnqueueDetailSyncOrRerunWithCompletion is EnqueueDetailSyncOrRerun with
@@ -116,17 +116,17 @@ func (s *Handlers) EnqueueDetailSyncOrRerunWithCompletion(
 	fn func(context.Context) error,
 	after func(context.Context),
 ) bool {
-	return s.enqueueDetailSyncOpts(key, attrs, repo, number, fn, after, mutationRerun)
+	return s.enqueueDetailSyncOpts(key, attrs, repo, number, fn, after, mutationRerun, false)
 }
 
 // StartDetailSyncOnce joins a running download or queues one behind a
-// background refresh. Only an explicit page sync can retry a settled job.
-func (s *Handlers) StartDetailSyncOnce(key string, attrs []any, repo db.Repo, number int, fn func(context.Context) error, reader bool) bool {
+// background refresh. Page syncs and explicit MCP reads can retry a settled job.
+func (s *Handlers) StartDetailSyncOnce(key string, attrs []any, repo db.Repo, number int, fn func(context.Context) error, reader, pending bool) bool {
 	mode := pageDownload
 	if reader {
 		mode = readerDownload
 	}
-	return s.enqueueDetailSyncOpts(key, attrs, repo, number, fn, nil, mode)
+	return s.enqueueDetailSyncOpts(key, attrs, repo, number, fn, nil, mode, pending)
 }
 
 func (s *Handlers) enqueueDetailSyncOpts(
@@ -137,6 +137,7 @@ func (s *Handlers) enqueueDetailSyncOpts(
 	fn func(context.Context) error,
 	after func(context.Context),
 	mode detailSyncMode,
+	pending bool,
 ) bool {
 	job := DetailSyncJob{attrs: attrs, repo: repo, number: number, fn: fn, after: after}
 	s.DetailSyncMu.Lock()
@@ -145,14 +146,12 @@ func (s *Handlers) enqueueDetailSyncOpts(
 		reader := mode == readerDownload
 		state, tried := s.downloads[key]
 		if state.running {
-			if reader {
-				state.waiting = true
-				s.downloads[key] = state
-			}
+			state.waiting = state.waiting || reader
+			s.downloads[key] = state
 			s.DetailSyncMu.Unlock()
 			return true
 		}
-		if reader && tried {
+		if !pending || (reader && tried) {
 			s.DetailSyncMu.Unlock()
 			return false
 		}

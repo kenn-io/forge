@@ -9,5 +9,4 @@ export interface FederationDiffDescriptorRequest {
   /** @minimum 1 */
   pull_number: number;
   repository: RepositoryRoute;
-  retry_download?: boolean;
 }

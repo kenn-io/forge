@@ -148,20 +148,21 @@ describe("RepoSummaryPage", () => {
     });
   });
 
-  it.each([true, false])("hides Latest only before a deferred download (pending: %s)", async (pending) => {
+  it.each([undefined, 0, 50])("shows release status only with a known commit count (%s)", async (count) => {
     mockGet.mockResolvedValue({
       data: [
         {
           ...repoSummaryFixture({ provider: "github", platformHost: "github.com", owner: "acme", name: "widgets" }),
           latest_release: { tag_name: "v1.0.0", name: "", url: "", target_commitish: "main", prerelease: false },
-          download_pending: pending,
+          commits_since_release: count,
         },
       ],
       error: undefined,
     });
     render(RepoSummaryPage);
     await screen.findAllByText("v1.0.0");
-    expect(screen.queryAllByText("Latest").length > 0).toBe(!pending);
+    expect(screen.queryAllByText("Latest").length > 0).toBe(count === 0);
+    expect(screen.queryAllByTitle(/50 commits since v1.0.0/).length > 0).toBe(count === 50);
   });
 
   it("renders repository summaries from the API", async () => {

@@ -34,7 +34,7 @@ import (
 	serverfake "go.kenn.io/forge/internal/testutil/serverfake"
 )
 
-func setupPendingDownload(t *testing.T) (*Server, int64) {
+func setupPendingDownload(t *testing.T) *Server {
 	t.Helper()
 	database := dbtest.Open(t)
 	serverfake.SeedPR(t, database, "acme", "widget", 1)
@@ -47,25 +47,16 @@ func setupPendingDownload(t *testing.T) (*Server, int64) {
 	t.Cleanup(syncer.Stop)
 	srv := New(database, syncer, nil, "/", nil, ServerOptions{Clones: clones})
 	t.Cleanup(func() { serverfake.GracefulShutdown(t, srv) })
-	return srv, repo.ID
+	return srv
 }
 
 func TestInvalidDiffScopeBeforeDownload(t *testing.T) {
-	srv, _ := setupPendingDownload(t)
+	srv := setupPendingDownload(t)
 	for _, query := range []string{"commit=a&from=b", "commit=a&from=b&to=c", "from=b", "to=c"} {
 		resp := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/pulls/gh/acme/widget/1/diff?"+query, nil)
 		assert.Equal(t, http.StatusBadRequest, resp.Code, query)
 		assert.Contains(t, resp.Body.String(), "invalid scope")
 	}
-}
-
-func TestSummaryShowsPendingDownload(t *testing.T) {
-	srv, id := setupPendingDownload(t)
-	require.NoError(t, srv.db.UpsertRepoOverview(t.Context(), id, db.RepoOverview{LatestRelease: &db.RepoRelease{TagName: "v1"}}))
-	rows, err := srv.activityapi.ListRepoSummariesService(t.Context())
-	require.NoError(t, err)
-	require.Len(t, rows, 1)
-	require.True(t, rows[0].DownloadPending)
 }
 
 func TestPullDownloadRetries(t *testing.T) {
@@ -114,7 +105,7 @@ func TestPullDownloadRetries(t *testing.T) {
 						return nil, errors.New("provider unavailable")
 					}
 					when := gh.Timestamp{Time: time.Now().UTC().Add(time.Minute)}
-					pr := &gh.PullRequest{ID: new(int64(1000)), Number: &number, Title: new("Change"), State: new("open"), CreatedAt: &when, UpdatedAt: &when, Head: &gh.PullRequestBranch{SHA: &head, Ref: new("feature")}, Base: &gh.PullRequestBranch{SHA: &base, Ref: new("main")}}
+					pr := &gh.PullRequest{ID: new(int64(number * 1000)), Number: &number, Title: new("Change"), State: new("open"), CreatedAt: &when, UpdatedAt: &when, Head: &gh.PullRequestBranch{SHA: &head, Ref: new("feature")}, Base: &gh.PullRequestBranch{SHA: &base, Ref: new("main")}}
 					return pr, nil
 				},
 			}
@@ -167,6 +158,9 @@ func TestPullDownloadRetries(t *testing.T) {
 			require.Nil(t, reason("diff", http.StatusNotFound))
 			srv.bg.Wait()
 			require.EqualValues(t, 1, calls.Load())
+			detail := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/pulls/gh/acme/widget/1", nil)
+			require.Equal(t, http.StatusOK, detail.Code)
+			assert.Contains(t, detail.Body.String(), "Diff data is unavailable")
 			if tc.mcp {
 				// If the download finishes before the read, the diff is already available.
 				_, _ = srv.MCPBackend().GetPullDiff(ctx, item, true)
@@ -184,15 +178,26 @@ func TestPullDownloadRetries(t *testing.T) {
 			resp := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/pulls/gh/acme/widget/1/diff", nil)
 			require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
 			require.Contains(t, resp.Body.String(), "fork.txt")
-			if !tc.pageFirst {
+			if tc.pageFirst {
+				// A refresh during a later page sync still queues another read.
+				page()
+				page()
+				unblock()
+				srv.bg.Wait()
+				require.EqualValues(t, 4, calls.Load())
 				return
 			}
-			// A refresh during a later page sync still queues another read.
-			page()
-			page()
+			if tc.mcp {
+				return
+			}
+			serverfake.SeedPR(t, database, "acme", "widget", 2)
+			_, err := srv.activityapi.EnqueuePRSync(ctx, &itemapi.RepoNumberInput{Provider: "github", Owner: "acme", Name: "widget", Number: 2})
+			require.NoError(t, err)
+			second := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/pulls/gh/acme/widget/2/diff", nil)
+			assert.Equal(t, http.StatusNotFound, second.Code)
 			unblock()
 			srv.bg.Wait()
-			require.EqualValues(t, 4, calls.Load())
+			require.EqualValues(t, 3, calls.Load())
 		})
 	}
 }
@@ -221,7 +226,7 @@ func TestReaderJoinsVisibleRefresh(t *testing.T) {
 			return srv.syncevents.StartDetailSyncOnce(key, nil, repo, 1, func(context.Context) error {
 				attempts.Add(1)
 				return errors.New("lookup failed")
-			}, true)
+			}, true, true)
 		}
 		var readers sync.WaitGroup
 		for range 2 {
@@ -249,7 +254,7 @@ func TestReaderJoinsVisibleRefresh(t *testing.T) {
 		require.True(t, srv.syncevents.StartDetailSyncOnce(key, nil, repo, 1, func(context.Context) error {
 			<-hold
 			return errors.New("provider unavailable")
-		}, false))
+		}, false, true))
 		var completed bool
 		require.False(t, srv.syncevents.EnqueueDetailSyncOrRerunWithCompletion(key, nil, repo, 1, func(context.Context) error { return nil }, func(context.Context) { completed = true }))
 		release()

@@ -70,7 +70,7 @@
     if (!release) return "No release";
     if (staleRelease) return "Stale";
     if (release.prerelease) return "Pre-release";
-    return summary.download_pending ? null : "Latest";
+    return summary.commits_since_release === undefined ? null : "Latest";
   });
   const releaseStatusTone: ChipTone = $derived.by(() => {
     if (!release) return "muted";

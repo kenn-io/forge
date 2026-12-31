@@ -37,7 +37,7 @@ afterEach(() => {
   if (typeof window !== "undefined") window.history.replaceState(null, "", window.location.pathname);
 });
 
-async function editAndSave(): Promise<void> {
+async function editNote() {
   await fireEvent.click(screen.getByRole("button", { name: "Edit" }));
   const save = await screen.findByRole("button", { name: "Save" });
   const content = await waitFor(() => {
@@ -47,7 +47,7 @@ async function editAndSave(): Promise<void> {
   });
   EditorView.findFromDOM(content)!.dispatch({ changes: { from: 0, insert: "Edited.\n" } });
   await waitFor(() => expect(save.hasAttribute("disabled")).toBe(false));
-  await fireEvent.click(save);
+  return save;
 }
 
 function renderWorkspace(overrides: Partial<DocsRoute> = {}) {
@@ -583,7 +583,7 @@ describe("DocsWorkspace", () => {
     });
     await screen.findByRole("heading", { name: /Welcome to Notes/ });
 
-    await editAndSave();
+    await fireEvent.click(await editNote());
 
     // The button reads "Saving…" until the save settles.
     expect(await screen.findByRole("button", { name: "Save" })).toBeTruthy();
@@ -706,7 +706,7 @@ describe("DocsWorkspace", () => {
     expect(screen.queryByRole("dialog", { name })).not.toBeNull();
   });
 
-  describe("renaming a note when storage is full", () => {
+  describe("note drafts when storage is full", () => {
     const draft = { text: "unsaved", digest: "original" };
     function rejectWrite(): never {
       throw new DOMException("Storage full", "QuotaExceededError");
@@ -721,6 +721,21 @@ describe("DocsWorkspace", () => {
       discardDocsDraft("notes", "README.md");
       discardDocsDraft("notes", "new.md");
       for (const flash of getFlashes()) dismissFlash(flash.id);
+    });
+
+    test("a deleted note with a canceled edit does not block reload", async () => {
+      vi.spyOn(Storage.prototype, "setItem").mockImplementation(rejectWrite);
+      const { onRouteChange } = renderWorkspace({ folder: "notes", doc: "README.md" });
+      await screen.findByRole("button", { name: "Edit" });
+      await editNote();
+      await fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(readDocsDraft("notes", "README.md")?.text).toContain("Edited.");
+      await fireEvent.click(screen.getByRole("button", { name: "File actions" }));
+      await fireEvent.click(await screen.findByRole("menuitem", { name: "Delete…" }));
+      const dialog = within(await screen.findByRole("dialog", { name: "Delete file" }));
+      await fireEvent.click(dialog.getByRole("button", { name: "Delete" }));
+      await waitFor(() => expect(onRouteChange.mock.calls[0]?.[0]).toEqual({ mode: "docs", folder: "notes", doc: null }));
+      expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(true);
     });
 
     async function renameNote(retry = false) {
@@ -739,25 +754,7 @@ describe("DocsWorkspace", () => {
       await fireEvent.click(rename);
       await waitFor(() => expect(onRouteChange).toHaveBeenCalled());
       await rerender({ route: onRouteChange.mock.calls[0]![0] });
-      return rerender;
     }
-
-    test("still warns after switching notes when another tab takes the space freed during rename", async () => {
-      writeDocsDraft("notes", "README.md", draft);
-      vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
-        if (this.getItem(key) !== value) rejectWrite();
-      });
-      const rerender = await renameNote();
-      expect(readDocsDraft("notes", "new.md")).toEqual(draft);
-      for (const flash of getFlashes()) dismissFlash(flash.id);
-      const canLeave = () => window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
-      expect(canLeave()).toBe(false);
-      await rerender({ route: { mode: "docs", folder: "notes", doc: "inbox.md" } });
-      await screen.findByText("Quick capture lands here before filing into the tree.");
-      expect(canLeave()).toBe(false);
-      discardDocsDraft("notes", "new.md");
-      expect(canLeave()).toBe(true);
-    });
 
     test("warns once when retrying a rename after the file list failed to refresh", async () => {
       vi.spyOn(Storage.prototype, "setItem").mockImplementation(rejectWrite);

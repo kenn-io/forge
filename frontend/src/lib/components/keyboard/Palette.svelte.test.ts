@@ -721,13 +721,12 @@ describe("Palette", () => {
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull());
   });
 
-  it("opens an exact number match while the title search is still running", async () => {
+  it("opens an exact number match while the title search is still running, and keeps it for the next search", async () => {
     const pull = (number: number, title: string) =>
       ({ ...mockPullFixture(42), ID: number, Number: number, Title: title }) as unknown as PullRequest;
     const titleSearch = Promise.withResolvers<PullRequest[]>();
-    const listPulls = vi.fn((params?: { numbers?: number[] }) =>
-      params?.numbers ? Promise.resolve([pull(1234, "Exact match")]) : titleSearch.promise,
-    );
+    let exactLookup = Promise.resolve([pull(1234, "Exact match")]);
+    const listPulls = vi.fn((params?: { numbers?: number[] }) => (params?.numbers ? exactLookup : titleSearch.promise));
     const onOpenItem = vi.fn();
     const client = makeGeneratedClient({
       PullRequestsService: { listPulls },
@@ -750,6 +749,15 @@ describe("Palette", () => {
 
     await fireEvent.keyDown(input, { key: "Enter" });
     expect(onOpenItem).toHaveBeenCalledWith(expect.objectContaining({ itemType: "pr", number: 1234 }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull());
+
+    exactLookup = Promise.withResolvers<PullRequest[]>().promise;
+    openPalette();
+    await rerender({ client, onOpenItem });
+    await fireEvent.input(screen.getByRole("textbox", { name: "Search command palette" }), {
+      target: { value: "1234" },
+    });
+    expect(within(screen.getByRole("listbox", { name: "Search results" })).getByText("Exact match")).toBeTruthy();
   });
 
   it("shows a repeated search's last results at once, then the server's current ones", async () => {

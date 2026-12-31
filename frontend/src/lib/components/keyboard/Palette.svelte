@@ -601,7 +601,7 @@
         Effect.sleep(`${delayMs} millis`).pipe(
           Effect.andThen(
             searchPaletteItems(search, (exact) =>
-              showItemMatches({
+              showItemMatches(searchKey, {
                 pulls: rankPaletteItems(
                   [...exact.pulls, ...shownPulls],
                   search.query,
@@ -617,12 +617,7 @@
               }),
             ),
           ),
-          Effect.tap((matches) =>
-            Effect.sync(() => {
-              recentSearches.remember(searchKey, matches);
-              showItemMatches(matches);
-            }),
-          ),
+          Effect.tap((matches) => Effect.sync(() => showItemMatches(searchKey, matches))),
           Effect.ensuring(
             Effect.sync(() => {
               itemSearchLoading = false;
@@ -992,7 +987,8 @@
           );
   }
 
-  function showItemMatches(matches: PaletteItemMatches): void {
+  function showItemMatches(searchKey: string, matches: PaletteItemMatches): void {
+    recentSearches.remember(searchKey, matches);
     preserveHighlightAround(() => {
       itemSearchMatches = matches;
     });

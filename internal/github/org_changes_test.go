@@ -292,6 +292,16 @@ func TestOrgChangesArchivedLast(t *testing.T) {
 	require.True(t, archived.Load())
 }
 
+func TestOrgChangesGitAccessRetry(t *testing.T) {
+	server := orgServer(t, func(orgRequest) string { return "" })
+	s := orgTestRepos(t, 101, server.URL, &mockClient{})
+	source := failingGitTokenSource{err: ErrMissingWriteIdentity}
+	s.clones = gitclone.New(t.TempDir(), gitclone.HostSources{"github.com": source})
+	require.NoError(t, s.syncRepo(t.Context(), s.TrackedRepos()[90]))
+	require.Len(t, s.Status().GitAccess, 1)
+	require.Contains(t, orgRun(t, s), "repo090")
+}
+
 func TestOrgChangesPushRetry(t *testing.T) {
 	f := setupSyncBranchActivityFixture(t, "main")
 	t.Cleanup(f.Syncer.Stop)
@@ -412,6 +422,9 @@ func TestOrgChangesRestoredAccess(t *testing.T) {
 		s := orgTestRepos(t, 101, server.URL, client)
 		require.Equal(t, []string{"repo000"}, orgRun(t, s))
 		require.Contains(t, s.Status().LastError, "repository not found")
+		// This credential has lost access to every repository it covers.
+		_, err := s.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_repos SET last_sync_error = ?", missingRepo)
+		require.NoError(t, err)
 		time.Sleep(s.interval)
 		client.getRepositoryFn = nil
 		restored = true

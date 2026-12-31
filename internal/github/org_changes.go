@@ -196,7 +196,7 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 	var daily []RepoRef
 	for _, group := range groups {
 		at := s.nowUTC()
-		var newest, since time.Time
+		var newest time.Time
 		var candidates []orgCandidate
 		for _, r := range group {
 			row := rows[r.Identity()]
@@ -204,6 +204,7 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 				newest = *row.LastSyncCompletedAt
 			}
 		}
+		since := newest
 		for _, r := range group {
 			row := rows[r.Identity()]
 			missing := strings.HasPrefix(row.LastSyncError, missingRepo)
@@ -218,7 +219,7 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 				if row.LastSyncError != "" || at.Sub(*row.LastSyncCompletedAt) > dailyRefetchInterval {
 					continue
 				}
-				if since.IsZero() || row.LastSyncCompletedAt.Before(since) {
+				if row.LastSyncCompletedAt.Before(since) {
 					since = *row.LastSyncCompletedAt
 				}
 				if row.IssuesFullReadAt != nil {
@@ -231,7 +232,7 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 		var queryErr error
 		// Replay one interval to catch late indexing. Never advance past the
 		// start of the search: items can move between pages while we read.
-		if !since.IsZero() {
+		if len(candidates) > 0 {
 			repo := group[0]
 			queryCtx := WithEssentialSyncBudget(WithSyncSpendKind(ctx, SyncSpendDiscovery))
 			fetcher := s.fetcherForContext(queryCtx, repo)

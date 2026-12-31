@@ -137,10 +137,10 @@ func (s *Syncer) syncRepoResolving(
 	cloneFetchOK := false
 	fetchClone := func() {
 		if err := s.ensureClone(ctx, repo); err != nil {
+			if s.usesOrgChanges(repo) {
+				cloneErr = err.Error()
+			}
 			if !isReportedGitAccessFailure(err) {
-				if s.usesOrgChanges(repo) {
-					cloneErr = err.Error()
-				}
 				slog.Warn("bare clone fetch failed", "repo", repo.Owner+"/"+repo.Name, "err", err)
 			}
 			return

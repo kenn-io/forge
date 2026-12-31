@@ -319,10 +319,11 @@ export function createAppStores(options: AppStoreOptions): AppStoreComposition {
   }
 
   // A diff that failed mid-clone has no poll of its own.
-  const retryFailedDiff = Effect.sync(() => {
+  function rereadFailedDiff(): void {
     if (diffStore.getDiffError() !== null) diffStore.retryDiff();
     else if (diffStore.getCommitsError() === repositoryDownloadingMessage) diffStore.loadCommits();
-  });
+  }
+  const retryFailedDiff = Effect.sync(rereadFailedDiff);
 
   function reconcileProviderState() {
     return Effect.all(
@@ -389,7 +390,11 @@ export function createAppStores(options: AppStoreOptions): AppStoreComposition {
       ),
     onWorkspaceStatus: () =>
       settingsStore.getWorkspaceSettings().show_agent_status_in_lists ? refreshVisibleData(false) : Effect.void,
-    onConnectionStateChange: (state) => syncStore.setLiveUpdatesConnected(state === "connected"),
+    onConnectionStateChange: (state) => {
+      syncStore.setLiveUpdatesConnected(state === "connected");
+      // A download can end before the stream opens, and its notice is not replayed.
+      if (state === "connected") rereadFailedDiff();
+    },
     onSyncStatus: (status) => Effect.sync(() => syncStore.setSyncStatus(status)),
     onHubConnectionChanged: ({ connected }) =>
       connected ? reconcileProviderStateAfterHubConnection() : Effect.sync(() => syncStore.setProviderAvailable(false)),

@@ -523,6 +523,15 @@ describe("app store event wiring", () => {
     expect(diff.retryDiff).toHaveBeenCalledOnce();
   });
 
+  it("retries a diff when the repository finished downloading before live updates connected", () => {
+    const { diff } = compose().stores;
+    vi.spyOn(diff, "getDiffError").mockReturnValue(repositoryDownloadingMessage);
+
+    captured.store?.options.onConnectionStateChange?.("connected");
+
+    expect(diff.retryDiff).toHaveBeenCalledOnce();
+  });
+
   it("reloads only commits when the diff already recovered before a stale reconnect", async () => {
     const { diff } = compose().stores;
     vi.spyOn(diff, "getCommitsError").mockReturnValue(repositoryDownloadingMessage);

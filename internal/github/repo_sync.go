@@ -80,6 +80,31 @@ func (s *Syncer) DownloadPending(ctx context.Context, repo db.Repo) bool {
 	return ok && s.existingRepoClonePath(ctx, ref) == ""
 }
 
+// PendingSummaryDownloads checks release status against one catalog snapshot.
+func (s *Syncer) PendingSummaryDownloads(ctx context.Context, summaries []db.RepoSummary) map[int64]bool {
+	if s == nil || s.clones == nil {
+		return nil
+	}
+	tracked := make(map[platform.RepositoryIdentity]RepoRef)
+	for _, ref := range s.TrackedRepos() {
+		if !ref.Key.IsZero() && downloadsOnUse(ref) {
+			tracked[ref.Identity()] = ref
+		}
+	}
+	pending := make(map[int64]bool)
+	for _, summary := range summaries {
+		if summary.Overview.LatestRelease == nil || summary.Overview.CommitsSinceRelease != nil {
+			continue
+		}
+		repo := summary.Repo
+		identity := platform.RepositoryIdentity{Provider: repo.Platform, PlatformHost: repo.PlatformHost, Key: repo.Key}.Canonical()
+		if ref, ok := tracked[identity]; ok && s.existingRepoClonePath(ctx, ref) == "" {
+			pending[repo.ID] = true
+		}
+	}
+	return pending
+}
+
 func (s *Syncer) defersDownload(ctx context.Context, repo RepoRef) bool {
 	return s.clones != nil && IsSyncBudgetContext(ctx) && downloadsOnUse(repo) && s.existingRepoClonePath(ctx, repo) == ""
 }

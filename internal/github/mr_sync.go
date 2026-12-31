@@ -439,7 +439,7 @@ func (s *Syncer) syncMRForRepoResolved(
 		*resolvedRepoID = repoID
 	}
 	repo = resolvedRef
-	if repo.Archived && !IsArchiveSyncBudgetContext(ctx) && (mode != mrDetailFull || providerAttempted != nil) {
+	if repo.Archived && !IsArchiveSyncBudgetContext(ctx) && (mode == mrDetailBackground || providerAttempted != nil) {
 		slog.Debug("skipping MR detail sync for archived repo",
 			"repo", owner+"/"+name, "number", number,
 		)

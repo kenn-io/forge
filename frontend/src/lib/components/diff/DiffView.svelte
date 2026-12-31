@@ -744,7 +744,7 @@
           size="sm"
           title={reloadBlockedReason}
           disabled={reloadBlockedReason !== undefined}
-          onclick={() => diffStore.retryDiff(true)}
+          onclick={() => diffStore.retryDiff()}
         >
           Reload
         </Button>
@@ -758,7 +758,7 @@
       <div class="diff-state">
         <Spinner size={20} label={loadingLabel} />
         <p class="diff-state-msg">{loadingLabel}</p>
-        {#if error}<Button size="sm" onclick={() => diffStore.retryDiff(true)}>Retry</Button>{/if}
+        {#if error}<Button size="sm" onclick={() => diffStore.retryDiff()}>Retry</Button>{/if}
       </div>
     {:else if error}
       {#if reportErrors}
@@ -769,7 +769,7 @@
       {/if}
       <div class="diff-state">
         <p class="diff-state-msg diff-state-msg--error">{error}</p>
-        <Button size="sm" onclick={() => diffStore.retryDiff(true)}>Retry</Button>
+        <Button size="sm" onclick={() => diffStore.retryDiff()}>Retry</Button>
       </div>
     {:else if diff}
       <div class="diff-main">

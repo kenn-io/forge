@@ -162,9 +162,10 @@ func TestPatternDownloadsOnlyOnUse(t *testing.T) {
 	head := syncActivityCommitAndPush(t, f.Work, "file", "change\n", "change", "topic")
 	pr := buildOpenPRWithSHA(1, time.Now().UTC().Truncate(time.Second), head)
 	pr.Base.SHA = &base
+	var archived atomic.Bool
 	client := &mockClient{
 		getRepositoryFn: func(_ context.Context, owner, name string) (*gh.Repository, error) {
-			return &gh.Repository{ID: new(testRepoID(owner, name)), Name: &name, Owner: &gh.User{Login: &owner}, CloneURL: &f.Remote, DefaultBranch: new("main")}, nil
+			return &gh.Repository{ID: new(testRepoID(owner, name)), Name: &name, Owner: &gh.User{Login: &owner}, CloneURL: &f.Remote, Archived: new(archived.Load() && name == "two"), DefaultBranch: new("main")}, nil
 		},
 		getPullRequestFn: func(context.Context, string, string, int) (*gh.PullRequest, error) { return pr, nil },
 		openPRs:          []*gh.PullRequest{pr},
@@ -218,6 +219,7 @@ func TestPatternDownloadsOnlyOnUse(t *testing.T) {
 	s.SetActiveMRWindow(time.Hour)
 	s.SyncWatchedMRs(ctx)
 	require.NoError(t, s.SyncProbedMR(bg, platform.KindGitHub, "github.com", ProbedMR{WatchedMR: WatchedMR{Owner: "owner", Name: "one", Number: 1}}))
+	archived.Store(true)
 	repos[1].Archived = true
 	s.SetRepos(repos)
 	_, archiveErr := s.SyncArchiveItem(WithArchiveSyncBudget(ctx), platformRepoRef(repos[1]), db.ArchiveItemTypeMergeRequest, 1)
@@ -247,6 +249,8 @@ func TestPatternDownloadsOnlyOnUse(t *testing.T) {
 	s.runOnce(ctx, true, nil, nil)
 	require.Empty(t, s.existingRepoClonePath(ctx, repos[1]))
 	require.Equal(t, tip, syncActivityGitRun(t, s.existingRepoClonePath(ctx, repos[0]), "rev-parse", "refs/remotes/origin/main"))
+	require.NoError(t, s.SyncMROnProviderIfChanged(ctx, platform.KindGitHub, "github.com", "owner", "two", 1))
+	require.NotEmpty(t, s.existingRepoClonePath(ctx, repos[1]), "opening the archived pull downloads its code")
 }
 
 func TestAddedGitHubRepoGetsMergeBasesOnFollowUp(t *testing.T) {

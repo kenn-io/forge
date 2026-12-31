@@ -34,6 +34,55 @@ import (
 	serverfake "go.kenn.io/forge/internal/testutil/serverfake"
 )
 
+func TestDeferredPullDetail(t *testing.T) {
+	database := dbtest.Open(t)
+	serverfake.SeedPR(t, database, "acme", "widget", 1)
+	ref := ghclient.RepoRef{Platform: "github", PlatformHost: "github.com", Owner: "acme", Name: "widget", RepoPath: "acme/widget", Key: platform.RepositoryIDKey(testutil.FixtureRepoID("acme", "widget"))}
+	clones := gitclone.New(t.TempDir(), nil)
+	t.Cleanup(clones.Wait)
+	syncer := ghclient.NewSyncer(map[string]ghclient.Client{"github.com": &serverfake.MockGH{}}, database, clones, []ghclient.RepoRef{ref}, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	srv := New(database, syncer, nil, "/", nil, ServerOptions{Clones: clones})
+	t.Cleanup(func() { serverfake.GracefulShutdown(t, srv) })
+	resp := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/pulls/gh/acme/widget/1", nil)
+	require.Equal(t, http.StatusOK, resp.Code)
+	require.NotContains(t, resp.Body.String(), "Diff data is unavailable")
+}
+
+func TestSummaryDownloadsUseOneCatalogSnapshot(t *testing.T) {
+	database := dbtest.Open(t)
+	var refs []ghclient.RepoRef
+	for _, name := range []string{"first", "second"} {
+		serverfake.SeedPR(t, database, "acme", name, 1)
+		row, err := database.GetRepoByIdentity(t.Context(), serverfake.VerifiedGitHubRepoIdentity("github.com", "acme", name))
+		require.NoError(t, err)
+		require.NoError(t, database.UpsertRepoOverview(t.Context(), row.ID, db.RepoOverview{LatestRelease: &db.RepoRelease{TagName: "v1"}}))
+		refs = append(refs, ghclient.RepoRef{Platform: "github", PlatformHost: "github.com", Owner: "acme", Name: name, RepoPath: "acme/" + name, Key: row.Key})
+	}
+	clones := gitclone.New(t.TempDir(), nil)
+	t.Cleanup(clones.Wait)
+	syncer := ghclient.NewSyncer(map[string]ghclient.Client{"github.com": &serverfake.MockGH{}}, database, clones, refs, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	srv := New(database, syncer, nil, "/", nil, ServerOptions{Clones: clones})
+	t.Cleanup(func() { serverfake.GracefulShutdown(t, srv) })
+	convert := srv.activityapi.ToRepoSummaryResponse
+	count := 0
+	srv.activityapi.ToRepoSummaryResponse = func(summary db.RepoSummary, host string) itemapi.RepoSummaryResponse {
+		count++
+		if count == 2 {
+			syncer.SetRepos(nil)
+		}
+		return convert(summary, host)
+	}
+	rows, err := srv.activityapi.ListRepoSummariesService(t.Context())
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	for _, row := range rows {
+		require.NotNil(t, row.LatestRelease)
+		require.True(t, row.DownloadPending, row.Name)
+	}
+}
+
 func TestPullDownloadRetries(t *testing.T) {
 	for _, tc := range []struct {
 		name                   string

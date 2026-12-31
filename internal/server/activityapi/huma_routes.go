@@ -335,12 +335,11 @@ func (s *Handlers) listRepoSummariesRouteCore(
 	}
 
 	defaultPlatformHost := s.DefaultPlatformHost()
+	pending := (*s.Syncer).PendingSummaryDownloads(ctx, summaries)
 	out := make([]itemapi.RepoSummaryResponse, 0, len(summaries))
 	for _, summary := range summaries {
 		row := s.ToRepoSummaryResponse(summary, defaultPlatformHost)
-		if row.LatestRelease != nil && row.CommitsSinceRelease == nil {
-			row.DownloadPending = (*s.Syncer).DownloadPending(ctx, summary.Repo)
-		}
+		row.DownloadPending = pending[summary.Repo.ID]
 		out = append(out, row)
 	}
 

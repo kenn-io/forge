@@ -159,6 +159,36 @@ describe("DiffView", () => {
     if (runtime !== undefined) await Effect.runPromise(runtime.disposeEffect);
   });
 
+  it("retries a failed GitLab diff without requesting a provider sync", async () => {
+    const post = vi.fn(async () => ({ response: new Response(null, { status: 202 }) }));
+    let failing = true;
+    runtime = makeTestAppRuntime({
+      POST: post,
+      GET: vi.fn(async () =>
+        failing
+          ? { error: { title: "failed", status: 500 }, response: new Response(null, { status: 500 }) }
+          : {
+              data: { files: [makeFile("a.ts")], stale: false, whitespace_only_count: 0 },
+              response: new Response(null, { status: 200 }),
+            },
+      ),
+    });
+    const diff = createDiffStore({ runtime });
+    diff.loadDiff("acme", "widgets", 1, {
+      provider: "gitlab",
+      platformHost: "gitlab.com",
+      owner: "acme",
+      name: "widgets",
+      repoPath: "acme/widgets",
+    });
+    await waitFor(() => expect(diff.getDiffError()).not.toBeNull());
+    renderDiffView(diff);
+    failing = false;
+    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(diff.getDiff()?.files[0]?.path).toBe("a.ts"));
+    expect(post).not.toHaveBeenCalled();
+  });
+
   it("loads the diff again from Retry after a failed load", async () => {
     const retryDiff = vi.fn();
     const diff = makeDiffStore({ getDiff: () => null, getDiffError: () => "Could not reach Kenn Forge", retryDiff });
@@ -167,7 +197,7 @@ describe("DiffView", () => {
     expect(screen.getByText("Could not reach Kenn Forge")).toBeTruthy();
     await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 
-    expect(retryDiff).toHaveBeenCalledWith(true);
+    expect(retryDiff).toHaveBeenCalledTimes(1);
   });
 
   it("keeps separate line comment drafts for two PRs", async () => {
@@ -197,7 +227,7 @@ describe("DiffView", () => {
     expect(screen.getByText(repositoryDownloadingMessage)).toBeTruthy();
     await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 
-    expect(retryDiff).toHaveBeenCalledWith(true);
+    expect(retryDiff).toHaveBeenCalledTimes(1);
   });
 
   it.each([

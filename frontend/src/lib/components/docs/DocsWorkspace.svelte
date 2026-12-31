@@ -221,7 +221,7 @@
   let editorDirty = $derived(editing && (saving || editorDraft !== docContent));
 
   $effect(() => {
-    if (!editorDirty && !(shownFolder && shownDoc && docsDraftIsTemporary(shownFolder, shownDoc))) return;
+    if (!editorDirty) return;
     function warnBeforeUnload(event: BeforeUnloadEvent) {
       event.preventDefault();
     }

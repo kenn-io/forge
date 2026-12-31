@@ -739,17 +739,24 @@ describe("DocsWorkspace", () => {
       await fireEvent.click(rename);
       await waitFor(() => expect(onRouteChange).toHaveBeenCalled());
       await rerender({ route: onRouteChange.mock.calls[0]![0] });
+      return rerender;
     }
 
-    test("warns before reloading after another tab takes the space freed during rename", async () => {
+    test("still warns after switching notes when another tab takes the space freed during rename", async () => {
       writeDocsDraft("notes", "README.md", draft);
       vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
         if (this.getItem(key) !== value) rejectWrite();
       });
-      await renameNote();
+      const rerender = await renameNote();
       expect(readDocsDraft("notes", "new.md")).toEqual(draft);
       for (const flash of getFlashes()) dismissFlash(flash.id);
-      expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(false);
+      const canLeave = () => window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+      expect(canLeave()).toBe(false);
+      await rerender({ route: { mode: "docs", folder: "notes", doc: "inbox.md" } });
+      await screen.findByText("Quick capture lands here before filing into the tree.");
+      expect(canLeave()).toBe(false);
+      discardDocsDraft("notes", "new.md");
+      expect(canLeave()).toBe(true);
     });
 
     test("warns once when retrying a rename after the file list failed to refresh", async () => {

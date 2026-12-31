@@ -19,12 +19,32 @@ const drafts = new Drafts<DocsDraft>("forge-docs", {
   },
 });
 
+const trackedKeys = new Set<string>();
+
+function trackDraftKey(folder: string, doc: string): string {
+  const key = draftKey(folder, doc);
+  trackedKeys.add(key);
+  return key;
+}
+
+// A draft can outlive the workspace that wrote or renamed it.
+if (typeof window !== "undefined") {
+  window.addEventListener("beforeunload", (event) => {
+    for (const key of trackedKeys) {
+      if (drafts.inMemoryOnly(key)) {
+        event.preventDefault();
+        return;
+      }
+    }
+  });
+}
+
 export function readDocsDraft(folder: string, doc: string): DocsDraft | undefined {
   return drafts.get(draftKey(folder, doc));
 }
 
 export function writeDocsDraft(folder: string, doc: string, draft: DocsDraft): void {
-  drafts.set(draftKey(folder, doc), draft);
+  drafts.set(trackDraftKey(folder, doc), draft);
 }
 
 export function discardDocsDraft(folder: string, doc: string): void {
@@ -32,7 +52,7 @@ export function discardDocsDraft(folder: string, doc: string): void {
 }
 
 export function moveDocsDraft(folder: string, from: string, to: string): boolean {
-  return drafts.move(draftKey(folder, from), draftKey(folder, to));
+  return drafts.move(trackDraftKey(folder, from), trackDraftKey(folder, to));
 }
 
 /** Whether the draft lasts only until the page is closed or reloaded. */

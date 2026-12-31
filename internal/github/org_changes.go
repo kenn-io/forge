@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/shurcooL/githubv4"
@@ -127,7 +126,7 @@ type orgCandidate struct {
 type githubOwner struct{ host, owner string }
 
 func ownerOf(r RepoRef) githubOwner {
-	return githubOwner{repoHost(r), strings.ToLower(r.Owner)}
+	return githubOwner{repoHost(r), canonicalRepoOwner(r.Owner)}
 }
 
 type githubOwnerCounts map[githubOwner]int

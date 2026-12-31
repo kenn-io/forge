@@ -85,15 +85,13 @@ func (s *Syncer) drainDetailQueue(
 		return nil
 	}
 
-	if len(quiet) > 0 {
-		unchanged := make(map[string]bool, len(quiet))
-		for _, r := range quiet {
-			unchanged[detailRepoKey(repoPlatform(r), repoHost(r), r.Owner, r.Name)] = true
-		}
-		for i, item := range items {
-			if unchanged[detailRepoKey(item.Platform, item.PlatformHost, item.RepoOwner, item.RepoName)] {
-				items[i].LargeRepo, items[i].Starred, items[i].Watched = true, false, false
-			}
+	unchanged := make(map[string]bool, len(quiet))
+	for _, r := range quiet {
+		unchanged[detailRepoKey(repoPlatform(r), repoHost(r), r.Owner, r.Name)] = true
+	}
+	for i, item := range items {
+		if unchanged[detailRepoKey(item.Platform, item.PlatformHost, item.RepoOwner, item.RepoName)] {
+			items[i].LargeRepo, items[i].Starred, items[i].Watched = true, false, false
 		}
 	}
 	queue := BuildQueue(items, time.Now())

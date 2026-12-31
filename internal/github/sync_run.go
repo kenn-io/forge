@@ -1061,9 +1061,7 @@ dispatch:
 		}
 	}
 	if !canceled.Load() && ctx.Err() == nil {
-		if len(deferredArchives) > 0 {
-			reconcileArchived(deferredArchives)
-		}
+		reconcileArchived(deferredArchives)
 		s.recordDrainTimeouts(ctx, state, results)
 		for _, repo := range append(archived, state.archived...) {
 			s.finishArchivedRepo(ctx, repo, state)

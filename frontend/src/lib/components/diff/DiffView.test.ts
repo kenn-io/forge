@@ -159,14 +159,19 @@ describe("DiffView", () => {
     if (runtime !== undefined) await Effect.runPromise(runtime.disposeEffect);
   });
 
-  it("retries a failed GitLab diff without requesting a provider sync", async () => {
-    const post = vi.fn();
-    let failing = true;
+  // The server never restarts a failed first download for a read, only for the
+  // pull request sync a page load asks for.
+  it("downloads a diff again from Retry after a failed first download", async () => {
+    let downloaded = false;
+    const post = vi.fn(async () => {
+      downloaded = true;
+      return { data: undefined, response: new Response(null, { status: 202 }) };
+    });
     const data = { files: [makeFile("a.ts")], stale: false, whitespace_only_count: 0 };
-    const failure = { error: { title: "failed", status: 500 }, response: new Response(null, { status: 500 }) };
+    const failure = { error: { title: "unavailable", status: 404 }, response: new Response(null, { status: 404 }) };
     runtime = makeTestAppRuntime({
       POST: post,
-      GET: vi.fn(async () => (failing ? failure : { data, response: new Response() })),
+      GET: vi.fn(async () => (downloaded ? { data, response: new Response() } : failure)),
     });
     const diff = createDiffStore({ runtime });
     diff.loadDiff("acme", "widgets", 1, {
@@ -178,21 +183,25 @@ describe("DiffView", () => {
     });
     await waitFor(() => expect(diff.getDiffError()).not.toBeNull());
     renderDiffView(diff);
-    failing = false;
+    expect(post).not.toHaveBeenCalled();
     await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(diff.getDiff()?.files[0]?.path).toBe("a.ts"));
-    expect(post).not.toHaveBeenCalled();
+    expect(post).toHaveBeenCalledTimes(1);
   });
 
   it("loads the diff again from Retry after a failed load", async () => {
-    const retryDiff = vi.fn();
-    const diff = makeDiffStore({ getDiff: () => null, getDiffError: () => "Could not reach Kenn Forge", retryDiff });
+    const retryDiffWithSync = vi.fn();
+    const diff = makeDiffStore({
+      getDiff: () => null,
+      getDiffError: () => "Could not reach Kenn Forge",
+      retryDiffWithSync,
+    });
 
     renderDiffView(diff);
     expect(screen.getByText("Could not reach Kenn Forge")).toBeTruthy();
     await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 
-    expect(retryDiff).toHaveBeenCalledTimes(1);
+    expect(retryDiffWithSync).toHaveBeenCalledTimes(1);
   });
 
   it("keeps separate line comment drafts for two PRs", async () => {
@@ -211,18 +220,18 @@ describe("DiffView", () => {
   });
 
   it("shows a repository download as loading, with Retry", async () => {
-    const retryDiff = vi.fn();
+    const retryDiffWithSync = vi.fn();
     const diff = makeDiffStore({
       getDiff: () => null,
       getDiffError: () => repositoryDownloadingMessage,
-      retryDiff,
+      retryDiffWithSync,
     });
 
     renderDiffView(diff);
     expect(screen.getByText(repositoryDownloadingMessage)).toBeTruthy();
     await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 
-    expect(retryDiff).toHaveBeenCalledTimes(1);
+    expect(retryDiffWithSync).toHaveBeenCalledTimes(1);
   });
 
   it.each([

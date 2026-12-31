@@ -724,6 +724,24 @@ export function createDiffStore(opts: DiffStoreOptions) {
     if (commitsError !== null) loadCommits({ force: true });
   }
 
+  // The Retry button. A read never restarts a failed first download, so a pull
+  // request asks for the sync a page load asks for, then reads again.
+  function retryDiffWithSync(): void {
+    if (!currentOwner || !currentName || !currentNumber) return retryDiff();
+    const ref = currentRouteRef();
+    const number = currentNumber;
+    const sync = executeGeneratedApiRequest("POST asynchronous pull request synchronization", (client, signal) =>
+      providerUsesHostRoute(ref)
+        ? client.PullRequestsService.enqueuePrSyncOnHost({ ...providerHostRouteParams(ref), number }, { signal })
+        : client.PullRequestsService.enqueuePrSync({ ...providerRouteParams(ref), number }, { signal }),
+    );
+    runtime.runCommand(sync.pipe(Effect.ensuring(Effect.sync(retryDiff))), {
+      operation: "retry pull request diff",
+      safeContext: { owner: ref.owner, name: ref.name, number },
+      onFailure: () => {},
+    });
+  }
+
   function toggleFileCollapsed(owner: string, name: string, number: number, filePath: string): void {
     const key = collapseKeyFor(owner, name, number);
     const current = collapsedFiles[key] ?? [];
@@ -1756,6 +1774,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
     setAllVisibleFilesCollapsed,
     loadDiff,
     retryDiff,
+    retryDiffWithSync,
     loadCommitDiff,
     loadFilePreview,
     loadFileContextPreviews,

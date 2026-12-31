@@ -218,7 +218,10 @@ func TestPatternDownloadsOnlyOnUse(t *testing.T) {
 	s.SetActiveMRWindow(time.Hour)
 	s.SyncWatchedMRs(ctx)
 	require.NoError(t, s.SyncProbedMR(bg, platform.KindGitHub, "github.com", ProbedMR{WatchedMR: WatchedMR{Owner: "owner", Name: "one", Number: 1}}))
-	require.NoError(t, s.SyncMR(WithArchiveSyncBudget(ctx), "owner", "one", 1))
+	repos[1].Archived = true
+	s.SetRepos(repos)
+	_, archiveErr := s.SyncArchiveItem(WithArchiveSyncBudget(ctx), platformRepoRef(repos[1]), db.ArchiveItemTypeMergeRequest, 1)
+	require.NoError(t, archiveErr)
 	hint := activityrelay.Hint{Provider: "github", Host: "github.com", RepositoryID: testRepoID("owner", "one"), Target: activityrelay.PullRequest, Number: 1}
 	require.NoError(t, s.refreshRelayHint(bg, hint))
 	hint.Target, hint.Number = activityrelay.Repository, 0

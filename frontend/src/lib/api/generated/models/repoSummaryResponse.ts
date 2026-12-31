@@ -16,6 +16,7 @@ export interface RepoSummaryResponse {
   commit_timeline: RepoSummaryCommitPointResponse[];
   commits_since_release?: number;
   default_platform_host: string;
+  download_pending?: boolean;
   draft_pr_count: number;
   last_sync_completed_at?: string;
   last_sync_error?: string;

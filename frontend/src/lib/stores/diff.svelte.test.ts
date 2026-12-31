@@ -132,9 +132,13 @@ function makeFilePreview(path: string, content: string): FilePreview {
 
 function testClient(): TestClient {
   return {
-    POST: vi.fn(async (path: string, options?: TestGetOptions) => ({
-      response: await globalThis.fetch(testURL(path, options), { method: "POST", signal: options?.signal ?? null }),
-    })),
+    POST: vi.fn(async (path: string, options?: TestGetOptions) => {
+      const response = await globalThis.fetch(testURL(path, options), {
+        method: "POST",
+        signal: options?.signal ?? null,
+      });
+      return response.ok ? { response } : { response, error: { status: response.status, title: "sync failed" } };
+    }),
     GET: vi.fn(async (path: string, options?: TestGetOptions) => {
       const response = await globalThis.fetch(
         testURL(path, options),
@@ -226,13 +230,14 @@ describe("createDiffStore loadDiff", () => {
     expect(calls.filter((url) => url.includes("/files"))).toHaveLength(2);
   });
 
-  it.each([true, false])("retries a failed diff and syncs only on explicit retry (%s)", async (explicit) => {
+  it.each([202, 403, 503, null])("retries a failed diff after sync status %s", async (status) => {
+    const explicit = status !== null;
     const calls: string[] = [];
     let failing = true;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       calls.push(url);
-      if (url.includes("/sync/async")) return new Response(null, { status: 202 });
+      if (url.includes("/sync/async")) return new Response(null, { status: status ?? 500 });
       if (failing) return Response.json({ title: "Internal Server Error", status: 500 }, { status: 500 });
       if (url.includes("/files")) return Response.json(makeFilesResult(["src/app.ts"]));
       if (url.includes("/diff")) return Response.json(makeDiffResult(["src/app.ts"]));

@@ -10,6 +10,7 @@ import (
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/mcpserver"
 	"go.kenn.io/forge/internal/providerplane"
+	"go.kenn.io/forge/internal/server/activityapi"
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/server/issueapi"
 	"go.kenn.io/forge/internal/server/itemapi"
@@ -417,20 +418,7 @@ func (b mcpBackend) GetPullDiff(
 	}
 	item = mcpapi.ItemAtResolvedRoute(item, resolved.Repo)
 	identity := mcpapi.PullServiceIdentity(item)
-	// Each MCP request is an explicit retry. The page job joins any download
-	// already in progress, and the read below subscribes to its result.
-	if b.server.syncer.DownloadsOnUse(*resolved.Repo) {
-		shas, err := b.server.db.GetDiffSHAsByRepoID(ctx, resolved.Repo.ID, item.Number)
-		if err != nil {
-			return mcpserver.Diff{}, err
-		}
-		if shas != nil && (shas.DiffHeadSHA == "" || shas.MergeBaseSHA == "") {
-			_, err = b.server.activityapi.EnqueuePRSync(ctx, &itemapi.RepoNumberInput{Provider: item.Provider, PlatformHost: item.PlatformHost, Owner: item.Owner, Name: item.Name, Number: item.Number})
-			if err != nil {
-				return mcpserver.Diff{}, mcpapi.McpBackendError(err)
-			}
-		}
-	}
+	ctx = activityapi.WithPullDownloadRetry(ctx)
 	if includePatches {
 		result, shas, err := pulls.GetDiffService(ctx, identity, pullapi.DiffQuery{})
 		if err != nil {

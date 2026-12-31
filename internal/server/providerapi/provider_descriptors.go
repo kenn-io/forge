@@ -187,7 +187,7 @@ func (s *Handlers) federationDiffDescriptor(
 		strings.TrimSpace(snapshot.DiffBaseSHA) == "" ||
 		strings.TrimSpace(snapshot.MergeBaseSHA) == "" {
 		var details map[string]any
-		if s.StartPullDownload(snapshot.Repository, snapshot.PullNumber) {
+		if s.StartPullDownload(ctx, snapshot.Repository, snapshot.PullNumber) {
 			details = map[string]any{"reason": "repositoryDownloading"}
 		}
 		return nil, httpapi.NotFound(

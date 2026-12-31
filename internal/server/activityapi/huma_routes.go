@@ -337,9 +337,11 @@ func (s *Handlers) listRepoSummariesRouteCore(
 	defaultPlatformHost := s.DefaultPlatformHost()
 	out := make([]itemapi.RepoSummaryResponse, 0, len(summaries))
 	for _, summary := range summaries {
-		out = append(out, s.ToRepoSummaryResponse(
-			summary, defaultPlatformHost,
-		))
+		row := s.ToRepoSummaryResponse(summary, defaultPlatformHost)
+		if row.LatestRelease != nil && row.CommitsSinceRelease == nil {
+			row.DownloadPending = (*s.Syncer).DownloadPending(ctx, summary.Repo)
+		}
+		out = append(out, row)
 	}
 
 	return &listRepoSummariesOutput{Body: out}, nil
@@ -614,15 +616,26 @@ func (s *Handlers) EnqueuePRSync(ctx context.Context, input *itemapi.RepoNumberI
 			httpapi.CodePullNotFound, "pull request not found", nil,
 		)
 	}
-	s.enqueuePullSync(repo.Repo, input.Number, false)
+	s.enqueuePullSync(repo.Repo, input.Number, false, (*s.Syncer).DownloadPending(ctx, repo.Repo))
 	return &itemapi.AcceptedOutput{Status: http.StatusAccepted}, nil
 }
 
-func (s *Handlers) StartPullDownload(repo db.Repo, number int) bool {
-	return s.enqueuePullSync(repo, number, true)
+type retryPullDownloadKey struct{}
+
+// WithPullDownloadRetry lets an explicit MCP read retry a failed download.
+func WithPullDownloadRetry(ctx context.Context) context.Context {
+	return context.WithValue(ctx, retryPullDownloadKey{}, true)
 }
 
-func (s *Handlers) enqueuePullSync(repo db.Repo, number int, reader bool) bool {
+func (s *Handlers) StartPullDownload(ctx context.Context, repo db.Repo, number int) bool {
+	if _, ok := (*s.Syncer).DownloadOnUse(repo); !ok {
+		return false
+	}
+	retry, _ := ctx.Value(retryPullDownloadKey{}).(bool)
+	return s.enqueuePullSync(repo, number, !retry, true)
+}
+
+func (s *Handlers) enqueuePullSync(repo db.Repo, number int, reader, download bool) bool {
 	kind := httpapi.ProviderKind(repo)
 	host := httpapi.ProviderHost(repo)
 	key := prDetailSyncKey(repo, number)
@@ -649,10 +662,10 @@ func (s *Handlers) enqueuePullSync(repo db.Repo, number int, reader bool) bool {
 			ctx, kind, host, repo.Owner, repo.Name, number,
 		)
 	}
-	if (*s.Syncer).DownloadsOnUse(repo) {
+	if download {
 		return s.StartDetailSyncOnce(key, attrs, repo, number, sync, reader)
 	}
-	return !reader && s.EnqueueDetailSyncOrRerun(key, attrs, repo, number, sync)
+	return s.EnqueueDetailSyncOrRerun(key, attrs, repo, number, sync)
 }
 
 func (s *Handlers) SyncIssue(ctx context.Context, input *itemapi.SyncIssueInput) (*itemapi.SyncIssueOutput, error) {

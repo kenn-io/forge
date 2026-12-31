@@ -125,6 +125,7 @@ type RepoSecuritySummaryResponse struct {
 }
 
 type RepoSummaryResponse struct {
+	DownloadPending      bool                             `json:"download_pending,omitempty"`
 	Repo                 httpapi.RepoRefResponse          `json:"repo"`
 	PlatformHost         string                           `json:"platform_host"`
 	WebURL               string                           `json:"web_url,omitempty"`

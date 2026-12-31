@@ -56,6 +56,8 @@ func TestPullDownloadRetries(t *testing.T) {
 			id := testutil.FixtureRepoID("acme", "widget")
 			ref := ghclient.RepoRef{Platform: "github", PlatformHost: "github.com", Owner: "acme", Name: "widget", RepoPath: "acme/widget", Key: platform.RepositoryIDKey(id), CloneURL: remote}
 			var calls atomic.Int32
+			block := make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(block) })
 			hold := make(chan struct{})
 			release := sync.OnceFunc(func() { close(hold) })
 			mock := &serverfake.MockGH{
@@ -63,7 +65,15 @@ func TestPullDownloadRetries(t *testing.T) {
 					return &gh.Repository{ID: &id, Name: &ref.Name, Owner: &gh.User{Login: &ref.Owner}, CloneURL: &remote, DefaultBranch: new("main")}, nil
 				},
 				GetPullRequestFn: func(ctx context.Context, _, _ string, number int) (*gh.PullRequest, error) {
-					if calls.Add(1) == 1 {
+					call := calls.Add(1)
+					if call == 3 {
+						select {
+						case <-block:
+						case <-ctx.Done():
+							return nil, ctx.Err()
+						}
+					}
+					if call == 1 {
 						select {
 						case <-hold:
 						case <-ctx.Done():
@@ -91,6 +101,7 @@ func TestPullDownloadRetries(t *testing.T) {
 			srv := New(database, syncer, nil, "/", nil, ServerOptions{Clones: clones})
 			t.Cleanup(func() { serverfake.GracefulShutdown(t, srv) })
 			t.Cleanup(release)
+			t.Cleanup(unblock)
 			events, _ := srv.hub.Subscribe(ctx, false)
 			page := func() {
 				_, err := srv.activityapi.EnqueuePRSync(ctx, &itemapi.RepoNumberInput{Provider: "github", Owner: "acme", Name: "widget", Number: 1})
@@ -145,6 +156,12 @@ func TestPullDownloadRetries(t *testing.T) {
 			resp := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/pulls/gh/acme/widget/1/diff", nil)
 			require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
 			require.Contains(t, resp.Body.String(), "fork.txt")
+			// A refresh during a later page sync still queues another read.
+			page()
+			page()
+			unblock()
+			srv.bg.Wait()
+			require.EqualValues(t, 4, calls.Load())
 		})
 	}
 }

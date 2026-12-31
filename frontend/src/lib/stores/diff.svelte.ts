@@ -724,6 +724,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
     if (explicit && currentNumber && currentOwner && currentName) {
       const generation = workspaceLoadGeneration;
       const program = enqueuePrSync(currentRouteRef(), currentNumber).pipe(
+        Effect.ignore,
         Effect.andThen(
           Effect.sync(() => {
             if (generation === workspaceLoadGeneration) retryDiff();
@@ -733,9 +734,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
       runtime.runCommand(program, {
         operation: "retry pull request download",
         safeContext: { owner: currentOwner, name: currentName, number: currentNumber },
-        onFailure: (failure) => {
-          if (generation === workspaceLoadGeneration) storeError = diffReadErrorMessage(failure);
-        },
+        onFailure: () => {},
       });
       return;
     }

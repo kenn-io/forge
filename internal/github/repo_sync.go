@@ -62,16 +62,22 @@ func (s *Syncer) syncRepoWithObservation(ctx context.Context, repo RepoRef) (rep
 }
 
 func downloadsOnUse(repo RepoRef) bool {
-	return repoPlatform(repo) == platform.KindGitHub && !repo.Archived && repo.ConfiguredRepoPath == ""
+	return repoPlatform(repo) == platform.KindGitHub && repo.ConfiguredRepoPath == ""
 }
 
-// DownloadsOnUse reports whether a reader can start this tracked repository's download.
-func (s *Syncer) DownloadsOnUse(repo db.Repo) bool {
+// DownloadOnUse returns the tracked pattern match, if any.
+func (s *Syncer) DownloadOnUse(repo db.Repo) (RepoRef, bool) {
 	if s == nil || s.clones == nil {
-		return false
+		return RepoRef{}, false
 	}
 	ref, ok := s.trackedRepoByProviderKey(platform.Kind(repo.Platform), repo.PlatformHost, repo.Key)
-	return ok && downloadsOnUse(ref)
+	return ref, ok && downloadsOnUse(ref)
+}
+
+// DownloadPending reports whether the first Git download still awaits a reader.
+func (s *Syncer) DownloadPending(ctx context.Context, repo db.Repo) bool {
+	ref, ok := s.DownloadOnUse(repo)
+	return ok && s.existingRepoClonePath(ctx, ref) == ""
 }
 
 func (s *Syncer) defersDownload(ctx context.Context, repo RepoRef) bool {

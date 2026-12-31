@@ -223,6 +223,18 @@ describe("createDiffStore loadDiff", () => {
     expect(calls.filter((url) => url.includes("/files"))).toHaveLength(2);
   });
 
+  it("clears the previous pull request's error while loading another", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ title: "Unavailable" }, { status: 404 }));
+    const store = createDiffStore({ client: testClient() });
+    await loadDiff(store, "owner", "repo", 1, ownerRepoRef);
+    expect(store.getDiffError()).not.toBeNull();
+
+    store.loadDiff("owner", "repo", 2, ownerRepoRef);
+    expect(store.isDiffLoading()).toBe(true);
+    expect(store.getDiffError()).toBeNull();
+    await vi.waitFor(() => expect(store.isDiffLoading()).toBe(false));
+  });
+
   it("retries a failed pull request diff with its file list", async () => {
     const calls: string[] = [];
     let failing = true;

@@ -761,7 +761,7 @@
       </div>
     {:else if error}
       {@const downloading = error === repositoryDownloadingMessage}
-      {@const busy = downloading || loading || diffStore.isDiffRetrying()}
+      {@const busy = downloading || loading}
       {#if reportErrors && !downloading}
         <ErrorShown
           kind="pr_viewed"

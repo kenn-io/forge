@@ -65,13 +65,12 @@ func downloadsOnUse(repo RepoRef) bool {
 	return repoPlatform(repo) == platform.KindGitHub && repo.ConfiguredRepoPath == ""
 }
 
-// NeedsPullDownload lets diff reads fetch missing revisions even after another pull cloned the repository.
-func (s *Syncer) NeedsPullDownload(ctx context.Context, repo db.Repo, diffRead bool) bool {
+func (s *Syncer) DownloadsOnUse(repo db.Repo) bool {
 	if s == nil || s.clones == nil {
 		return false
 	}
 	ref, ok := s.trackedRepoByProviderKey(platform.Kind(repo.Platform), repo.PlatformHost, repo.Key)
-	return ok && downloadsOnUse(ref) && (diffRead || s.existingRepoClonePath(ctx, ref) == "")
+	return ok && downloadsOnUse(ref)
 }
 
 func (s *Syncer) defersDownload(ctx context.Context, repo RepoRef) bool {

@@ -614,15 +614,20 @@ func (s *Handlers) EnqueuePRSync(ctx context.Context, input *itemapi.RepoNumberI
 			httpapi.CodePullNotFound, "pull request not found", nil,
 		)
 	}
-	s.enqueuePullSync(ctx, repo.Repo, input.Number, false)
+	key, attrs, sync := s.pullSync(repo.Repo, input.Number)
+	s.EnqueueDetailSyncOrRerun(key, attrs, repo.Repo, input.Number, sync)
 	return &itemapi.AcceptedOutput{Status: http.StatusAccepted}, nil
 }
 
-func (s *Handlers) StartPullDownload(ctx context.Context, repo db.Repo, number int) bool {
-	return s.enqueuePullSync(ctx, repo, number, true)
+func (s *Handlers) StartPullDownload(_ context.Context, repo db.Repo, number int) bool {
+	if !(*s.Syncer).DownloadsOnUse(repo) {
+		return false
+	}
+	key, attrs, sync := s.pullSync(repo, number)
+	return s.StartDetailSyncOnce(key, attrs, repo, number, sync)
 }
 
-func (s *Handlers) enqueuePullSync(ctx context.Context, repo db.Repo, number int, diffRead bool) bool {
+func (s *Handlers) pullSync(repo db.Repo, number int) (string, []any, func(context.Context) error) {
 	kind, host := httpapi.ProviderKind(repo), httpapi.ProviderHost(repo)
 	key := prDetailSyncKey(repo, number)
 	attrs := []any{
@@ -646,11 +651,7 @@ func (s *Handlers) enqueuePullSync(ctx context.Context, repo db.Repo, number int
 		}
 		return (*s.Syncer).SyncMROnProviderIfChanged(ctx, kind, host, repo.Owner, repo.Name, number)
 	}
-	pending := (*s.Syncer).NeedsPullDownload(ctx, repo, diffRead)
-	if diffRead || pending {
-		return s.StartDetailSyncOnce(key, attrs, repo, number, sync, diffRead, pending)
-	}
-	return s.EnqueueDetailSyncOrRerun(key, attrs, repo, number, sync)
+	return key, attrs, sync
 }
 
 func (s *Handlers) SyncIssue(ctx context.Context, input *itemapi.SyncIssueInput) (*itemapi.SyncIssueOutput, error) {

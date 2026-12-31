@@ -780,14 +780,14 @@ func TestAPIGetPullEmitsDiffWarningWhenSHAsMissing(t *testing.T) {
 
 	database := dbtest.Open(t)
 
-	ref := serverfake.DefaultTestRepos[0]
-	ref.Key = platform.RepositoryIDKey(testutil.FixtureRepoID("acme", "widget"))
-	ref.ConfiguredRepoPath = "acme/widget"
+	// HasDiffSync gates the inferred warning, so the syncer must be
+	// constructed with a non-nil clone manager. The manager itself is
+	// never invoked by getPull.
 	clonesDir := t.TempDir()
 	clones := gitclone.New(clonesDir, nil)
 	syncer := ghclient.NewSyncer(
 		map[string]ghclient.Client{"github.com": &serverfake.MockGH{}},
-		database, clones, []ghclient.RepoRef{ref}, time.Minute, nil, nil,
+		database, clones, serverfake.DefaultTestRepos, time.Minute, nil, nil,
 	)
 	t.Cleanup(syncer.Stop)
 	srv := server.New(database, syncer, nil, "/", nil, server.ServerOptions{})
@@ -795,8 +795,7 @@ func TestAPIGetPullEmitsDiffWarningWhenSHAsMissing(t *testing.T) {
 	serverfake.SeedPR(t, database, "acme", "widget", 1)
 
 	client := servertest.SetupTestClient(t, srv)
-	input := &generated.GetPullRequestOptions{PathParams: &generated.GetPullPath{Provider: "gh", Owner: "acme", Name: "widget", Number: int64(1)}}
-	resp, err := client.HTTP.GetPullWithResponse(t.Context(), input)
+	resp, err := client.HTTP.GetPullWithResponse(t.Context(), &generated.GetPullRequestOptions{PathParams: &generated.GetPullPath{Provider: "gh", Owner: "acme", Name: "widget", Number: int64(1)}})
 	require.NoError(err)
 	require.Equal(http.StatusOK, resp.StatusCode)
 	require.NotNil(resp.JSON200)

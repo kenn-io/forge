@@ -8,7 +8,7 @@ import { createDiffStore } from "../../stores/diff.svelte.js";
 import { makeTestAppRuntime } from "../../testing/effect-layers.js";
 import DiffView from "./DiffViewRuntimeHarness.svelte";
 
-it("keeps the failure message and Retry in place through retries", async () => {
+it.each(["pull request", "commit"])("keeps the failure message and Retry in place through %s retries", async (kind) => {
   await page.viewport(900, 600);
   const unavailable = () => ({
     error: { title: "unavailable", status: 404 },
@@ -36,7 +36,8 @@ it("keeps the failure message and Retry in place through retries", async () => {
   const diff = createDiffStore({ runtime });
   const ref = { provider: "gitlab", platformHost: "gitlab.com", owner: "acme", name: "widgets" };
   const identity = { ...ref, repoPath: "acme/widgets" };
-  diff.loadDiff("acme", "widgets", 1, identity);
+  if (kind === "commit") diff.loadCommitDiff(identity, "abc123");
+  else diff.loadDiff("acme", "widgets", 1, identity);
   await vi.waitFor(() => expect(diff.getDiffError()).not.toBeNull());
   await render(DiffView, {
     props: { runtime, ...identity, number: 1, loadOnMount: false },
@@ -62,6 +63,7 @@ it("keeps the failure message and Retry in place through retries", async () => {
   await vi.waitFor(() => expect(button().disabled).toBe(false));
   expect(places()).toEqual(failed);
 
+  if (kind === "commit") return;
   answer = downloading;
   button().click();
   await vi.waitFor(() => expect(document.body.textContent).toContain("Repository is still downloading"));

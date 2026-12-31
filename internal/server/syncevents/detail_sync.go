@@ -10,21 +10,6 @@ import (
 	"go.kenn.io/forge/platform"
 )
 
-type detailSyncMode int
-
-const (
-	deduplicate detailSyncMode = iota
-	rerun
-	mutationRerun
-	pageDownload
-	readerDownload
-)
-
-type downloadState struct {
-	running bool
-	waiting bool
-}
-
 type DetailSyncJob struct {
 	attrs  []any
 	fn     func(context.Context) error
@@ -75,7 +60,7 @@ func (s *Handlers) EnqueueDetailSync(
 	number int,
 	fn func(context.Context) error,
 ) bool {
-	return s.enqueueDetailSyncOpts(key, attrs, repo, number, fn, nil, deduplicate, false)
+	return s.enqueueDetailSyncOpts(key, attrs, repo, number, fn, nil, false)
 }
 
 func (s *Handlers) EnqueueDetailSyncWithCompletion(
@@ -86,7 +71,7 @@ func (s *Handlers) EnqueueDetailSyncWithCompletion(
 	fn func(context.Context) error,
 	after func(context.Context),
 ) bool {
-	return s.enqueueDetailSyncOpts(key, attrs, repo, number, fn, after, deduplicate, false)
+	return s.enqueueDetailSyncOpts(key, attrs, repo, number, fn, after, false)
 }
 
 // enqueueDetailSyncOrRerun schedules one rerun after the in-flight sync
@@ -101,7 +86,7 @@ func (s *Handlers) EnqueueDetailSyncOrRerun(
 	number int,
 	fn func(context.Context) error,
 ) bool {
-	return s.enqueueDetailSyncOpts(key, attrs, repo, number, fn, nil, rerun, false)
+	return s.enqueueDetailSyncOpts(key, attrs, repo, number, fn, nil, true)
 }
 
 // EnqueueDetailSyncOrRerunWithCompletion is EnqueueDetailSyncOrRerun with
@@ -116,17 +101,35 @@ func (s *Handlers) EnqueueDetailSyncOrRerunWithCompletion(
 	fn func(context.Context) error,
 	after func(context.Context),
 ) bool {
-	return s.enqueueDetailSyncOpts(key, attrs, repo, number, fn, after, mutationRerun, false)
+	return s.enqueueDetailSyncOpts(key, attrs, repo, number, fn, after, true)
 }
 
-// StartDetailSyncOnce joins a running download or queues one behind a
-// background refresh. Page syncs can retry a settled job.
-func (s *Handlers) StartDetailSyncOnce(key string, attrs []any, repo db.Repo, number int, fn func(context.Context) error, reader, pending bool) bool {
-	mode := pageDownload
-	if reader {
-		mode = readerDownload
+// StartDetailSyncOnce lets automatic reads join any sync, but start only one
+// themselves. A page refresh or explicit Retry can always request another.
+func (s *Handlers) StartDetailSyncOnce(key string, attrs []any, repo db.Repo, number int, fn func(context.Context) error) bool {
+	s.DetailSyncMu.Lock()
+	_, running := (*s.DetailSyncInFlight)[key]
+	_, tried := s.readerTried[key]
+	if !running && tried {
+		s.DetailSyncMu.Unlock()
+		return false
 	}
-	return s.enqueueDetailSyncOpts(key, attrs, repo, number, fn, nil, mode, pending)
+	if s.readerWaiting == nil {
+		s.readerWaiting = make(map[string]struct{})
+		s.readerTried = make(map[string]struct{})
+	}
+	s.readerWaiting[key] = struct{}{}
+	if running {
+		s.DetailSyncMu.Unlock()
+		return true
+	}
+	s.readerTried[key] = struct{}{}
+	if *s.DetailSyncInFlight == nil {
+		*s.DetailSyncInFlight = make(map[string]struct{})
+	}
+	(*s.DetailSyncInFlight)[key] = struct{}{}
+	s.DetailSyncMu.Unlock()
+	return s.startDetailSyncJob(key, DetailSyncJob{attrs: attrs, repo: repo, number: number, fn: fn})
 }
 
 func (s *Handlers) enqueueDetailSyncOpts(
@@ -136,36 +139,15 @@ func (s *Handlers) enqueueDetailSyncOpts(
 	number int,
 	fn func(context.Context) error,
 	after func(context.Context),
-	mode detailSyncMode,
-	pending bool,
+	rerun bool,
 ) bool {
 	job := DetailSyncJob{attrs: attrs, repo: repo, number: number, fn: fn, after: after}
 	s.DetailSyncMu.Lock()
-	download := mode == pageDownload || mode == readerDownload
-	if download {
-		reader := mode == readerDownload
-		state, tried := s.downloads[key]
-		if state.running {
-			state.waiting = state.waiting || reader
-			s.downloads[key] = state
-			s.DetailSyncMu.Unlock()
-			return true
-		}
-		if !pending || (reader && tried) {
-			s.DetailSyncMu.Unlock()
-			return false
-		}
-		if s.downloads == nil {
-			s.downloads = make(map[string]downloadState)
-		}
-		s.downloads[key] = downloadState{running: true, waiting: reader}
-	}
 	if (*s.DetailSyncInFlight) == nil {
 		(*s.DetailSyncInFlight) = make(map[string]struct{})
 	}
 	if _, ok := (*s.DetailSyncInFlight)[key]; ok {
-		// A visible-row refresh cannot replace a queued reader's download.
-		if download || mode == mutationRerun || (mode == rerun && !s.downloads[key].running) {
+		if rerun {
 			if (*s.DetailSyncPending) == nil {
 				(*s.DetailSyncPending) = make(map[string]DetailSyncJob)
 			}
@@ -175,7 +157,7 @@ func (s *Handlers) enqueueDetailSyncOpts(
 			(*s.DetailSyncPending)[key] = job
 		}
 		s.DetailSyncMu.Unlock()
-		return download
+		return false
 	}
 	(*s.DetailSyncInFlight)[key] = struct{}{}
 	s.DetailSyncMu.Unlock()
@@ -195,31 +177,26 @@ func chainDetailSyncCompletions(first, second func(context.Context)) func(contex
 
 func (s *Handlers) startDetailSyncJob(key string, job DetailSyncJob) bool {
 	started := s.RunBackground(func(ctx context.Context) {
-		changed := false
 		defer func() {
 			var pending DetailSyncJob
-			var hasPending bool
+			var hasPending, waiting bool
 			s.DetailSyncMu.Lock()
 			if (*s.DetailSyncPending) != nil {
 				pending, hasPending = (*s.DetailSyncPending)[key]
 				delete((*s.DetailSyncPending), key)
 			}
-			state := s.downloads[key]
 			if !hasPending {
 				delete((*s.DetailSyncInFlight), key)
-				if state.running {
-					s.downloads[key] = downloadState{}
-				}
+				_, waiting = s.readerWaiting[key]
+				delete(s.readerWaiting, key)
 			}
 			s.DetailSyncMu.Unlock()
-			// An immediate reread must see the settled state, even after a
-			// provider failure that left the stored snapshot unchanged.
-			if changed || (!hasPending && state.waiting) {
-				event := RepositoryEvent{Provider: job.repo.Platform, PlatformHost: job.repo.PlatformHost, RepoPath: job.repo.RepoPath, Key: job.repo.Key}
-				(*s.Hub).Broadcast(Event{Type: "data_changed", Data: RepositoryChanges{Repositories: []RepositoryEvent{event}}})
-			}
 			if hasPending {
 				s.startDetailSyncJob(key, pending)
+			} else if waiting {
+				// A failed sync can leave the snapshot unchanged. Wake readers
+				// after removing the key so they can see the final result.
+				s.broadcastDetailChange(job.repo)
 			}
 		}()
 
@@ -255,7 +232,7 @@ func (s *Handlers) startDetailSyncJob(key string, job DetailSyncJob) bool {
 			return
 		}
 		if before != after {
-			changed = true
+			s.broadcastDetailChange(job.repo)
 			// Broadcast pr_detail_refreshed so open PR views refresh over SSE
 			// without waiting for background poll intervals (broad data_changed
 			// does not refresh an open PR detail). Mutation jobs broadcast it in
@@ -272,7 +249,12 @@ func (s *Handlers) startDetailSyncJob(key string, job DetailSyncJob) bool {
 	s.DetailSyncMu.Lock()
 	delete((*s.DetailSyncInFlight), key)
 	delete((*s.DetailSyncPending), key)
-	delete(s.downloads, key)
+	delete(s.readerWaiting, key)
 	s.DetailSyncMu.Unlock()
 	return false
+}
+
+func (s *Handlers) broadcastDetailChange(repo db.Repo) {
+	event := RepositoryEvent{Provider: repo.Platform, PlatformHost: repo.PlatformHost, RepoPath: repo.RepoPath, Key: repo.Key}
+	(*s.Hub).Broadcast(Event{Type: "data_changed", Data: RepositoryChanges{Repositories: []RepositoryEvent{event}}})
 }

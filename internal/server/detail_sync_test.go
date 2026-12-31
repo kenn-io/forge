@@ -34,39 +34,15 @@ import (
 	serverfake "go.kenn.io/forge/internal/testutil/serverfake"
 )
 
-func setupPendingDownload(t *testing.T) *Server {
-	t.Helper()
-	database := dbtest.Open(t)
-	serverfake.SeedPR(t, database, "acme", "widget", 1)
-	repo, err := database.GetRepoByIdentity(t.Context(), serverfake.VerifiedGitHubRepoIdentity("github.com", "acme", "widget"))
-	require.NoError(t, err)
-	ref := ghclient.RepoRef{Platform: "github", PlatformHost: "github.com", Owner: "acme", Name: "widget", RepoPath: "acme/widget", Key: repo.Key}
-	clones := gitclone.New(t.TempDir(), nil)
-	t.Cleanup(clones.Wait)
-	syncer := ghclient.NewSyncer(map[string]ghclient.Client{"github.com": &serverfake.MockGH{}}, database, clones, []ghclient.RepoRef{ref}, time.Minute, nil, nil)
-	t.Cleanup(syncer.Stop)
-	srv := New(database, syncer, nil, "/", nil, ServerOptions{Clones: clones})
-	t.Cleanup(func() { serverfake.GracefulShutdown(t, srv) })
-	return srv
-}
-
-func TestInvalidDiffScopeBeforeDownload(t *testing.T) {
-	srv := setupPendingDownload(t)
-	for _, query := range []string{"commit=a&from=b", "commit=a&from=b&to=c", "from=b", "to=c"} {
-		resp := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/pulls/gh/acme/widget/1/diff?"+query, nil)
-		assert.Equal(t, http.StatusBadRequest, resp.Code, query)
-		assert.Contains(t, resp.Body.String(), "invalid scope")
-	}
-}
-
 func TestPullDownloadRetries(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
 		pageFirst, mcp bool
+		failures       int32
 	}{
-		{name: "page first", pageFirst: true},
-		{name: "diff first"},
-		{name: "MCP", mcp: true},
+		{name: "page first", pageFirst: true, failures: 2},
+		{name: "diff first", failures: 2},
+		{name: "MCP", mcp: true, failures: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			serverfake.RunParallelServerTest(t)
@@ -89,14 +65,14 @@ func TestPullDownloadRetries(t *testing.T) {
 				},
 				GetPullRequestFn: func(ctx context.Context, _, _ string, number int) (*gh.PullRequest, error) {
 					call := calls.Add(1)
-					if call == 3 {
+					if call == tc.failures+2 {
 						select {
 						case <-block:
 						case <-ctx.Done():
 							return nil, ctx.Err()
 						}
 					}
-					if call == 1 {
+					if call <= tc.failures {
 						select {
 						case <-hold:
 						case <-ctx.Done():
@@ -149,15 +125,26 @@ func TestPullDownloadRetries(t *testing.T) {
 				page()
 			}
 			release()
-			select {
-			case event := <-events:
-				require.Equal(t, "data_changed", event.Event.Type)
-			case <-time.After(5 * time.Second):
-				require.FailNow(t, "no notification after provider failure")
+			waitForFailure := func() {
+				t.Helper()
+				select {
+				case event := <-events:
+					require.Equal(t, "data_changed", event.Event.Type)
+				case <-time.After(5 * time.Second):
+					require.FailNow(t, "no notification after provider failure")
+				}
 			}
-			require.Nil(t, reason("diff", http.StatusNotFound))
+			waitForFailure()
+			if tc.pageFirst {
+				// Joining the page sync didn't consume the reader's attempt.
+				require.Equal(t, "repositoryDownloading", reason("diff", http.StatusServiceUnavailable))
+				waitForFailure()
+			}
+			for _, endpoint := range []string{"diff", "files", "commits"} {
+				require.Nil(t, reason(endpoint, http.StatusNotFound))
+			}
 			srv.bg.Wait()
-			require.EqualValues(t, 1, calls.Load())
+			require.Equal(t, tc.failures, calls.Load())
 			detail := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/pulls/gh/acme/widget/1", nil)
 			require.Equal(t, http.StatusOK, detail.Code)
 			assert.Contains(t, detail.Body.String(), "Diff data is unavailable")
@@ -167,16 +154,16 @@ func TestPullDownloadRetries(t *testing.T) {
 				require.ErrorAs(t, err, &problem)
 				require.False(t, problem.Retryable, problem.Kind)
 				srv.bg.Wait()
-				require.EqualValues(t, 1, calls.Load())
+				require.Equal(t, tc.failures, calls.Load())
 			}
 			page()
 			srv.bg.Wait()
-			require.EqualValues(t, 2, calls.Load())
+			require.Equal(t, tc.failures+1, calls.Load())
 			if tc.mcp {
 				diff, err := srv.MCPBackend().GetPullDiff(ctx, item, true)
 				require.NoError(t, err)
 				require.Len(t, diff.Files, 1)
-				require.EqualValues(t, 2, calls.Load())
+				require.Equal(t, tc.failures+1, calls.Load())
 			}
 			resp := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/pulls/gh/acme/widget/1/diff", nil)
 			require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
@@ -187,7 +174,7 @@ func TestPullDownloadRetries(t *testing.T) {
 				page()
 				unblock()
 				srv.bg.Wait()
-				require.EqualValues(t, 4, calls.Load())
+				require.Equal(t, tc.failures+3, calls.Load())
 				return
 			}
 			serverfake.SeedPR(t, database, "acme", "widget", 2)
@@ -211,7 +198,7 @@ func TestPullDownloadRetries(t *testing.T) {
 			assert.Contains(t, second.Body.String(), "repositoryDownloading")
 			unblock()
 			srv.bg.Wait()
-			require.EqualValues(t, 4, calls.Load())
+			require.Equal(t, tc.failures+2, calls.Load())
 		})
 	}
 }
@@ -231,7 +218,7 @@ func TestReaderJoinsVisibleRefresh(t *testing.T) {
 		return srv, repo.Repo, hold, release
 	}
 	const key = "pr:github:github.com:acme/widget#1"
-	t.Run("readers wait for a download behind a visible refresh", func(t *testing.T) {
+	t.Run("reread starts one download after a visible refresh", func(t *testing.T) {
 		srv, repo, hold, release := setup(t)
 		events, _ := srv.hub.Subscribe(t.Context(), false)
 		require.True(t, srv.syncevents.EnqueueDetailSyncOrRerun(key, nil, repo, 1, func(context.Context) error { <-hold; return nil }))
@@ -240,35 +227,34 @@ func TestReaderJoinsVisibleRefresh(t *testing.T) {
 			return srv.syncevents.StartDetailSyncOnce(key, nil, repo, 1, func(context.Context) error {
 				attempts.Add(1)
 				return errors.New("lookup failed")
-			}, true, true)
+			})
 		}
 		var readers sync.WaitGroup
 		for range 2 {
 			readers.Go(func() { assert.True(t, start()) })
 		}
 		readers.Wait()
-		require.False(t, srv.syncevents.EnqueueDetailSyncOrRerun(key, nil, repo, 1, func(context.Context) error {
-			assert.Fail(t, "visible refresh replaced a pending download")
-			return nil
-		}))
 		release()
 		srv.bg.Wait()
-		require.EqualValues(t, 1, attempts.Load())
+		require.Zero(t, attempts.Load())
 		select {
 		case event := <-events:
 			require.Equal(t, "data_changed", event.Event.Type)
 		case <-time.After(5 * time.Second):
 			require.FailNow(t, "reader was not notified")
 		}
+		require.True(t, start())
+		srv.bg.Wait()
 		require.False(t, start())
+		require.EqualValues(t, 1, attempts.Load())
 	})
 	t.Run("page download preserves mutation rerun", func(t *testing.T) {
 		srv, repo, hold, release := setup(t)
 		events, _ := srv.hub.Subscribe(t.Context(), false)
-		require.True(t, srv.syncevents.StartDetailSyncOnce(key, nil, repo, 1, func(context.Context) error {
+		require.True(t, srv.syncevents.EnqueueDetailSyncOrRerun(key, nil, repo, 1, func(context.Context) error {
 			<-hold
 			return errors.New("provider unavailable")
-		}, false, true))
+		}))
 		var completed bool
 		require.False(t, srv.syncevents.EnqueueDetailSyncOrRerunWithCompletion(key, nil, repo, 1, func(context.Context) error { return nil }, func(context.Context) { completed = true }))
 		release()

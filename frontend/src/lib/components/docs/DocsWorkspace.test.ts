@@ -1,4 +1,5 @@
 import { EditorView } from "@codemirror/view";
+import { Drafts, draftKey } from "@kenn-io/kit-ui";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { Effect } from "effect";
@@ -706,14 +707,25 @@ describe("DocsWorkspace", () => {
     expect(screen.queryByRole("dialog", { name })).not.toBeNull();
   });
 
-  test("renaming a note explains once how to recover a draft when storage is full", async () => {
-    for (const flash of getFlashes()) dismissFlash(flash.id);
+  describe("renaming a note when storage is full", () => {
     const draft = { text: "unsaved", digest: "original" };
-    writeDocsDraft("notes", "README.md", draft);
-    const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    const temporary = "Your draft for new.md is only in this tab. Save it before closing or reloading.";
+    function rejectWrite(): never {
       throw new DOMException("Storage full", "QuotaExceededError");
+    }
+
+    beforeEach(() => {
+      for (const flash of getFlashes()) dismissFlash(flash.id);
     });
-    try {
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      discardDocsDraft("notes", "README.md");
+      discardDocsDraft("notes", "new.md");
+      for (const flash of getFlashes()) dismissFlash(flash.id);
+    });
+
+    async function renameNote() {
       const { onRouteChange } = renderWorkspace({ folder: "notes", doc: "README.md" });
       await fireEvent.click(await screen.findByRole("button", { name: "File actions" }));
       await fireEvent.click(await screen.findByRole("menuitem", { name: "Rename…" }));
@@ -721,15 +733,42 @@ describe("DocsWorkspace", () => {
       await fireEvent.input(dialog.getByRole("textbox"), { target: { value: "new.md" } });
       await fireEvent.click(dialog.getByRole("button", { name: "Rename" }));
       await waitFor(() => expect(onRouteChange).toHaveBeenCalled());
+    }
+
+    test("explains once how to recover a draft that stayed under the old name", async () => {
+      writeDocsDraft("notes", "README.md", draft);
+      vi.spyOn(Storage.prototype, "setItem").mockImplementation(rejectWrite);
+      await renameNote();
       expect(readDocsDraft("notes", "README.md")).toEqual(draft);
       expect(getFlashes().map((flash) => flash.message)).toEqual([
         "Your draft stayed under README.md. Rename new.md back to README.md to edit it.",
       ]);
-    } finally {
-      full.mockRestore();
-      discardDocsDraft("notes", "README.md");
-      for (const flash of getFlashes()) dismissFlash(flash.id);
-    }
+    });
+
+    test("leaves another tab's draft alone and warns about this tab's renamed draft", async () => {
+      const other = { text: "another tab", digest: "original" };
+      const writes = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(rejectWrite);
+      writeDocsDraft("notes", "README.md", draft);
+      new Drafts("forge-docs").set(draftKey("notes", "README.md"), JSON.stringify(other));
+      writes.mockImplementation(rejectWrite);
+      await renameNote();
+      expect(readDocsDraft("notes", "new.md")).toEqual(draft);
+      expect(readDocsDraft("notes", "README.md")).toEqual(other);
+      expect(getFlashes().map((flash) => flash.message)).toEqual([temporary]);
+    });
+
+    test("warns when the freed space is taken before the draft can be saved again", async () => {
+      writeDocsDraft("notes", "README.md", draft);
+      const setItem = Storage.prototype.setItem;
+      vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+        if (this.getItem(key) !== value) rejectWrite();
+        setItem.call(this, key, value);
+      });
+      await renameNote();
+      expect(readDocsDraft("notes", "new.md")).toEqual(draft);
+      expect(readDocsDraft("notes", "README.md")).toBeUndefined();
+      expect(getFlashes().map((flash) => flash.message)).toEqual([temporary]);
+    });
   });
 
   test("renaming the active folder updates the selector", async () => {

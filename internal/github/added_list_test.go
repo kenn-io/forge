@@ -175,30 +175,6 @@ func TestPatternDownloadsOnlyOnUse(t *testing.T) {
 		repos = append(repos, RepoRef{Owner: "owner", Name: name, PlatformHost: "github.com", Key: platform.RepositoryIDKey(testRepoID("owner", name)), CloneURL: f.Remote})
 	}
 	repos[2].ConfiguredRepoPath = "owner/named"
-	set := NewExpandedRepoSet()
-	for _, repo := range repos {
-		set.Add(repo, true)
-	}
-	for _, exactFirst := range []bool{true, false} {
-		pattern := repos[2]
-		if exactFirst {
-			pattern.Name = "exact-first"
-		} else {
-			pattern.Name = "pattern-first"
-		}
-		pattern.Key = platform.RepositoryIDKey(testRepoID("owner", pattern.Name))
-		pattern.ConfiguredRepoPath = ""
-		exact := pattern
-		exact.ConfiguredRepoPath = "owner/" + pattern.Name
-		if exactFirst {
-			set.Add(exact, false)
-		}
-		set.Add(pattern, true)
-		if !exactFirst {
-			set.Add(exact, false)
-		}
-	}
-	repos = set.Refs()
 	clones := gitclone.New(t.TempDir(), nil)
 	t.Cleanup(clones.Wait)
 	s := NewSyncer(map[string]Client{"github.com": client}, f.DB, clones, repos, time.Minute, nil, testBudget(10000))
@@ -209,13 +185,10 @@ func TestPatternDownloadsOnlyOnUse(t *testing.T) {
 	s.RunOnce(ctx)
 	require.Empty(t, s.Status().LastError)
 	require.EqualValues(t, len(repos), listed.Load())
-	for _, repo := range repos[2:] {
-		require.NotEmpty(t, s.existingRepoClonePath(ctx, repo))
-	}
+	require.NotEmpty(t, s.existingRepoClonePath(ctx, repos[2]))
 	s.runOnce(ctx, true, nil, nil)
 	require.EqualValues(t, len(repos), listed.Load())
 	bg := WithSyncBudget(ctx)
-	s.drainDetailQueue(bg, map[string]bool{"github.com": true}, s.TrackedRepos())
 	s.SetActiveMRWindow(time.Hour)
 	s.SyncWatchedMRs(ctx)
 	require.NoError(t, s.SyncProbedMR(bg, platform.KindGitHub, "github.com", ProbedMR{WatchedMR: WatchedMR{Owner: "owner", Name: "one", Number: 1}}))

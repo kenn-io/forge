@@ -160,18 +160,13 @@ describe("DiffView", () => {
   });
 
   it("retries a failed GitLab diff without requesting a provider sync", async () => {
-    const post = vi.fn(async () => ({ response: new Response(null, { status: 202 }) }));
+    const post = vi.fn();
     let failing = true;
+    const data = { files: [makeFile("a.ts")], stale: false, whitespace_only_count: 0 };
+    const failure = { error: { title: "failed", status: 500 }, response: new Response(null, { status: 500 }) };
     runtime = makeTestAppRuntime({
       POST: post,
-      GET: vi.fn(async () =>
-        failing
-          ? { error: { title: "failed", status: 500 }, response: new Response(null, { status: 500 }) }
-          : {
-              data: { files: [makeFile("a.ts")], stale: false, whitespace_only_count: 0 },
-              response: new Response(null, { status: 200 }),
-            },
-      ),
+      GET: vi.fn(async () => (failing ? failure : { data, response: new Response() })),
     });
     const diff = createDiffStore({ runtime });
     diff.loadDiff("acme", "widgets", 1, {

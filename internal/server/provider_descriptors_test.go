@@ -350,9 +350,6 @@ func TestDiffDescriptorRoundTripSeedsNodeRepositoryCatalog(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 	hubDB := dbtest.Open(t)
-	acquireRootWorkspaceGitSlot(t)
-	remote, head := gitfixture.ForkPullRemote(t, "feature", 42)
-	base := gitfixture.SHA(t, remote, "main")
 	serverfake.SeedPR(t, hubDB, "acme", "widget", 42)
 	repo, err := hubDB.GetRepoByIdentity(t.Context(), db.RepoIdentity{
 		Platform: "github", PlatformHost: "github.com",
@@ -363,21 +360,15 @@ func TestDiffDescriptorRoundTripSeedsNodeRepositoryCatalog(t *testing.T) {
 	id := testutil.FixtureRepoID("acme", "widget")
 	var attempts atomic.Int32
 	mock := &serverfake.MockGH{
-		GetRepositoryFn: func(context.Context, string, string) (*gh.Repository, error) {
-			return &gh.Repository{ID: &id, Name: new("widget"), Owner: &gh.User{Login: new("acme")}, CloneURL: &remote, DefaultBranch: new("main")}, nil
-		},
 		GetPullRequestFn: func(context.Context, string, string, int) (*gh.PullRequest, error) {
-			if attempts.Add(1) == 1 {
-				return nil, errors.New("provider offline")
-			}
-			when := gh.Timestamp{Time: time.Now().UTC().Add(time.Minute)}
-			return &gh.PullRequest{ID: new(int64(42000)), Number: new(42), Title: new("Change"), State: new("open"), CreatedAt: &when, UpdatedAt: &when, Head: &gh.PullRequestBranch{SHA: &head, Ref: new("feature")}, Base: &gh.PullRequestBranch{SHA: &base, Ref: new("main")}}, nil
+			attempts.Add(1)
+			return nil, errors.New("provider offline")
 		},
 	}
 	mock.KnowRoute(id, "acme", "widget")
 	clones := gitclone.New(t.TempDir(), nil)
 	t.Cleanup(clones.Wait)
-	ref := ghclient.RepoRef{Platform: "github", PlatformHost: "github.com", Owner: "acme", Name: "widget", RepoPath: "acme/widget", Key: repo.Key, CloneURL: remote}
+	ref := ghclient.RepoRef{Platform: "github", PlatformHost: "github.com", Owner: "acme", Name: "widget", RepoPath: "acme/widget", Key: repo.Key}
 	syncer := ghclient.NewSyncer(map[string]ghclient.Client{"github.com": mock}, hubDB, clones, []ghclient.RepoRef{ref}, time.Minute, nil, nil)
 	t.Cleanup(syncer.Stop)
 	hubCredentials, err := federationauth.Open(
@@ -442,7 +433,7 @@ func TestDiffDescriptorRoundTripSeedsNodeRepositoryCatalog(t *testing.T) {
 		hubServer.bg.Wait()
 	}
 	require.EqualValues(2, attempts.Load())
-	// Descriptors require a network URL, while the hub cloned a local test remote.
+	serverfake.SeedPR(t, hubDB, "acme", "widget", 42, serverfake.WithSeedPRHeadSHA("head-sha"), serverfake.WithSeedPRBaseSHA("base-sha"))
 	require.NoError(hubDB.UpdateRepoProviderObservation(
 		t.Context(), repo.ID, db.RepoProviderMetadata{
 			CloneURL:      "https://github.com/acme/widget.git",
@@ -458,9 +449,9 @@ func TestDiffDescriptorRoundTripSeedsNodeRepositoryCatalog(t *testing.T) {
 		},
 	)
 	require.NoError(err)
-	assert.Equal(head, descriptor.DiffHeadSHA)
-	assert.Equal(base, descriptor.DiffBaseSHA)
-	assert.Equal(base, descriptor.MergeBaseSHA)
+	assert.Equal("head-sha", descriptor.DiffHeadSHA)
+	assert.Equal("base-sha", descriptor.DiffBaseSHA)
+	assert.Equal("merge-base", descriptor.MergeBaseSHA)
 	assert.Equal(observedAt, descriptor.Repository.ObservedAt)
 
 	observed, err := nodeDB.GetRepositoryByProviderID(

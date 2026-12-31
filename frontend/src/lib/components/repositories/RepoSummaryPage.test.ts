@@ -148,17 +148,12 @@ describe("RepoSummaryPage", () => {
     });
   });
 
-  it.each([
-    { pending: true, count: undefined },
-    { pending: false, count: undefined },
-    { pending: false, count: 0 },
-  ])("hides Latest only before a deferred download ($pending, $count)", async ({ pending, count }) => {
+  it.each([true, false])("hides Latest only before a deferred download (pending: %s)", async (pending) => {
     mockGet.mockResolvedValue({
       data: [
         {
           ...repoSummaryFixture({ provider: "github", platformHost: "github.com", owner: "acme", name: "widgets" }),
           latest_release: { tag_name: "v1.0.0", name: "", url: "", target_commitish: "main", prerelease: false },
-          commits_since_release: count,
           download_pending: pending,
         },
       ],

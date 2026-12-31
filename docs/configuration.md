@@ -1228,6 +1228,13 @@ base_path = "/"
 
 - `sync_interval` sets how often Forge refreshes providers. **Settings → Sync
   → Sync every** writes it; restart Forge to apply it.
+- When you follow more than 100 repositories from one GitHub account or
+  organization, Forge checks for new pushes, issues, pull requests, and comments
+  across the account each sync. If GitHub can’t report changes, Forge checks each
+  repository. Forge keeps refreshing checks it saw running. Deleted issues,
+  new releases, and checks that start or rerun after the last read can take
+  up to a day to appear. Open a pull request or refresh a repository to check
+  it right away.
 - After a restart, accounts with rate tracking resume their schedule from their
   oldest healthy live repository's successful sync plus `sync_interval`, while
   overdue accounts and failed or never-synced repositories refresh at startup.

@@ -24,18 +24,10 @@ type repoObservation struct {
 	nativeStacks      *GitHubNativeStackSyncResult
 }
 
-// reconcileArchivedRepos refreshes provider metadata for archived
-// tracked refs so an upstream unarchive is observed during normal
-// sync passes. Refs the provider still reports archived (or whose
-// metadata refresh fails) stay excluded from the pass; refs that
-// resolved unarchived rejoin it with fresh metadata. Refs still
-// archived are also returned, for a last read of their open items. Refs in
-// credential buckets the pass would not dispatch — throttled,
-// reserve-exhausted, or deferred by next-sync-after — are deferred
-// without a provider call: the refresh must not spend sync budget a
-// live repository's dispatch would be denied. Eligibility is read
-// before the pass refreshes rate-limit snapshots, so a gate that has
-// recovered upstream defers the refresh by at most one pass.
+// reconcileArchivedRepos checks eligible archived repositories for an upstream
+// unarchive and returns those still archived for a last read of their open items.
+// Only full passes using organization search defer these checks until after
+// live reads. Other repositories can rejoin the current pass immediately.
 func (s *Syncer) reconcileArchivedRepos(
 	ctx context.Context,
 	repos []RepoRef,
@@ -190,7 +182,7 @@ func (s *Syncer) reconcileRepoIdentityObservation(
 	}
 	identity, resolved, err := s.syncRepoIdentity(identityCtx, repo)
 	if err != nil {
-		return RepoRef{}, 0, nil, err
+		return RepoRef{}, previousID, nil, err
 	}
 	entry, err := s.db.ObserveRepository(ctx, identity)
 	if err != nil {

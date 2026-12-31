@@ -1360,6 +1360,22 @@ func (d *DB) ListRepos(ctx context.Context) ([]Repo, error) {
 	return repos, rows.Err()
 }
 
+// MarkReposCurrent advances successful reads confirmed by an organization query.
+// A concurrent failed or unfinished read must still be retried.
+func (d *DB) MarkReposCurrent(ctx context.Context, ids []int64, at time.Time) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	payload, err := json.Marshal(ids)
+	if err != nil {
+		return err
+	}
+	_, err = d.execContext(ctx, `UPDATE forge_repos SET last_sync_completed_at = ?1
+		WHERE id IN (SELECT value FROM json_each(?2)) AND last_sync_error = ''
+		  AND last_sync_started_at <= last_sync_completed_at AND last_sync_completed_at < ?1`, canonicalUTCTime(at), string(payload))
+	return err
+}
+
 // UpdateRepoSyncStarted records the time a sync began.
 func (d *DB) UpdateRepoSyncStarted(ctx context.Context, id int64, t time.Time) error {
 	t = canonicalUTCTime(t)

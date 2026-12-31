@@ -93,9 +93,8 @@ func (s *Syncer) syncRepoOverview(
 	s.addRepoOverviewTimeline(ctx, repo, cloneFetchOK, timelineTags, &overview)
 
 	if err := s.db.UpsertRepoOverview(ctx, repoID, overview); err != nil {
-		slog.Warn("store repo overview failed",
-			"repo", repo.Owner+"/"+repo.Name, "err", err,
-		)
+		slog.Warn("store repo overview failed", "repo", repo.Owner+"/"+repo.Name, "err", err)
+		return false
 	}
 	return true
 }

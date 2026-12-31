@@ -92,7 +92,7 @@ func (s *Syncer) drainDetailQueue(
 		}
 		for i, item := range items {
 			if unchanged[detailRepoKey(item.Platform, item.PlatformHost, item.RepoOwner, item.RepoName)] {
-				items[i].LargeRepo = true
+				items[i].LargeRepo, items[i].Starred, items[i].Watched = true, false, false
 			}
 		}
 	}

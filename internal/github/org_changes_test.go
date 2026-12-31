@@ -249,6 +249,16 @@ func TestOrgChangesDaily(t *testing.T) {
 	})
 }
 
+func TestOrgChangesQuietFavorites(t *testing.T) {
+	h := newDrainFreshnessHarness(t)
+	require.NoError(t, h.syncer.db.SetStarred(t.Context(), "issue", h.repoID, 8))
+	h.syncer.SetWatchedMRs([]WatchedMR{{Owner: "acme", Name: "app", Number: 7}})
+	repos := h.syncer.TrackedRepos()
+	h.syncer.drainDetailQueue(WithSyncBudget(t.Context()), map[string]bool{h.bucket: true}, repos, repos...)
+	assert.Zero(t, h.gql.probedPRs.Load())
+	assert.Zero(t, h.client.issue.conditionalCalls.Load())
+}
+
 func TestOrgChangesQuietChecks(t *testing.T) {
 	h := newDrainFreshnessHarness(t)
 	repos := h.syncer.TrackedRepos()
@@ -288,6 +298,35 @@ func TestOrgChangesArchivedLast(t *testing.T) {
 	t.Cleanup(s.Stop)
 	require.Equal(t, []string{"thawed", "live"}, orgRun(t, s))
 	require.True(t, archived.Load())
+}
+
+func TestOrgChangesStoreRetry(t *testing.T) {
+	for _, table := range []string{"forge_repo_overviews", "forge_branch_tips"} {
+		t.Run(table, func(t *testing.T) {
+			ctx := t.Context()
+			server := orgServer(t, func(orgRequest) string { return "" })
+			client := &mockClient{}
+			s := orgTestRepos(t, 101, server.URL, client)
+			repo := s.TrackedRepos()[90]
+			if table == "forge_branch_tips" {
+				f := setupSyncBranchActivityFixture(t, "main")
+				t.Cleanup(f.Syncer.Stop)
+				syncActivityCommitAndPush(t, f.Work, "first", "first", "first", "main")
+				client.getRepositoryFn = func(_ context.Context, owner, name string) (*gh.Repository, error) {
+					return &gh.Repository{ID: new(testRepoID(owner, name)), Owner: &gh.User{Login: &owner}, Name: &name, CloneURL: &f.Remote, DefaultBranch: new("main")}, nil
+				}
+				s.clones = gitclone.New(t.TempDir(), nil)
+				t.Cleanup(s.clones.Wait)
+			}
+			_, err := s.db.WriteDB().ExecContext(ctx, "CREATE TRIGGER reject_write BEFORE INSERT ON "+table+" BEGIN SELECT RAISE(ABORT, 'reject write'); END")
+			require.NoError(t, err)
+			require.NoError(t, s.syncRepo(ctx, repo))
+			_, err = s.db.WriteDB().ExecContext(ctx, "DROP TRIGGER reject_write")
+			require.NoError(t, err)
+			require.Equal(t, []string{repo.Name}, orgRun(t, s))
+			require.Empty(t, orgRun(t, s))
+		})
+	}
 }
 
 func TestOrgChangesOverviewRetry(t *testing.T) {

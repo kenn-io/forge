@@ -124,7 +124,7 @@ func (s *Syncer) syncRepoResolving(
 		}
 	}
 	initialClone := s.needsInitialClone(ctx, repo)
-	cloneFetchOK, overviewOK := false, true
+	cloneFetchOK, activityOK, overviewOK := false, false, true
 	fetchClone := func() {
 		if err := s.ensureClone(ctx, repo); err != nil {
 			if !isReportedGitAccessFailure(err) {
@@ -133,7 +133,7 @@ func (s *Syncer) syncRepoResolving(
 			return
 		}
 		cloneFetchOK = true
-		s.syncDefaultBranchActivity(ctx, repo, repoID, defaultBranch, previousTip)
+		activityOK = s.syncDefaultBranchActivity(ctx, repo, repoID, defaultBranch, previousTip)
 	}
 
 	var syncErr, pauseErr error
@@ -203,7 +203,7 @@ func (s *Syncer) syncRepoResolving(
 		slog.Error("mark sync completed", "repo", repo.Owner+"/"+repo.Name, "err", err)
 	}
 	// Retry missing releases or Git activity even if GitHub reports no changes.
-	if !overviewOK || (s.clones != nil && !cloneFetchOK) {
+	if !overviewOK || (s.clones != nil && !activityOK) {
 		if err := s.db.UpdateRepoSyncStarted(ctx, repoID, time.Now().UTC()); err != nil {
 			slog.Warn("mark sync started after incomplete read", "repo", repo.Owner+"/"+repo.Name, "err", err)
 		}

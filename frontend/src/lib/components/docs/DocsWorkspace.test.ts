@@ -55,7 +55,7 @@ function renderWorkspace(overrides: Partial<DocsRoute> = {}) {
   const onRouteChange = vi.fn();
   const api = createMockDocsBackend();
   const result = render(DocsWorkspace, { props: { route, onRouteChange, api } });
-  return { ...result, onRouteChange };
+  return { ...result, onRouteChange, api };
 }
 
 async function openFolderMenu() {
@@ -723,15 +723,41 @@ describe("DocsWorkspace", () => {
       for (const flash of getFlashes()) dismissFlash(flash.id);
     });
 
-    async function renameNote() {
-      const { onRouteChange } = renderWorkspace({ folder: "notes", doc: "README.md" });
+    async function renameNote(retry = false) {
+      const { api, onRouteChange, rerender } = renderWorkspace({ folder: "notes", doc: "README.md" });
       await fireEvent.click(await screen.findByRole("button", { name: "File actions" }));
       await fireEvent.click(await screen.findByRole("menuitem", { name: "Rename…" }));
       const dialog = within(await screen.findByRole("dialog", { name: "Rename file" }));
       await fireEvent.input(dialog.getByRole("textbox"), { target: { value: "new.md" } });
-      await fireEvent.click(dialog.getByRole("button", { name: "Rename" }));
+      const rename = dialog.getByRole("button", { name: "Rename" });
+      if (retry) {
+        const failure = Object.assign(new Error("tree failed"), { status: 500, code: "read_failed" });
+        vi.spyOn(api, "tree").mockRejectedValueOnce(failure);
+        await fireEvent.click(rename);
+        await waitFor(() => expect(getFlashes().some((flash) => flash.tone === "danger")).toBe(true));
+      }
+      await fireEvent.click(rename);
       await waitFor(() => expect(onRouteChange).toHaveBeenCalled());
+      await rerender({ route: onRouteChange.mock.calls[0]![0] });
     }
+
+    test("warns before reloading after another tab takes the space freed during rename", async () => {
+      writeDocsDraft("notes", "README.md", draft);
+      vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+        if (this.getItem(key) !== value) rejectWrite();
+      });
+      await renameNote();
+      expect(readDocsDraft("notes", "new.md")).toEqual(draft);
+      for (const flash of getFlashes()) dismissFlash(flash.id);
+      expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(false);
+    });
+
+    test("warns once when retrying a rename after the file list failed to refresh", async () => {
+      vi.spyOn(Storage.prototype, "setItem").mockImplementation(rejectWrite);
+      writeDocsDraft("notes", "README.md", draft);
+      await renameNote(true);
+      expect(getFlashes().filter((flash) => flash.tone === "warning")).toHaveLength(1);
+    });
 
     test("explains once how to recover a draft that stayed under the old name", async () => {
       writeDocsDraft("notes", "README.md", draft);

@@ -221,7 +221,7 @@
   let editorDirty = $derived(editing && (saving || editorDraft !== docContent));
 
   $effect(() => {
-    if (!editorDirty) return;
+    if (!editorDirty && !(shownFolder && shownDoc && docsDraftIsTemporary(shownFolder, shownDoc))) return;
     function warnBeforeUnload(event: BeforeUnloadEvent) {
       event.preventDefault();
     }
@@ -1178,8 +1178,8 @@
   }
 
   function renamedDraftWarning(folderID: string, from: string, to: string): string | undefined {
+    if (!readDocsDraft(folderID, from)) return;
     if (!moveDocsDraft(folderID, from, to)) {
-      if (!readDocsDraft(folderID, from)) return;
       return `Your draft stayed under ${from}. Rename ${to} back to ${from} to edit it.`;
     }
     if (!docsDraftIsTemporary(folderID, to)) return;

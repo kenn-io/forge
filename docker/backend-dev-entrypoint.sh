@@ -29,7 +29,6 @@ cleanup() {
 trap 'forward_term' INT TERM
 trap 'cleanup' EXIT
 
-air_bin="${AIR_BIN:-/go/bin/air}"
 go_bin="${GO_BIN:-go}"
 export KENN_FORGE_DEV_RESTART=1
 config_path="${KENN_FORGE_CONFIG_PATH:-/data/config.toml}"
@@ -43,7 +42,7 @@ esac
 socat -d0 TCP-LISTEN:18091,fork,bind=0.0.0.0,reuseaddr TCP:127.0.0.1:${backend_port} &
 socat_pid=$!
 
-"$air_bin" -c .air.toml -- serve -config "$config_path" &
+air -c .air.toml -- serve -config "$config_path" &
 air_pid=$!
 
 set +e

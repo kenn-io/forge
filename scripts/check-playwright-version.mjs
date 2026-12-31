@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 // Guard that the browser CI image stays in lockstep with the repository's
-// Playwright, Bun, and Vite+ pins. The browser jobs run inside a
+// Playwright and Bun pins, and setup-vp with its Vite+ pin. The browser jobs run inside a
 // repository-owned image derived from mcr.microsoft.com/playwright.
 
 import { readFile } from "node:fs/promises";
@@ -18,7 +18,6 @@ const WORKFLOW_FILE = ".github/workflows/ci.yml";
 //   mcr.microsoft.com/playwright@sha256:...  # v1.60.0-noble
 const IMAGE_REF_RE = /mcr\.microsoft\.com\/playwright[:@]/;
 const BUN_IMAGE_REF_RE = /^ARG BUN_IMAGE=oven\/bun:(\d+\.\d+\.\d+)@sha256:[a-f0-9]{64}$/;
-const VITE_PLUS_VERSION_RE = /^ARG VITE_PLUS_VERSION=(\d+\.\d+\.\d+)$/;
 const EXACT_VERSION_RE = /^\d+\.\d+\.\d+$/;
 const USES_RE = /^\s*(?:-\s*)?uses:\s*(?:"([^"]+)"|'([^']+)'|([^\s#]+))(?:\s+#.*)?$/;
 // The version lives either in the tag (:v1.60.0-noble) or, for a digest pin, in
@@ -237,23 +236,6 @@ export async function checkPlaywrightVersion({ root = process.cwd() } = {}) {
     findings.push({
       file: "package.json",
       message: "devDependencies.vite-plus must use an exact version.",
-    });
-  }
-
-  const vitePlusImageMatch = requiredArgMatch(
-    imageLines,
-    "VITE_PLUS_VERSION",
-    VITE_PLUS_VERSION_RE,
-    "VITE_PLUS_VERSION must use an exact version.",
-    findings,
-  );
-  if (vitePlusImageMatch && vitePlusPinMatch && vitePlusImageMatch.match[1] !== vitePlusPinMatch[1]) {
-    findings.push({
-      file: IMAGE_FILE,
-      line: vitePlusImageMatch.lineNumber,
-      message:
-        `Baked Vite+ is ${vitePlusImageMatch.match[1]} but package.json pins vite-plus ${vitePlusPinMatch[1]}. ` +
-        "Update them together.",
     });
   }
 

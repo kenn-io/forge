@@ -1,19 +1,29 @@
 # Every tool scripts/generate-docs-screenshots.mjs needs, for hosts that have
-# only Docker. Versions follow go.mod, mise.toml and frontend/package.json.
+# only Docker. mise.lock pins Bun and Node.
+# Build it from the repository root.
 # Trixie's Git 2.47 has for-each-ref --exclude, which the repository browser uses.
+FROM jdxcode/mise:2026.12.16@sha256:56408e625c655ac0a9ae581fbfc88f986ac84c2493baa4ece90601d526d872e9 AS mise
+
 FROM golang:1.27.5-trixie
 RUN apt-get update && apt-get install -y --no-install-recommends \
     poppler-utils \
     tmux \
-    unzip \
-    xz-utils \
     && rm -rf /var/lib/apt/lists/*
-RUN case "$(dpkg --print-architecture)" in arm64) NODE_ARCH=arm64; BUN_ARCH=aarch64 ;; *) NODE_ARCH=x64; BUN_ARCH=x64 ;; esac && \
-    curl -fsSL "https://nodejs.org/dist/v26.13.0/node-v26.13.0-linux-${NODE_ARCH}.tar.xz" \
-      | tar -xJ -C /usr/local --strip-components=1 && \
-    curl -fsSL "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-${BUN_ARCH}.zip" -o /tmp/bun.zip && \
-    unzip -q /tmp/bun.zip -d /tmp && mv "/tmp/bun-linux-${BUN_ARCH}/bun" /usr/local/bin/bun && rm -rf /tmp/bun*
+COPY --from=mise /usr/local/bin/mise /usr/local/bin/mise
+COPY mise.toml mise.lock /opt/forge/
+RUN cd /opt/forge && export MISE_DATA_DIR=/opt/mise MISE_TRUSTED_CONFIG_PATHS=/opt/forge && \
+    mise install bun node && \
+    ln -s "$(mise which bun)" "$(mise which node)" /usr/local/bin/
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
-RUN npx -y playwright@1.64.1 install --with-deps chromium && chmod -R a+rX /ms-playwright
+# bun.lock pins Playwright. Install the packages only to fetch its browser.
+WORKDIR /opt/forge
+COPY package.json bun.lock bunfig.toml ./
+COPY frontend/package.json frontend/
+COPY packages/github-app-ui/package.json packages/github-app-ui/
+COPY patches patches
+RUN bun install --frozen-lockfile --ignore-scripts && \
+    node node_modules/.bin/playwright install --with-deps chromium && \
+    chmod -R a+rX /ms-playwright && rm -rf node_modules */node_modules packages/*/node_modules /root/.bun
+WORKDIR /
 RUN useradd --uid 1000 --create-home docs
 USER 1000:1000

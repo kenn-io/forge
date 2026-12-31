@@ -2,11 +2,10 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-GITLAB_VERSION="${GITLAB_VERSION:-19.1.1-ce.0}"
 GITLAB_ROOT_PASSWORD="${GITLAB_ROOT_PASSWORD:-V9q!T3m#R7p-L2x@N6s}"
-RUNTIME_IMAGE="${GITLAB_FIXTURE_RUNTIME_IMAGE:-kenn-forge/gitlab-ce-fixture-runtime:$GITLAB_VERSION}"
-FIXTURE_IMAGE="${GITLAB_FIXTURE_IMAGE:-kenn-forge/gitlab-ce-fixture:$GITLAB_VERSION}"
-CONTAINER_NAME="kenn-forge-gitlab-fixture-bake-${GITLAB_VERSION//[^a-zA-Z0-9_.-]/-}"
+RUNTIME_IMAGE="${GITLAB_FIXTURE_RUNTIME_IMAGE:-kenn-forge/gitlab-ce-fixture-runtime}"
+FIXTURE_IMAGE="${GITLAB_FIXTURE_IMAGE:-kenn-forge/gitlab-ce-fixture}"
+CONTAINER_NAME="kenn-forge-gitlab-fixture-bake"
 DATA_DIR="$ROOT_DIR/scripts/e2e/gitlab/fixture-data"
 MANIFEST_PATH="$DATA_DIR/manifest.json"
 
@@ -46,8 +45,8 @@ docker exec "$CONTAINER_NAME" gitlab-ctl stop >/dev/null
 
 # Runs as root to read and record files that belong to root and to several
 # GitLab service users.
-docker run --rm --volumes-from "$CONTAINER_NAME" -v "$DATA_DIR:/out" alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f \
-  sh -c 'tar -C /etc/gitlab -czf /out/etc-gitlab.tgz . && tar -C /var/opt/gitlab -czf /out/var-opt-gitlab.tgz .'
+docker run --rm --volumes-from "$CONTAINER_NAME" -v "$DATA_DIR:/out" --entrypoint sh "$RUNTIME_IMAGE" \
+  -c 'tar -C /etc/gitlab -czf /out/etc-gitlab.tgz . && tar -C /var/opt/gitlab -czf /out/var-opt-gitlab.tgz .'
 
 docker buildx bake -f "$ROOT_DIR/docker-bake.hcl" gitlab-fixture
 printf 'Built %s from %s\n' "$FIXTURE_IMAGE" "$RUNTIME_IMAGE"

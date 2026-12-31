@@ -65,7 +65,10 @@ fixtures, or changing shell-script coverage.
   `codex-acp`) are CI-only too: agents launched in a checkout resolve their binary through
   `mise.toml`, so a pin there downgrades the user's agent. A tool with no build for a maintainer
   platform goes in `mise.ci.toml`, never `mise.toml`, which must install on every workstation.
-  Keep both files in the `ci` path filter.
+  Each file has a lockfile (`mise.lock`, `mise.ci.lock`) that `mise lock` and `mise --env ci lock`
+  write. Keep them all in the `ci` path filter.
+- `make` lint targets run their tools through `mise run`, so run `mise trust` once per clone.
+  Linked worktrees inherit it.
 - PRs run `ci.yml@main`, so workflow or tool-install changes take effect only after
   merge; exercise them first with `gh workflow run ci.yml --ref <branch>`.
 

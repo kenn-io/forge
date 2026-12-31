@@ -50,10 +50,15 @@
       "enabled": false
     },
     {
+      "matchManagers": ["mise"],
+      "groupName": "Developer tools",
+      "groupSlug": "dev-tools"
+    },
+    {
       "description": [
         "Update Vite+ everywhere it runs together. Review bundled tool pins with each toolchain upgrade."
       ],
-      "matchManagers": ["bun", "custom.regex"],
+      "matchManagers": ["bun", "custom.regex", "mise"],
       "matchPackageNames": ["vite-plus"],
       "groupName": "Vite+ toolchain",
       "groupSlug": "vite-plus-toolchain"
@@ -106,15 +111,17 @@
       "groupSlug": "docker-images"
     },
     {
-      "matchManagers": ["dockerfile"],
-      "matchDepNames": ["mcr.microsoft.com/playwright", "oven/bun"],
+      "description": ["mise.toml pins the same Bun as package.json."],
+      "matchManagers": ["mise"],
+      "matchDepNames": ["bun"],
       "groupName": "JavaScript dependencies",
       "groupSlug": "javascript-dependencies"
     },
     {
-      "matchManagers": ["mise"],
-      "groupName": "Developer tools",
-      "groupSlug": "dev-tools"
+      "matchManagers": ["dockerfile"],
+      "matchDepNames": ["mcr.microsoft.com/playwright", "oven/bun"],
+      "groupName": "JavaScript dependencies",
+      "groupSlug": "javascript-dependencies"
     },
     {
       "matchDepNames": ["golangci-lint", "golangci/golangci-lint"],
@@ -126,43 +133,21 @@
       "matchPackageNames": ["kenn-io/**", "github.com/kenn-io/**", "go.kenn.io/**", "@kenn-io/**"],
       "groupName": "kenn-io dependencies",
       "groupSlug": "kenn-io-dependencies"
+    },
+    {
+      "description": ["Each fastgcl release, pinned in mise.toml, supports one golangci-lint version, pinned in .custom-gcl.yml."],
+      "matchDepNames": ["go:go.kenn.io/fastgcl"],
+      "groupName": "golangci-lint",
+      "groupSlug": "golangci-lint"
     }
   ],
   "customManagers": [
-    {
-      "description": ["The Node.js version in the docs screenshot image. The rewrite covers the whole address, so the file name changes too."],
-      "customType": "regex",
-      "managerFilePatterns": ["/^docs/screenshots/Dockerfile$/"],
-      "matchStrings": ["https://nodejs\\.org/dist/v(?<currentValue>\\d+\\.\\d+\\.\\d+)/[^\\s\"]*"],
-      "depNameTemplate": "node",
-      "datasourceTemplate": "node-version"
-    },
     {
       "customType": "regex",
       "managerFilePatterns": ["/(^|/)\\.github/workflows/ci\\.yml$/"],
       "matchStrings": ["GOLANG_IMAGE:\\s*golang:(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})"],
       "datasourceTemplate": "docker",
       "depNameTemplate": "golang"
-    },
-    {
-      "customType": "regex",
-      "managerFilePatterns": ["/(^|/)\\.github/workflows/.+\\.ya?ml$/", "/(^|/)Dockerfile\\.dev$/"],
-      "matchStrings": [
-        "bun-version:\\s*[\"']?(?<currentValue>\\d+\\.\\d+\\.\\d+)[\"']?",
-        "bun-v(?<currentValue>\\d+\\.\\d+\\.\\d+)/bun-linux"
-      ],
-      "datasourceTemplate": "github-releases",
-      "depNameTemplate": "oven-sh/bun",
-      "extractVersionTemplate": "^bun-v(?<version>\\d+\\.\\d+\\.\\d+)$",
-      "versioningTemplate": "semver"
-    },
-    {
-      "customType": "regex",
-      "managerFilePatterns": ["/(^|/)\\.github/docker/playwright/Dockerfile$/"],
-      "matchStrings": ["ARG VITE_PLUS_VERSION=(?<currentValue>\\d+\\.\\d+\\.\\d+)"],
-      "datasourceTemplate": "npm",
-      "depNameTemplate": "vite-plus",
-      "versioningTemplate": "semver"
     },
     {
       "customType": "regex",

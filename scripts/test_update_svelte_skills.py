@@ -21,9 +21,6 @@ def load_module():
 
 
 class UpdateSvelteSkillsTest(unittest.TestCase):
-    def test_default_ref_is_pinned_commit_sha(self):
-        self.assertRegex(self.module.DEFAULT_REF, r"^[0-9a-f]{40}$")
-
     def setUp(self):
         self.module = load_module()
         self.temp_dir = tempfile.TemporaryDirectory()
@@ -44,7 +41,7 @@ class UpdateSvelteSkillsTest(unittest.TestCase):
             json.dumps({"skills": names}, indent=2) + "\n"
         )
 
-    def test_download_failure_leaves_existing_skills_intact(self):
+    def test_missing_release_leaves_existing_skills_intact(self):
         self.write_skill(self.root / "skills/managed-old", "managed-old")
         self.write_skill(self.root / "skills/unrelated-local", "unrelated-local")
         self.write_manifest(["managed-old"])
@@ -52,23 +49,12 @@ class UpdateSvelteSkillsTest(unittest.TestCase):
             Path("../../skills/managed-old"), target_is_directory=True,
         )
 
-        args = Namespace(ref="test-ref", target="all", dry_run=False)
-        upstream = [
-            self.module.RemoteEntry(
-                entry_type="dir",
-                path="tools/skills/managed-new",
-                name="managed-new",
-            ),
-        ]
+        args = Namespace(skill=[["managed-new", str(self.root / "missing")]], target="all", dry_run=False)
 
         with patch.object(self.module, "parse_args", return_value=args), patch.object(
             self.module, "repo_root", return_value=self.root,
-        ), patch.object(
-            self.module, "list_remote_directory", return_value=upstream,
-        ), patch.object(
-            self.module, "download_directory", side_effect=RuntimeError("boom"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "boom"):
+            with self.assertRaisesRegex(RuntimeError, "managed-new: missing SKILL.md"):
                 self.module.main()
 
         self.assertTrue((self.root / "skills/managed-old").is_dir())
@@ -83,24 +69,12 @@ class UpdateSvelteSkillsTest(unittest.TestCase):
             Path("../../skills/managed-old"), target_is_directory=True,
         )
 
-        args = Namespace(ref="test-ref", target="all", dry_run=False)
-        upstream = [
-            self.module.RemoteEntry(
-                entry_type="dir",
-                path="tools/skills/managed-new",
-                name="managed-new",
-            ),
-        ]
-
-        def fake_download_directory(_api_path: str, destination: Path, _ref: str) -> None:
-            self.write_skill(destination, "managed-new")
+        released = self.root / "installs/managed-new/1.0.0"
+        self.write_skill(released, "managed-new")
+        args = Namespace(skill=[["managed-new", str(released)]], target="all", dry_run=False)
 
         with patch.object(self.module, "parse_args", return_value=args), patch.object(
             self.module, "repo_root", return_value=self.root,
-        ), patch.object(
-            self.module, "list_remote_directory", return_value=upstream,
-        ), patch.object(
-            self.module, "download_directory", side_effect=fake_download_directory,
         ):
             result = self.module.main()
 

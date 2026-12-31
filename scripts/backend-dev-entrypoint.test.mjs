@@ -12,8 +12,8 @@ const repoRoot = path.resolve(import.meta.dirname, "..");
 test("Docker backend dev entrypoint starts the explicit serve command", async (t) => {
   const fixture = await createLauncherFixture(t, "kenn-forge-docker-launcher-");
   const capturePath = fixture.capturePath("air");
-  const airPath = await fixture.executable(
-    "fake-air.sh",
+  await fixture.executable(
+    "air",
     '#!/usr/bin/env sh\nprintf "%s\\n" "$@" > "$CAPTURE_PATH"\n',
   );
   const goPath = await fixture.executable(
@@ -30,7 +30,6 @@ test("Docker backend dev entrypoint starts the explicit serve command", async (t
     cwd: fixture.root,
     env: {
       ...process.env,
-      AIR_BIN: airPath,
       CAPTURE_PATH: capturePath,
       GO_BIN: goPath,
       KENN_FORGE_CONFIG_PATH: configPath,

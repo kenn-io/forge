@@ -31,7 +31,6 @@ async function writeFixture(t, workflow) {
     path.join(root, ".github/docker/playwright/Dockerfile"),
     `ARG BUN_IMAGE=oven/bun:1.3.14@sha256:${"d".repeat(64)}\n` +
       "ARG PLAYWRIGHT_BASE_IMAGE=mcr.microsoft.com/playwright@sha256:abc # v1.61.1-noble\n" +
-      "ARG VITE_PLUS_VERSION=0.2.3\n" +
       "FROM ${PLAYWRIGHT_BASE_IMAGE}\n",
   );
   await writeFile(path.join(root, ".github/workflows/ci.yml"), workflow);

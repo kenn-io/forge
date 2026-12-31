@@ -162,7 +162,13 @@ func TestRemovedGraphQLPRsWithoutExternalIDs(t *testing.T) {
 	require.NoError(err)
 	for _, number := range []int{7, 8} {
 		parent, err := NormalizePR(repoID, platformgithub.AdaptPR(&platformgithub.GraphQLPR{
-			DatabaseId: int64(1000 + number), Number: number, State: "OPEN", CreatedAt: now, UpdatedAt: now,
+			GraphQLPRFields: platformgithub.GraphQLPRFields{
+				DatabaseId: int64(1000 + number),
+				Number:     number,
+				State:      "OPEN",
+				CreatedAt:  now,
+				UpdatedAt:  now,
+			},
 		}))
 		require.NoError(err)
 		require.Empty(parent.PlatformExternalID)

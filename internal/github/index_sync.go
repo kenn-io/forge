@@ -705,7 +705,7 @@ func (s *Syncer) shouldUseBulkGraphQLForIssues(
 	repoID int64,
 	listCount int,
 ) bool {
-	localOpenCount, err := s.db.CountOpenIssuesForRepo(ctx, repoID)
+	localOpenCount, err := s.db.CountIndexedOpenIssuesForRepo(ctx, repoID)
 	if err != nil {
 		slog.Warn("count existing issues before GraphQL bulk fetch failed",
 			"repo", repo.Owner+"/"+repo.Name,

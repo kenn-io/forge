@@ -147,7 +147,7 @@ func (counts githubOwnerCounts) usesOrgChanges(r RepoRef) bool {
 
 // splitUnchanged keeps configured order for changed and explicitly requested
 // repositories.
-func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, repos, priority, bypass []RepoRef, eligible map[string]bool) (read, quiet []RepoRef) {
+func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, repos, priority, bypass []RepoRef, admitted func(string, RepoRef) bool) (read, quiet []RepoRef, lists [][]orgCandidate, picked int, runErr error) {
 	type groupKey struct {
 		githubOwner
 		bucket     string
@@ -159,7 +159,7 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 			continue
 		}
 		bucket, err := s.bucketKeyForRepo(r, false)
-		if err != nil || !eligible[bucket] {
+		if err != nil || !admitted(bucket, r) {
 			continue
 		}
 		key := groupKey{githubOwner: ownerOf(r), bucket: bucket}
@@ -174,34 +174,46 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 		groups[key] = append(groups[key], r)
 	}
 	if len(groups) == 0 {
-		return repos, nil
+		return repos, nil, nil, 0, nil
 	}
 	stored, err := s.db.ListRepos(ctx)
 	if err != nil {
 		slog.Warn("list repositories for organization sync failed", "err", err)
-		return repos, nil
+		return repos, nil, nil, 0, nil
 	}
 	rows := make(map[platform.RepositoryIdentity]db.Repo, len(stored))
 	for _, row := range stored {
 		rows[platform.RepositoryIdentity{Provider: row.Platform, PlatformHost: row.PlatformHost, Key: row.Key}] = row
 	}
+	empty, err := s.db.EmptyUnreadRepos(ctx)
+	if err != nil {
+		slog.Warn("list repositories for organization sync failed", "err", err)
+		return repos, nil, nil, 0, nil
+	}
+	var first []RepoRef
 	skip := make(map[RepoRef]bool)
 	for _, group := range groups {
 		at := s.nowUTC()
 		since := at
-		var candidates []orgCandidate
+		var candidates, fresh []orgCandidate
 		for _, r := range group {
 			row := rows[r.Identity()]
-			if repoMatchesAnyIntent(r, priority) || repoMatchesAnyIntent(r, bypass) {
+			if empty[row.ID] {
+				fresh = append(fresh, orgCandidate{r, row})
 				continue
 			}
-			if row.LastSyncStartedAt == nil || row.LastSyncCompletedAt == nil || row.LastSyncCompletedAt.Before(*row.LastSyncStartedAt) {
+			if row.LastSyncCompletedAt == nil || row.LastSyncError != "" {
 				continue
 			}
-			// Spread daily reads over 12 hours for repositories added together.
-			due := dailyRefetchInterval - time.Duration(row.ID%720)*time.Minute
-			if row.LastSyncError != "" || at.Sub(*row.LastSyncStartedAt) >= due {
-				continue
+			if row.LastSyncStartedAt != nil {
+				if repoMatchesAnyIntent(r, priority) || repoMatchesAnyIntent(r, bypass) || row.LastSyncCompletedAt.Before(*row.LastSyncStartedAt) {
+					continue
+				}
+				// Spread daily reads over 12 hours for repositories added together.
+				due := dailyRefetchInterval - time.Duration(row.ID%720)*time.Minute
+				if at.Sub(*row.LastSyncStartedAt) >= due {
+					continue
+				}
 			}
 			if row.LastSyncCompletedAt.Before(since) {
 				since = *row.LastSyncCompletedAt
@@ -223,19 +235,60 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 			}
 			if queryErr != nil {
 				slog.Warn("check organization changes failed", "owner", repo.Owner, "err", queryErr)
-				continue
+			}
+		}
+		// Put first reads behind changes and spread them over a day.
+		share := (time.Duration(len(group))*s.interval + dailyRefetchInterval - 1) / dailyRefetchInterval
+		if budget, ok := s.BudgetForRepo(group[0]); ok {
+			snapshot := budget.Snapshot()
+			elapsed := time.Hour - snapshot.ResetAt.Sub(s.nowUTC())
+			if time.Duration(snapshot.Spent)*time.Hour >= time.Duration(snapshot.BackgroundLimit)*elapsed {
+				share = 0
 			}
 		}
 		var ids []int64
 		for _, c := range candidates {
-			// GitHub and the local clock can disagree about which happened first.
 			id, _ := c.ref.Key.ID()
-			if !changes[id].Before(c.row.LastSyncStartedAt.Add(-s.interval).Truncate(time.Second)) {
+			var cutoff time.Time
+			if c.row.LastSyncStartedAt == nil {
+				if queryErr != nil {
+					// Individual reads cover failed checks except for listed repositories.
+					runErr = fmt.Errorf("check changes for %s: %w", c.ref.Owner, queryErr)
+				}
+				cutoff = c.row.LastSyncCompletedAt.Add(-s.interval)
+			} else {
+				if queryErr != nil {
+					continue
+				}
+				// GitHub and the local clock can disagree about which happened first.
+				cutoff = c.row.LastSyncStartedAt.Add(-s.interval)
+			}
+			if queryErr == nil && !changes[id].Before(cutoff.Truncate(time.Second)) {
 				continue
 			}
 			skip[c.ref] = true
+			if c.row.LastSyncStartedAt == nil && share > 0 {
+				first = append(first, c.ref)
+				share--
+				continue
+			}
 			quiet = append(quiet, c.ref)
-			ids = append(ids, c.row.ID)
+			if queryErr == nil {
+				ids = append(ids, c.row.ID)
+			}
+		}
+		if len(fresh) > 100 {
+			for _, c := range fresh {
+				skip[c.ref] = true
+			}
+			for share > 0 && len(fresh) > 0 {
+				first = append(first, fresh[0].ref)
+				fresh = fresh[1:]
+				share--
+			}
+			if len(fresh) > 0 {
+				lists = append(lists, fresh)
+			}
 		}
 		if err := s.db.MarkReposCurrent(ctx, ids, at); err != nil {
 			slog.Warn("mark unchanged repositories current failed", "err", err)
@@ -246,5 +299,5 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 			read = append(read, r)
 		}
 	}
-	return read, quiet
+	return append(read, first...), quiet, lists, len(first), runErr
 }

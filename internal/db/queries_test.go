@@ -1693,7 +1693,7 @@ func TestMarkReposCurrent(t *testing.T) {
 	d := openTestDB(t)
 	now := baseTime()
 	var ids []int64
-	for i, name := range []string{"healthy", "failed", "unfinished", "newer"} {
+	for i, name := range []string{"healthy", "failed", "unfinished", "newer", "listed", "unlisted"} {
 		id, err := seedTestRepo(ctx, d, RepoIdentity{Platform: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(int64(i + 1)), Owner: "acme", Name: name})
 		require.NoError(t, err)
 		ids = append(ids, id)
@@ -1703,14 +1703,20 @@ func TestMarkReposCurrent(t *testing.T) {
 			message = "failed"
 		case "unfinished":
 			started = now.Add(time.Minute)
+		case "listed":
+			require.NoError(t, d.MarkReposCurrent(ctx, []int64{id}, now))
+			continue
+		case "unlisted":
+			continue
 		case "newer":
 			completed = now.Add(2 * time.Minute)
 		}
 		require.NoError(t, d.UpdateRepoSyncStarted(ctx, id, started))
 		require.NoError(t, d.UpdateRepoSyncCompleted(ctx, id, completed, message))
 	}
+	require.NoError(t, d.InsertNewOpenItems(ctx, ids[:5], now.Add(time.Hour), nil, nil))
 	require.NoError(t, d.MarkReposCurrent(ctx, ids, now.Add(time.Minute)))
-	for i, minutes := range []int{1, 0, 0, 2} {
+	for i, minutes := range []int{1, 0, 0, 2, 60, 1} {
 		row, err := d.GetRepoByID(ctx, ids[i])
 		require.NoError(t, err)
 		assert.Equal(t, now.Add(time.Duration(minutes)*time.Minute), *row.LastSyncCompletedAt, row.Name)
@@ -7166,4 +7172,34 @@ func TestWorkspaceSummaryCarriesReportedRepositoryPrivacy(t *testing.T) {
 	summary, err = d.GetWorkspaceSummary(ctx, "ws-private")
 	require.NoError(err)
 	assert.Equal(new(true), summary.RepoPrivate)
+}
+
+func TestInsertNewOpenItems(t *testing.T) {
+	ctx := t.Context()
+	d := openTestDB(t)
+	id := insertTestRepo(t, d, "acme", "widget")
+	now := baseTime()
+	mr := &MergeRequest{RepoID: id, PlatformID: 11, Number: 2, Title: "Original", State: "open", CreatedAt: now, UpdatedAt: now, LastActivityAt: now}
+	issue := &Issue{RepoID: -1, PlatformID: 10, Number: 1, Title: "Original", State: "closed", CreatedAt: now, UpdatedAt: now, LastActivityAt: now}
+	save := func() error { return d.InsertNewOpenItems(ctx, []int64{id}, now, []*MergeRequest{mr}, []*Issue{issue}) }
+	require.Error(t, save())
+	empty, err := d.EmptyUnreadRepos(ctx)
+	require.NoError(t, err)
+	require.True(t, empty[id])
+	issue.RepoID = id
+	_, err = d.UpsertIssue(ctx, issue)
+	require.NoError(t, err)
+	empty, err = d.EmptyUnreadRepos(ctx)
+	require.NoError(t, err)
+	require.False(t, empty[id])
+	issue.Title = "Replacement"
+	require.NoError(t, save())
+	mr.Title = "Replacement"
+	require.NoError(t, save())
+	row, err := d.GetIssueByRepoIDAndNumber(ctx, id, 1)
+	require.NoError(t, err)
+	require.Equal(t, "Original", row.Title)
+	pr, err := d.GetMergeRequest(ctx, "github", "github.com", "acme", "widget", 2)
+	require.NoError(t, err)
+	require.Equal(t, "Original", pr.Title)
 }

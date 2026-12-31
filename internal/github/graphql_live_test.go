@@ -126,6 +126,8 @@ func TestLiveGraphQLQueriesValidateAgainstGitHub(t *testing.T) {
 		client: client, httpClient: httpClient,
 		endpoint: graphQLEndpointForHost("github.com"), host: "github.com",
 	}
+	_, err = fetcher.fetchOpenItems(ctx, "kenn-io", []string{"forge", "kata"})
+	require.NoError(err, "organization open item search should validate against GitHub")
 	_, err = fetcher.fetchOrgChanges(ctx, "kenn-io", time.Now().Add(-5*time.Minute))
 	require.NoError(err, "organization change queries should validate against GitHub")
 	_, err = fetcher.FetchPullRequestFreshness(ctx, []PullRequestFreshnessRef{

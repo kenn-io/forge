@@ -17,6 +17,7 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v93/github"
+	"github.com/shurcooL/githubv4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/apiclient/generated"
@@ -3324,3 +3325,82 @@ func TestHandleUpdateSettingsPersistsQuickActions(t *testing.T) {
 }
 
 var _ platform.RepositoryReader = (*repoImportTestProvider)(nil)
+
+func TestAddOrgDuringSyncListsTogether(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	ctx := t.Context()
+	var reads, searches, lookups atomic.Int32
+	started, release := make(chan struct{}), make(chan struct{})
+	block := sync.OnceFunc(func() {
+		close(started)
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+	})
+	mock := &serverfake.MockGH{
+		GetRepositoryFn: func(ctx context.Context, owner, name string) (*gh.Repository, error) {
+			if owner == "acme" {
+				lookups.Add(1)
+			}
+			return (&serverfake.MockGH{}).GetRepository(ctx, owner, name)
+		},
+		ListReposByOwnerFn: func(_ context.Context, owner string) ([]*gh.Repository, error) {
+			var repos []*gh.Repository
+			for i := range 101 {
+				repos = append(repos, &gh.Repository{ID: new(int64(100 + i)), Name: new(fmt.Sprintf("repo%d", i)), Owner: &gh.User{Login: &owner}})
+			}
+			return repos, nil
+		},
+		ListOpenPullRequestsFn: func(_ context.Context, owner, _ string) ([]*gh.PullRequest, error) {
+			if owner == "acme" {
+				reads.Add(1)
+			} else {
+				block()
+			}
+			return nil, nil
+		},
+	}
+	graphql := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var query struct{ Variables struct{ Query string } }
+		if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&query)) {
+			return
+		}
+		if strings.Contains(query.Variables.Query, "is:open") {
+			searches.Add(1)
+		}
+		if query.Variables.Query != "" {
+			fmt.Fprint(w, `{"data":{"search":{"issueCount":0,"nodes":[]}}}`)
+		} else {
+			fmt.Fprint(w, `{"data":{"repositoryOwner":{"repositories":{"nodes":[]}}}}`)
+		}
+	}))
+	t.Cleanup(graphql.Close)
+	srv, d, _, syncer := servertest.SetupTestServerWithConfigContent(t, `
+[[repos]]
+owner = "other"
+name = "existing"
+`, mock)
+	syncer.SetFetchers(map[string]*ghclient.GraphQLFetcher{"github.com": ghclient.NewGraphQLFetcherWithClient(githubv4.NewEnterpriseClient(graphql.URL, graphql.Client()), nil)})
+	unblock := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(unblock)
+	require.True(t, syncer.TriggerRun(ctx))
+	require.Eventually(t, func() bool {
+		select {
+		case <-started:
+			return true
+		default:
+			return false
+		}
+	}, 10*time.Second, 10*time.Millisecond)
+	rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos", map[string]string{"provider": "github", "host": "github.com", "owner": "acme", "name": "*"})
+	require.Equal(t, http.StatusCreated, rr.Code, rr.Body.String())
+	repos, err := d.ListRepos(ctx)
+	require.NoError(t, err)
+	require.Len(t, repos, 102)
+	require.Zero(t, lookups.Load())
+	unblock()
+	require.Eventually(t, func() bool { return searches.Load() > 0 && !syncer.Syncing() }, 10*time.Second, 10*time.Millisecond)
+	assert.EqualValues(t, 2, searches.Load())
+	assert.LessOrEqual(t, reads.Load(), int32(1))
+}

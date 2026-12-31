@@ -774,6 +774,12 @@ func (s *Server) addConfiguredRepo(
 		s.configReloadMu.Unlock()
 		return nil, httpapi.BadRequest(httpapi.CodeBadRequest, err.Error(), nil)
 	}
+	if err := s.settingsapi.PersistResolvedRepos(ctx, expanded); err != nil {
+		s.cfg.Repos = s.cfg.Repos[:len(s.cfg.Repos)-1]
+		s.cfgMu.Unlock()
+		s.configReloadMu.Unlock()
+		return nil, httpapi.Internal("persist resolved repos: " + err.Error())
+	}
 	if err := s.cfg.Save(s.cfgPath); err != nil {
 		s.cfg.Repos = s.cfg.Repos[:len(s.cfg.Repos)-1]
 		s.cfgMu.Unlock()

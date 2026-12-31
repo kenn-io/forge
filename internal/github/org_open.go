@@ -1,0 +1,156 @@
+package github
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/shurcooL/githubv4"
+	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/internal/tokenauth"
+	"go.kenn.io/forge/platform"
+	platformgithub "go.kenn.io/forge/platform/github"
+)
+
+type orgOpenNode struct {
+	Typename string `graphql:"__typename"`
+	Issue    struct {
+		platformgithub.GraphQLIssueFields
+		Repository struct {
+			DatabaseID int64 `graphql:"databaseId"`
+		}
+	} `graphql:"... on Issue"`
+	PullRequest struct {
+		platformgithub.GraphQLPRFields
+		Repository struct {
+			DatabaseID int64 `graphql:"databaseId"`
+		}
+	} `graphql:"... on PullRequest"`
+}
+
+func (g *GraphQLFetcher) fetchOpenItems(ctx context.Context, owner string, names []string) ([]orgOpenNode, error) {
+	ctx = tokenauth.WithGitHubOwner(ctx, owner)
+	prefix := "repo:" + owner + "/"
+	base := prefix + strings.Join(names, " "+prefix) + " is:open sort:created-desc"
+	search := base
+	var until time.Time
+	var items []orgOpenNode
+	seen := make(map[string]bool)
+	for {
+		var q struct {
+			Search struct {
+				IssueCount int
+				Nodes      []orgOpenNode
+			} `graphql:"search(query:$query,type:ISSUE,first:50)"`
+		}
+		if err := g.client.Query(ctx, &q, map[string]any{"query": githubv4.String(search)}); err != nil {
+			return nil, err
+		}
+		page := q.Search
+		if len(page.Nodes) < min(page.IssueCount, 50) {
+			return nil, fmt.Errorf("GitHub returned %d of %d open items", len(page.Nodes), page.IssueCount)
+		}
+		for _, n := range page.Nodes {
+			// Both fragments receive the shared fields.
+			if n.Issue.ID == "" || n.Issue.Repository.DatabaseID == 0 || (n.Typename != "Issue" && n.Typename != "PullRequest") {
+				return nil, errors.New("unidentified GitHub search result")
+			}
+			if !seen[n.Issue.ID] {
+				items = append(items, n)
+				seen[n.Issue.ID] = true
+			}
+		}
+		if page.IssueCount <= 50 {
+			return items, nil
+		}
+		// Repeat the boundary second so closing an earlier item cannot shift the next page.
+		oldest := page.Nodes[len(page.Nodes)-1].Issue.CreatedAt
+		if oldest.IsZero() || !until.IsZero() && !oldest.Before(until) {
+			return nil, errors.New("GitHub search window did not advance")
+		}
+		until = oldest
+		search = base + " created:<=" + until.UTC().Format(time.RFC3339)
+	}
+}
+
+func (s *Syncer) listOpenItems(ctx context.Context, state *runState, groups [][]orgCandidate) {
+	ctx = WithEssentialSyncBudget(WithSyncSpendKind(ctx, SyncSpendDiscovery))
+	stopped := make(map[string]bool)
+	for _, group := range groups {
+		bucket, _ := s.bucketKeyForRepo(group[0].ref, false)
+		for batch := range slices.Chunk(group, 50) {
+			if ctx.Err() != nil {
+				return
+			}
+			if stopped[bucket] {
+				break
+			}
+			repo := batch[0].ref
+			if err := s.listOpenBatch(ctx, batch); err != nil {
+				s.recordRunError(state, repo, err, fmt.Sprintf("list open items for %s/%s: %v", repo.Owner, repo.Name, err))
+				if errors.Is(err, platform.ErrRateLimited) || errors.Is(err, platform.ErrSyncBudgetExhausted) {
+					stopped[bucket] = true
+				}
+			}
+		}
+	}
+}
+
+func (s *Syncer) listOpenBatch(ctx context.Context, batch []orgCandidate) error {
+	repo := batch[0].ref
+	fetcher := s.fetcherForContext(ctx, repo)
+	if fetcher == nil {
+		return errors.New("GitHub GraphQL unavailable")
+	}
+	if !s.graphQLReadAllowed(ctx, repo, fetcher) {
+		return platform.ErrRateLimited
+	}
+	ids := make(map[int64]int64, len(batch))
+	var names []string
+	var rows []int64
+	for _, c := range batch {
+		id, _ := c.ref.Key.ID()
+		ids[id] = c.row.ID
+		names = append(names, c.ref.Name)
+		rows = append(rows, c.row.ID)
+	}
+	at := s.nowUTC()
+	nodes, err := fetcher.fetchOpenItems(ctx, repo.Owner, names)
+	if err != nil {
+		return err
+	}
+	var prs []*db.MergeRequest
+	var issues []*db.Issue
+	for _, n := range nodes {
+		repoID, ok := ids[n.Issue.Repository.DatabaseID]
+		if !ok {
+			continue
+		}
+		switch n.Typename {
+		case "PullRequest":
+			pr := platformgithub.AdaptPR(&platformgithub.GraphQLPR{GraphQLPRFields: n.PullRequest.GraphQLPRFields})
+			pr.Additions, pr.Deletions, pr.MergeableState = nil, nil, nil
+			mr, err := NormalizePR(repoID, pr)
+			if err != nil {
+				return err
+			}
+			prs = append(prs, mr)
+		case "Issue":
+			issue, err := NormalizeIssue(repoID, adaptIssue(&platformgithub.GraphQLIssue{GraphQLIssueFields: n.Issue.GraphQLIssueFields}))
+			if err != nil {
+				return err
+			}
+			issues = append(issues, issue)
+		}
+	}
+	if err := s.db.InsertNewOpenItems(ctx, rows, at, prs, issues); err != nil {
+		return err
+	}
+	if s.onInitialMRList != nil && len(prs)+len(issues) > 0 {
+		s.onInitialMRList()
+	}
+	return nil
+}

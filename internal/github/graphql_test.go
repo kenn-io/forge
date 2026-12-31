@@ -35,30 +35,32 @@ func TestAdaptPR(t *testing.T) {
 
 	changedFiles := 4
 	gql := platformgithub.GraphQLPR{
-		ID:             "PR_kwDO123",
-		DatabaseId:     12345,
-		FullDatabaseId: platformgithub.GraphQLInt64(9007199254740993),
-		Number:         42,
-		Title:          "Fix bug",
-		State:          "OPEN",
-		IsDraft:        true,
-		Locked:         true,
-		Body:           "Fixes #1",
-		URL:            "https://github.com/o/r/pull/42",
+		GraphQLPRFields: platformgithub.GraphQLPRFields{
+			ID:             "PR_kwDO123",
+			DatabaseId:     12345,
+			FullDatabaseId: platformgithub.GraphQLInt64(9007199254740993),
+			Number:         42,
+			Title:          "Fix bug",
+			State:          "OPEN",
+			IsDraft:        true,
+			Locked:         true,
+			Body:           "Fixes #1",
+			URL:            "https://github.com/o/r/pull/42",
+			MergeCommit: &struct {
+				OID string `graphql:"oid"`
+			}{OID: "merge789"},
+			HeadRefName: "fix-branch",
+			BaseRefName: "main",
+			HeadRefOid:  "abc123",
+			BaseRefOid:  "def456",
+			CreatedAt:   now,
+			UpdatedAt:   now,
+		},
 		Additions:      10,
 		Deletions:      3,
 		ChangedFiles:   &changedFiles,
-		MergeCommit: &struct {
-			OID string `graphql:"oid"`
-		}{OID: "merge789"},
 		Mergeable:      "MERGEABLE",
 		ReviewDecision: "APPROVED",
-		HeadRefName:    "fix-branch",
-		BaseRefName:    "main",
-		HeadRefOid:     "abc123",
-		BaseRefOid:     "def456",
-		CreatedAt:      now,
-		UpdatedAt:      now,
 	}
 	gql.Author.Login = "alice"
 	gql.MergedAt = &merged
@@ -250,7 +252,7 @@ func TestGraphQLFetcherPaginatesCommentVisibility(t *testing.T) {
 			responseData: `{"repository":{"pullRequest":{"comments":{"nodes":[{"databaseId":202,"fullDatabaseId":"3714845345","isMinimized":true,"minimizedReason":"ABUSE"}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}`,
 			complete: func(t *testing.T, fetcher *GraphQLFetcher) map[int64]platformgithub.CommentVisibility {
 				t.Helper()
-				pr := platformgithub.GraphQLPR{Number: 7}
+				pr := platformgithub.GraphQLPR{GraphQLPRFields: platformgithub.GraphQLPRFields{Number: 7}}
 				pr.Comments.PageInfo = platformgithub.GraphQLPageInfo{HasNextPage: true, EndCursor: "comment-100"}
 				bulk := convertGQLPR(&pr)
 				require.NoError(t, fetcher.completePRComments(
@@ -264,7 +266,7 @@ func TestGraphQLFetcherPaginatesCommentVisibility(t *testing.T) {
 			responseData: `{"repository":{"issue":{"comments":{"nodes":[{"databaseId":202,"fullDatabaseId":"3714845345","isMinimized":true,"minimizedReason":"ABUSE"}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}`,
 			complete: func(t *testing.T, fetcher *GraphQLFetcher) map[int64]platformgithub.CommentVisibility {
 				t.Helper()
-				issue := platformgithub.GraphQLIssue{Number: 8}
+				issue := platformgithub.GraphQLIssue{GraphQLIssueFields: platformgithub.GraphQLIssueFields{Number: 8}}
 				issue.Comments.PageInfo = platformgithub.GraphQLPageInfo{HasNextPage: true, EndCursor: "comment-100"}
 				bulk := convertGQLIssue(&issue)
 				require.NoError(t, fetcher.completeIssueCommentVisibility(
@@ -626,11 +628,13 @@ func TestConvertGQLPRCompleteness(t *testing.T) {
 	assert := assert.New(t)
 
 	gql := platformgithub.GraphQLPR{
-		Number:    1,
-		Title:     "test",
-		State:     "OPEN",
-		CreatedAt: time.Now(),
-		UpdatedAt: time.Now(),
+		GraphQLPRFields: platformgithub.GraphQLPRFields{
+			Number:    1,
+			Title:     "test",
+			State:     "OPEN",
+			CreatedAt: time.Now(),
+			UpdatedAt: time.Now(),
+		},
 	}
 	gql.Author.Login = "user"
 	bulk := convertGQLPR(&gql)
@@ -656,9 +660,11 @@ func TestConvertGQLPRNativeStackHint(t *testing.T) {
 	t.Parallel()
 
 	gql := platformgithub.GraphQLPRWithNativeStacks{
-		Number: 42,
+		GraphQLPR: platformgithub.GraphQLPR{GraphQLPRFields: platformgithub.GraphQLPRFields{Number: 42}},
 		Stack: &platformgithub.GraphQLNativeStack{
-			Number: 7, Size: 3, BaseRefName: "main",
+			Number:      7,
+			Size:        3,
+			BaseRefName: "main",
 		},
 		StackEntry: &struct{ Position int }{Position: 2},
 	}
@@ -1180,11 +1186,13 @@ func TestAdaptPRNilFields(t *testing.T) {
 	assert := assert.New(t)
 
 	gql := platformgithub.GraphQLPR{
-		Number:    1,
-		Title:     "test",
-		State:     "OPEN",
-		CreatedAt: time.Now(),
-		UpdatedAt: time.Now(),
+		GraphQLPRFields: platformgithub.GraphQLPRFields{
+			Number:    1,
+			Title:     "test",
+			State:     "OPEN",
+			CreatedAt: time.Now(),
+			UpdatedAt: time.Now(),
+		},
 	}
 	// HeadRepository is nil
 	pr := platformgithub.AdaptPR(&gql)
@@ -1202,15 +1210,17 @@ func TestAdaptIssue(t *testing.T) {
 	closed := now.Add(-time.Hour)
 
 	gql := platformgithub.GraphQLIssue{
-		ID:         "I_kwDO123",
-		DatabaseId: 99999,
-		Number:     10,
-		Title:      "Bug report",
-		State:      "OPEN",
-		Body:       "Something broke",
-		URL:        "https://github.com/o/r/issues/10",
-		CreatedAt:  now,
-		UpdatedAt:  now,
+		GraphQLIssueFields: platformgithub.GraphQLIssueFields{
+			ID:         "I_kwDO123",
+			DatabaseId: 99999,
+			Number:     10,
+			Title:      "Bug report",
+			State:      "OPEN",
+			Body:       "Something broke",
+			URL:        "https://github.com/o/r/issues/10",
+			CreatedAt:  now,
+			UpdatedAt:  now,
+		},
 	}
 	gql.Author.Login = "alice"
 	gql.Labels.Nodes = []platformgithub.GraphQLLabel{
@@ -1259,11 +1269,13 @@ func TestAdaptIssueNilFields(t *testing.T) {
 	assert := assert.New(t)
 
 	gql := platformgithub.GraphQLIssue{
-		Number:    1,
-		Title:     "minimal",
-		State:     "OPEN",
-		CreatedAt: time.Now(),
-		UpdatedAt: time.Now(),
+		GraphQLIssueFields: platformgithub.GraphQLIssueFields{
+			Number:    1,
+			Title:     "minimal",
+			State:     "OPEN",
+			CreatedAt: time.Now(),
+			UpdatedAt: time.Now(),
+		},
 	}
 	// Author empty, no labels, no ClosedAt
 	issue := adaptIssue(&gql)
@@ -1282,11 +1294,13 @@ func TestAdaptIssueAssignees(t *testing.T) {
 	assert := assert.New(t)
 
 	gql := platformgithub.GraphQLIssue{
-		Number:    2,
-		Title:     "Assigned issue",
-		State:     "OPEN",
-		CreatedAt: time.Now(),
-		UpdatedAt: time.Now(),
+		GraphQLIssueFields: platformgithub.GraphQLIssueFields{
+			Number:    2,
+			Title:     "Assigned issue",
+			State:     "OPEN",
+			CreatedAt: time.Now(),
+			UpdatedAt: time.Now(),
+		},
 	}
 	gql.Assignees.Nodes = []platformgithub.GraphQLAssigneeID{
 		{Login: "alice"},
@@ -1306,12 +1320,14 @@ func TestConvertGQLIssue(t *testing.T) {
 
 	now := time.Now()
 	gql := platformgithub.GraphQLIssue{
-		DatabaseId: 1,
-		Number:     5,
-		Title:      "test",
-		State:      "OPEN",
-		CreatedAt:  now,
-		UpdatedAt:  now,
+		GraphQLIssueFields: platformgithub.GraphQLIssueFields{
+			DatabaseId: 1,
+			Number:     5,
+			Title:      "test",
+			State:      "OPEN",
+			CreatedAt:  now,
+			UpdatedAt:  now,
+		},
 	}
 	gql.Author.Login = "user"
 

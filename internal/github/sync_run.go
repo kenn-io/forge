@@ -55,8 +55,7 @@ func (s *Syncer) Syncing() bool {
 	return s != nil && s.running.Load()
 }
 
-// SyncConfigAdditions syncs newly added repositories without requesting
-// a user refresh or queuing a second pass over unchanged repositories.
+// SyncConfigAdditions syncs newly added repositories and queues a pass for bulk listings.
 func (s *Syncer) SyncConfigAdditions(ctx context.Context, previous, resolved []RepoRef) {
 	// Unverified routes are distinct, and verification must retry the read.
 	known := make(map[string]bool, len(previous))
@@ -67,22 +66,36 @@ func (s *Syncer) SyncConfigAdditions(ctx context.Context, previous, resolved []R
 		return known[gitAccessKey(repo)]
 	})
 	if s.AutomaticSyncEnabled() {
-		s.startAddedReads(ctx, added)
+		if skipped := s.startAddedReads(ctx, added); len(skipped) > 0 {
+			s.TriggerRunWithPriority(ctx, skipped)
+		}
 	}
 }
 
-func (s *Syncer) startAddedReads(ctx context.Context, added []RepoRef) {
+func (s *Syncer) startAddedReads(ctx context.Context, added []RepoRef) []RepoRef {
 	s.lifecycleMu.Lock()
 	defer s.lifecycleMu.Unlock()
 	if s.stopped {
-		return
+		return nil
+	}
+	counts := countGitHubRepos(added)
+	var skipped, individual []RepoRef
+	for _, repo := range added {
+		if counts.usesOrgChanges(repo) {
+			skipped = append(skipped, repo)
+		} else {
+			individual = append(individual, repo)
+		}
+	}
+	if len(individual) == 0 {
+		return skipped
 	}
 	ctx, cancel := s.mergeWithRunCtx(ctx)
 	s.wg.Go(func() {
 		defer cancel()
 		var reads errgroup.Group
 		reads.SetLimit(max(int(s.parallelism.Load()), 1))
-		for _, repo := range added {
+		for _, repo := range individual {
 			reads.Go(func() error {
 				if err := s.readAddedRepo(ctx, repo); err != nil {
 					slog.Warn("read added repo failed", "repo", repo.Owner+"/"+repo.Name, "err", err)
@@ -92,6 +105,7 @@ func (s *Syncer) startAddedReads(ctx context.Context, added []RepoRef) {
 		}
 		_ = reads.Wait()
 	})
+	return skipped
 }
 
 // TriggerRunForRepos kicks off a non-blocking ad-hoc sync restricted to the
@@ -864,9 +878,16 @@ func (s *Syncer) runOnceWithSlot(
 		selectRepos(repos, bypassRepos), nil, true,
 	)
 	eligibleBuckets := maps.Clone(cadenceEligibleBuckets)
+	admitted := func(bucket string, repo RepoRef) bool {
+		return cadenceEligibleBuckets[bucket] ||
+			repoMatchesAnyIntent(repo, bypassRepos) && bypassEligibleBuckets[bucket]
+	}
 	var activeRepos []RepoRef
+	var orgErr error
+	var lists [][]orgCandidate
+	var picked int
 	if onlyRepos == nil {
-		repos, activeRepos = s.splitUnchanged(ctx, counts, repos, priorityRepos, bypassRepos, cadenceEligibleBuckets)
+		repos, activeRepos, lists, picked, orgErr = s.splitUnchanged(ctx, counts, repos, priorityRepos, bypassRepos, admitted)
 	}
 	quiet := activeRepos
 	total := len(repos)
@@ -917,16 +938,19 @@ func (s *Syncer) runOnceWithSlot(
 		exhausted:               &sync.Map{},
 		longWait:                &sync.Map{},
 	}
+	if orgErr != nil {
+		lastErr = orgErr.Error()
+		lastErrorCode = syncErrorCodeFor(orgErr)
+	}
+	if len(lists) > 0 {
+		wg.Go(func() { s.listOpenItems(ctx, state, lists) })
+	}
 	for range workers {
 		wg.Go(func() {
 			s.runWorker(ctx, work, state)
 		})
 	}
 
-	admitted := func(bucket string, repo RepoRef) bool {
-		return cadenceEligibleBuckets[bucket] ||
-			repoMatchesAnyIntent(repo, bypassRepos) && bypassEligibleBuckets[bucket]
-	}
 	send := func(item repoWork) bool {
 		select {
 		case work <- item:
@@ -939,7 +963,7 @@ func (s *Syncer) runOnceWithSlot(
 	// A few new repositories all get a worker at once, so only more of them
 	// are listed first.
 	var unlisted []int
-	for i, r := range repos {
+	for i, r := range repos[:len(repos)-picked] {
 		if bucket, err := s.bucketKeyForRepo(r, false); err == nil && admitted(bucket, r) && s.needsInitialClone(ctx, r) {
 			unlisted = append(unlisted, i)
 		}

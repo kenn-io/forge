@@ -133,7 +133,7 @@ func TestOrgChangesSearchWindows(t *testing.T) {
 					return fmt.Sprintf(`{"search":{"issueCount":2,"nodes":[%s,%s]}}`, node(1, now), node(2, now.Add(-time.Minute)))
 				}
 				row := node(1, now)
-				return fmt.Sprintf(`{"search":{"issueCount":1001,"nodes":[%s],"pageInfo":{"hasNextPage":true,"endCursor":"%d"}}}`, strings.Repeat(row+",", 99)+row, page)
+				return fmt.Sprintf(`{"search":{"issueCount":1001,"nodes":[%s],"pageInfo":{"hasNextPage":%t,"endCursor":"%d"}}}`, strings.Repeat(row+",", 99)+row, page%10 != 0, page)
 			})
 			g := NewGraphQLFetcherWithClient(githubv4.NewEnterpriseClient(server.URL, server.Client()), nil)
 			changes, err := g.fetchOrgChanges(t.Context(), "acme", now.Add(-time.Hour))

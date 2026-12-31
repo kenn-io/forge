@@ -47,10 +47,10 @@ func (g *GraphQLFetcher) fetchOrgChanges(ctx context.Context, owner string, sinc
 	var until time.Time
 	for {
 		search := "user:" + owner + " updated:" + window + " sort:updated-desc"
-		count, seen := 0, 0
+		count := 0
 		nodes, err := fetchAllPages(ctx, func(ctx context.Context, cursor *string) ([]orgSearchNode, platformgithub.GraphQLPageInfo, error) {
 			var q struct {
-				Search *struct {
+				Search struct {
 					IssueCount int
 					Nodes      []orgSearchNode
 					PageInfo   platformgithub.GraphQLPageInfo
@@ -59,14 +59,7 @@ func (g *GraphQLFetcher) fetchOrgChanges(ctx context.Context, owner string, sinc
 			if err := g.client.Query(ctx, &q, map[string]any{"query": githubv4.String(search), "cursor": (*githubv4.String)(cursor)}); err != nil {
 				return nil, platformgithub.GraphQLPageInfo{}, err
 			}
-			if q.Search == nil {
-				return nil, platformgithub.GraphQLPageInfo{}, errors.New("missing GitHub search results")
-			}
 			count = max(count, q.Search.IssueCount)
-			seen += len(q.Search.Nodes)
-			if seen >= 1000 {
-				q.Search.PageInfo.HasNextPage = false
-			}
 			return q.Search.Nodes, q.Search.PageInfo, nil
 		})
 		if err != nil {
@@ -77,13 +70,7 @@ func (g *GraphQLFetcher) fetchOrgChanges(ctx context.Context, owner string, sinc
 		}
 		var oldest time.Time
 		for _, node := range nodes {
-			item := node.Issue
-			if item.UpdatedAt.IsZero() {
-				item = node.PullRequest
-			}
-			if item.UpdatedAt.IsZero() || item.Repository.DatabaseID == 0 {
-				return nil, errors.New("incomplete GitHub search result")
-			}
+			item := node.Issue // The decoder fills both fragments.
 			record(item.Repository.DatabaseID, item.UpdatedAt)
 			if oldest.IsZero() || item.UpdatedAt.Before(oldest) {
 				oldest = item.UpdatedAt

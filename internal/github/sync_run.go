@@ -66,7 +66,7 @@ func (s *Syncer) SyncConfigAdditions(ctx context.Context, previous, resolved []R
 	added := slices.DeleteFunc(slices.Clone(resolved), func(repo RepoRef) bool {
 		return known[gitAccessKey(repo)]
 	})
-	if len(added) > 0 && s.AutomaticSyncEnabled() {
+	if s.AutomaticSyncEnabled() {
 		individual := individualAdditions(added)
 		s.startAddedReads(ctx, individual)
 		if len(individual) < len(added) {
@@ -83,7 +83,7 @@ func individualAdditions(added []RepoRef) []RepoRef {
 func (s *Syncer) startAddedReads(ctx context.Context, individual []RepoRef) {
 	s.lifecycleMu.Lock()
 	defer s.lifecycleMu.Unlock()
-	if s.stopped || len(individual) == 0 {
+	if s.stopped {
 		return
 	}
 	ctx, cancel := s.mergeWithRunCtx(ctx)
@@ -1091,7 +1091,6 @@ dispatch:
 			}
 		}
 	}
-
 	if !canceled.Load() && ctx.Err() == nil {
 		reconcileArchived(deferredArchives)
 		s.recordDrainTimeouts(ctx, state, results)

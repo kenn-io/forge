@@ -150,22 +150,6 @@ func (s *Syncer) orgFetcher(ctx context.Context, repo RepoRef) (*GraphQLFetcher,
 	return fetcher, nil
 }
 
-// Only revisit items already open before the listing inserts new ones.
-func (s *Syncer) prepareOpenBatch(ctx context.Context, batch []orgCandidate) (time.Time, error) {
-	at := batch[0].row.CreatedAt
-	for _, c := range batch {
-		if c.row.CreatedAt.Before(at) {
-			at = c.row.CreatedAt
-		}
-		if c.ref.Archived {
-			if _, err := s.archivedWorklist(ctx, c.row.ID); err != nil {
-				return time.Time{}, err
-			}
-		}
-	}
-	return at, nil
-}
-
 func (s *Syncer) listOpenBatch(ctx context.Context, batch []orgCandidate) ([]int64, error) {
 	ids, err := s.searchOpenBatch(ctx, batch)
 	if err != nil || len(ids) > 0 {
@@ -187,10 +171,15 @@ func (s *Syncer) searchOpenBatch(ctx context.Context, batch []orgCandidate) ([]i
 	if err != nil {
 		return nil, err
 	}
-	at, err := s.prepareOpenBatch(ctx, batch)
-	if err != nil {
-		return nil, err
+	// Only revisit items already open before the listing inserts new ones.
+	for _, c := range batch {
+		if c.ref.Archived {
+			if _, err := s.archivedWorklist(ctx, c.row.ID); err != nil {
+				return nil, err
+			}
+		}
 	}
+	at := slices.MinFunc(batch, func(a, b orgCandidate) int { return a.row.CreatedAt.Compare(b.row.CreatedAt) }).row.CreatedAt
 	return s.searchItems(ctx, fetcher, batch, "is:open", 0, at)
 }
 

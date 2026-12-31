@@ -236,9 +236,7 @@ func (s *Syncer) SetReposWithContext(ctx context.Context, repos []RepoRef, retry
 			if !known[repo.Identity()] {
 				if _, err := s.db.ObserveRepository(ctx, platformdb.DBRepoIdentity(refs[i])); err != nil {
 					slog.Warn("record listed repository", "owner", repo.Owner, "name", repo.Name, "err", err)
-					continue
 				}
-				known[repo.Identity()] = true
 			}
 		}
 		seeded, err := s.archiveLifecycle.EnsureConfigured(ctx, refs)

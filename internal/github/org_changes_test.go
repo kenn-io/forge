@@ -568,7 +568,7 @@ func TestOrgChangesByName(t *testing.T) {
 }
 
 func TestOrgChangesPartialChecks(t *testing.T) {
-	for _, mode := range []string{"entry", "no path", "persistent", "differences"} {
+	for _, mode := range []string{"entry", "no path", "persistent"} {
 		t.Run(mode, func(t *testing.T) {
 			var calls [][]string
 			server := orgServer(t, func(req orgRequest) string {
@@ -588,10 +588,8 @@ func TestOrgChangesPartialChecks(t *testing.T) {
 					return repoAnswers(req, nil) + `,"errors":[{"type":"NOT_FOUND","path":["r1"]},{"type":"FORBIDDEN","path":["r2","issues"]}]`
 				case "no path":
 					return repoAnswers(req, nil) + `,"errors":[{"message":"unavailable"}]`
-				case "persistent":
-					return `{}`
 				default:
-					return repoAnswers(req, func(_ int, row map[string]any) { row["isArchived"] = true })
+					return `{}`
 				}
 			})
 			s := orgTestRepos(t, 101, server.URL, &mockClient{})
@@ -605,18 +603,17 @@ func TestOrgChangesPartialChecks(t *testing.T) {
 			switch mode {
 			case "entry":
 				require.Equal(t, []string{"repo000"}, got)
-				require.Len(t, calls, 1)
-				orgRun(t, s)
 				require.Len(t, calls, 3)
-				require.Contains(t, calls[2], "repo001")
-				require.NotContains(t, calls[2], "repo002")
+				orgRun(t, s)
+				require.Len(t, calls, 4)
+				require.Equal(t, []string{"repo001"}, calls[3])
 			case "no path":
 				require.Empty(t, got)
 				require.Len(t, calls, 3)
 				orgRun(t, s)
 				require.Len(t, calls, 4)
 				require.Equal(t, calls[0], calls[3])
-			case "persistent":
+			default:
 				require.Empty(t, got)
 				next := NewSyncer(map[string]Client{"github.com": &mockClient{}}, s.db, nil, s.TrackedRepos(), s.interval, nil, nil)
 				t.Cleanup(next.Stop)
@@ -626,9 +623,6 @@ func TestOrgChangesPartialChecks(t *testing.T) {
 				require.Len(t, calls, 3)
 				require.Equal(t, "repo050", calls[1][0])
 				require.Equal(t, "repo100", calls[2][0])
-			default:
-				require.Len(t, got, 50)
-				require.Len(t, calls, 1)
 			}
 		})
 	}

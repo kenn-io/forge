@@ -276,7 +276,7 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 		budget, _ := s.BudgetForRepo(group[0])
 		var owed map[int64]bool
 		if fetcher != nil && len(unchanged) > 0 {
-			owed, err = s.checkRepos(queryCtx, fetcher, unchanged, at, budget)
+			owed, err = s.checkRepos(queryCtx, fetcher, unchanged, at)
 			if err != nil {
 				runErr = err
 			}
@@ -335,7 +335,7 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 }
 
 // Spread checks over six hours. Keep failed entries due, behind older work.
-func (s *Syncer) checkRepos(ctx context.Context, g *GraphQLFetcher, candidates []orgCandidate, at time.Time, budget *SyncBudget) (map[int64]bool, error) {
+func (s *Syncer) checkRepos(ctx context.Context, g *GraphQLFetcher, candidates []orgCandidate, at time.Time) (map[int64]bool, error) {
 	const batchSize = 50
 	const period = 6 * time.Hour
 	before := at.Add(-12 * time.Hour)
@@ -351,28 +351,21 @@ func (s *Syncer) checkRepos(ctx context.Context, g *GraphQLFetcher, candidates [
 		return nil, err
 	}
 	owed := make(map[int64]bool)
-	for group := range slices.Chunk(due, batchSize*max(1, int(s.parallelism.Load()))) {
-		if ctx.Err() != nil || budget != nil && len(owed) > budget.Spare()/14 {
-			break
-		}
-		var reads errgroup.Group
-		var mu sync.Mutex
-		for batch := range slices.Chunk(group, batchSize) {
-			reads.Go(func() error {
-				checked, changed, failed := s.checkRepoBatch(ctx, g, batch, refs)
-				mu.Lock()
-				for _, id := range changed {
-					owed[id] = true
-				}
-				mu.Unlock()
-				return errors.Join(s.db.MarkReposChecked(ctx, checked, at, nil), s.db.MarkReposChecked(ctx, changed, at.Add(-issueFullReadInterval), &at), s.db.MarkReposChecked(ctx, failed, before, nil))
-			})
-		}
-		if err := reads.Wait(); err != nil {
-			return owed, err
-		}
+	var reads errgroup.Group
+	reads.SetLimit(max(1, int(s.parallelism.Load())))
+	var mu sync.Mutex
+	for batch := range slices.Chunk(due, batchSize) {
+		reads.Go(func() error {
+			checked, changed, failed := s.checkRepoBatch(ctx, g, batch, refs)
+			mu.Lock()
+			for _, id := range changed {
+				owed[id] = true
+			}
+			mu.Unlock()
+			return errors.Join(s.db.MarkReposChecked(ctx, checked, at, nil), s.db.MarkReposChecked(ctx, changed, at.Add(-issueFullReadInterval), &at), s.db.MarkReposChecked(ctx, failed, before, nil))
+		})
 	}
-	return owed, nil
+	return owed, reads.Wait()
 }
 
 type repoCheckCount struct {
@@ -383,8 +376,8 @@ type repoCheckAnswer struct {
 	ID       int64            `json:"databaseId"`
 	Name     string           `json:"nameWithOwner"`
 	Archived bool             `json:"isArchived"`
-	Issues   *repoCheckCount  `json:"issues"`
-	PRs      *repoCheckCount  `json:"pullRequests"`
+	Issues   repoCheckCount   `json:"issues"`
+	PRs      repoCheckCount   `json:"pullRequests"`
 	Release  platform.Release `json:"latestRelease"`
 }
 
@@ -424,14 +417,15 @@ func (s *Syncer) checkRepoBatch(ctx context.Context, g *GraphQLFetcher, batch []
 			failed = append(failed, row.ID)
 		case missing[alias]:
 			changed = append(changed, row.ID)
-		case json.Unmarshal(result.Data[alias], &repo, json.MatchCaseInsensitiveNames(true)) != nil || repo.ID == 0 || repo.Name == "" || repo.Issues == nil || repo.PRs == nil:
+		case json.Unmarshal(result.Data[alias], &repo, json.MatchCaseInsensitiveNames(true)) != nil:
 			failed = append(failed, row.ID)
 		case repo.ID != id || !strings.EqualFold(repo.Name, ref.Owner+"/"+ref.Name) || repo.Archived != ref.Archived ||
 			repo.Issues.Total != row.Issues || repo.PRs.Total != row.PullRequests || !repo.Archived && row.LatestRelease != nil && repo.Release.TagName != *row.LatestRelease:
 			changed = append(changed, row.ID)
 		default:
 			if !repo.Archived && row.LatestRelease == nil && repo.Release.TagName != "" {
-				if err := s.db.SeedRepoRelease(ctx, row.ID, repoReleaseFromPlatform(repo.Release)); err != nil {
+				release := repoReleaseFromPlatform(repo.Release)
+				if err := s.db.UpsertRepoOverview(ctx, row.ID, db.RepoOverview{LatestRelease: &release, Releases: []db.RepoRelease{release}}); err != nil {
 					slog.Warn("save listed release", "repo", repo.Name, "err", err)
 					failed = append(failed, row.ID)
 					continue

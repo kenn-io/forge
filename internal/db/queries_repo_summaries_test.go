@@ -60,8 +60,6 @@ func TestListRepoSummariesIncludesOverviewSnapshot(t *testing.T) {
 	})
 	require.NoError(err)
 
-	// A delayed batch must not replace the full release history.
-	require.NoError(d.SeedRepoRelease(ctx, repoID, RepoRelease{TagName: "v2.7.0", PublishedAt: &previousPublishedAt}))
 	summaries, err := d.ListRepoSummaries(ctx)
 	require.NoError(err)
 	require.Len(summaries, 1)

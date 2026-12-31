@@ -202,11 +202,11 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 			if row.LastSyncStartedAt == nil || row.LastSyncCompletedAt == nil || row.LastSyncCompletedAt.Before(*row.LastSyncStartedAt) {
 				continue
 			}
-			if row.LastSyncError != "" || at.Sub(*row.LastSyncCompletedAt) > dailyRefetchInterval {
+			if row.LastSyncError != "" || at.Sub(*row.LastSyncStartedAt) > dailyRefetchInterval {
 				continue
 			}
-			if row.LastSyncCompletedAt.Before(since) {
-				since = *row.LastSyncCompletedAt
+			if row.LastSyncStartedAt.Before(since) {
+				since = *row.LastSyncStartedAt
 			}
 			candidates = append(candidates, orgCandidate{r, row})
 		}

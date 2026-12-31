@@ -241,7 +241,7 @@ func TestOrgChangesDaily(t *testing.T) {
 		}
 		require.Len(t, seen, 100)
 		time.Sleep(24*time.Hour - 100*s.interval)
-		require.Len(t, read(), 89)
+		require.Len(t, read(), 90)
 		require.Len(t, seen, 101)
 	})
 }
@@ -347,7 +347,7 @@ func TestOrgChangesMovedResult(t *testing.T) {
 				return ""
 			}
 			if nextPass {
-				assert.Contains(t, req.Variables.Query, start.Add(-5*time.Minute).Format(time.RFC3339))
+				assert.Contains(t, req.Variables.Query, start.Add(-7*time.Hour-5*time.Minute).Format(time.RFC3339))
 				return fmt.Sprintf(`{"search":{"issueCount":1,"nodes":[{"updatedAt":%q,"repository":{"databaseId":%d}}]}}`, start.Add(time.Second).Format(time.RFC3339), testRepoID("acme", "repo090"))
 			}
 			more := req.Variables.Cursor == ""
@@ -402,4 +402,47 @@ func TestOrgChangesSameUserDifferentTokens(t *testing.T) {
 	require.NoError(t, err)
 	s.SetGitHubRouters(map[string]*HostRouter{identity.Host: router})
 	require.Equal(t, []string{"repo090"}, orgRun(t, s))
+}
+
+func TestOrgChangesDuringSlowRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now().UTC()
+		opened := start.Add(time.Minute)
+		server := newMemoryServer(t, orgHandler(t, func(req orgRequest) string {
+			if req.Variables.Query == "" {
+				return ""
+			}
+			_, after, _ := strings.Cut(req.Variables.Query, "updated:>=")
+			since, err := time.Parse(time.RFC3339, strings.Fields(after)[0])
+			if !assert.NoError(t, err) || opened.Before(since) {
+				return ""
+			}
+			return fmt.Sprintf(`{"search":{"issueCount":1,"nodes":[{"updatedAt":%q,"repository":{"databaseId":%d}}]}}`, opened.Format(time.RFC3339), testRepoID("acme", "repo000"))
+		}))
+		client := &mockClient{listOpenPRsFn: func(_ context.Context, _, name string) ([]*gh.PullRequest, error) {
+			if name == "repo000" {
+				// The list snapshot predates a PR opened while the response is in flight.
+				time.Sleep(10 * time.Minute)
+			}
+			return nil, nil
+		}}
+		s := orgTestRepos(t, 101, server.URL, client)
+		for _, repo := range s.TrackedRepos() {
+			require.NoError(t, s.syncRepo(t.Context(), repo))
+		}
+		require.Equal(t, []string{"repo000"}, orgRun(t, s))
+	})
+}
+
+func TestOrgChangesDailyAfterManualRefresh(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		server := newMemoryServer(t, orgHandler(t, func(orgRequest) string { return "" }))
+		s := orgTestRepos(t, 101, server.URL, &mockClient{})
+		time.Sleep(14 * time.Hour)
+		require.NoError(t, s.syncRepo(t.Context(), s.TrackedRepos()[0]))
+		require.NotContains(t, orgRun(t, s), "repo100")
+		// The quiet mark is recent, but the last read started 25 hours ago.
+		time.Sleep(4 * time.Hour)
+		require.Contains(t, orgRun(t, s), "repo100")
+	})
 }

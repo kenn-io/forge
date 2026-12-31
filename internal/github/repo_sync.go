@@ -124,7 +124,7 @@ func (s *Syncer) syncRepoResolving(
 		}
 	}
 	initialClone := s.needsInitialClone(ctx, repo)
-	cloneFetchOK := false
+	cloneFetchOK, overviewOK := false, true
 	fetchClone := func() {
 		if err := s.ensureClone(ctx, repo); err != nil {
 			if !isReportedGitAccessFailure(err) {
@@ -164,7 +164,7 @@ func (s *Syncer) syncRepoResolving(
 		fetchClone()
 	}
 	if client, ok := s.optionalGitHubClientFor(repo); ok {
-		s.syncRepoOverview(ctx, client, repo, repoID, cloneFetchOK)
+		overviewOK = s.syncRepoOverview(ctx, client, repo, repoID, cloneFetchOK)
 	} else {
 		s.syncProviderRepoOverview(ctx, repo, repoID, cloneFetchOK)
 	}
@@ -202,10 +202,10 @@ func (s *Syncer) syncRepoResolving(
 	if err := s.db.UpdateRepoSyncCompleted(ctx, repoID, startedAt, syncErrStr); err != nil {
 		slog.Error("mark sync completed", "repo", repo.Owner+"/"+repo.Name, "err", err)
 	}
-	// Keep the API result, but retry the missed fetch even if GitHub reports no changes.
-	if s.clones != nil && !cloneFetchOK {
+	// Retry missing releases or Git activity even if GitHub reports no changes.
+	if !overviewOK || (s.clones != nil && !cloneFetchOK) {
 		if err := s.db.UpdateRepoSyncStarted(ctx, repoID, time.Now().UTC()); err != nil {
-			slog.Warn("mark sync started after failed fetch", "repo", repo.Owner+"/"+repo.Name, "err", err)
+			slog.Warn("mark sync started after incomplete read", "repo", repo.Owner+"/"+repo.Name, "err", err)
 		}
 	}
 

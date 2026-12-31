@@ -107,7 +107,7 @@ func (g *GraphQLFetcher) fetchOrgChanges(ctx context.Context, owner string, sinc
 			if node.PushedAt == nil {
 				continue
 			}
-			if node.PushedAt.Before(since) {
+			if node.PushedAt.Before(since.Truncate(time.Second)) {
 				page.PageInfo.HasNextPage = false
 				break
 			}
@@ -229,7 +229,7 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 		for _, c := range candidates {
 			// GitHub and the local clock can disagree about which happened first.
 			id, _ := c.ref.Key.ID()
-			if changes[id].After(c.row.LastSyncStartedAt.Add(-time.Minute)) {
+			if !changes[id].Before(c.row.LastSyncStartedAt.Add(-time.Minute).Truncate(time.Second)) {
 				continue
 			}
 			skip[c.ref] = true

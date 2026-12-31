@@ -36,13 +36,11 @@ func (s *Syncer) syncRepoOverview(
 	repo RepoRef,
 	repoID int64,
 	cloneFetchOK bool,
-) {
+) bool {
 	selectedReleases, err := listDisplayReleases(ctx, client, repo, 3)
 	if err != nil {
-		logSyncFailure(ctx, slog.LevelWarn, "list repo releases failed", err,
-			"repo", repo.Owner+"/"+repo.Name,
-		)
-		return
+		logSyncFailure(ctx, slog.LevelWarn, "list repo releases failed", err, "repo", repo.Owner+"/"+repo.Name)
+		return false
 	}
 
 	overview := db.RepoOverview{}
@@ -55,7 +53,7 @@ func (s *Syncer) syncRepoOverview(
 		latest, err := client.GetLatestRelease(ctx, repo.Owner, repo.Name)
 		if err != nil && platformgithub.StatusCode(err) != http.StatusNotFound {
 			logSyncFailure(ctx, slog.LevelWarn, "get latest repo release failed", err, "repo", repo.Owner+"/"+repo.Name)
-			return
+			return false
 		}
 		if latest.GetTagName() != "" {
 			release := repoReleaseFromGitHub(latest)
@@ -68,10 +66,8 @@ func (s *Syncer) syncRepoOverview(
 	if len(selectedReleases) == 0 {
 		tags, err := client.ListTags(ctx, repo.Owner, repo.Name, 3)
 		if err != nil {
-			logSyncFailure(ctx, slog.LevelWarn, "list repo tags failed", err,
-				"repo", repo.Owner+"/"+repo.Name,
-			)
-			return
+			logSyncFailure(ctx, slog.LevelWarn, "list repo tags failed", err, "repo", repo.Owner+"/"+repo.Name)
+			return false
 		}
 		selectedTags = displayTags(tags, 3)
 		for _, tag := range selectedTags {
@@ -101,6 +97,7 @@ func (s *Syncer) syncRepoOverview(
 			"repo", repo.Owner+"/"+repo.Name, "err", err,
 		)
 	}
+	return true
 }
 
 func (s *Syncer) syncProviderRepoOverview(

@@ -290,6 +290,33 @@ func TestOrgChangesArchivedLast(t *testing.T) {
 	require.True(t, archived.Load())
 }
 
+func TestOrgChangesOverviewRetry(t *testing.T) {
+	server := orgServer(t, func(orgRequest) string { return "" })
+	client := &mockClient{listReleasesErr: errors.New("release read failed")}
+	s := orgTestRepos(t, 101, server.URL, client)
+	repo := s.TrackedRepos()[90]
+	require.NoError(t, s.syncRepo(t.Context(), repo))
+	client.listReleasesErr = nil
+	require.Equal(t, []string{repo.Name}, orgRun(t, s))
+	require.Empty(t, orgRun(t, s))
+}
+
+func TestOrgChangesBoundarySecond(t *testing.T) {
+	at := time.Now().UTC().Truncate(time.Second).Add(-time.Minute + 500*time.Millisecond)
+	server := orgServer(t, func(req orgRequest) string {
+		if req.Variables.Query != "" {
+			return fmt.Sprintf(`{"search":{"issueCount":1,"nodes":[{"updatedAt":%q,"repository":{"databaseId":%d}}]}}`, at.Add(-time.Minute).Format(time.RFC3339), testRepoID("acme", "repo000"))
+		}
+		return fmt.Sprintf(`{"repositoryOwner":{"repositories":{"nodes":[{"databaseId":%d,"pushedAt":%q}]}}}`, testRepoID("acme", "repo001"), at.Add(-5*time.Minute).Format(time.RFC3339))
+	})
+	s := orgTestRepos(t, 101, server.URL, &mockClient{})
+	ctx := t.Context()
+	_, err := s.db.WriteDB().ExecContext(ctx, "UPDATE forge_repos SET last_sync_completed_at=?", at)
+	require.NoError(t, err)
+	require.NoError(t, s.db.UpdateRepoSyncStarted(ctx, s.TrackedRepos()[0].RepoID, at))
+	require.ElementsMatch(t, []string{"repo000", "repo001"}, orgRun(t, s))
+}
+
 func TestOrgChangesGitAccessRetry(t *testing.T) {
 	server := orgServer(t, func(orgRequest) string { return "" })
 	s := orgTestRepos(t, 101, server.URL, &mockClient{})

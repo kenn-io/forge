@@ -90,17 +90,17 @@ func (s *Syncer) loadClosedItems(ctx context.Context) bool {
 }
 
 func (s *Syncer) searchClosedRange(ctx context.Context, b *closedBatch, oldest time.Time) error {
-	since, through := b.since, b.through
-	for {
-		limit := 0
-		if through.Sub(since) > 24*time.Hour {
+	for since, through := b.since, b.through; ; {
+		span, limit := through.Sub(since), 1000
+		if span > 24*time.Hour {
 			limit = 500
+		} else if span <= time.Second {
+			limit = 0
 		}
 		filter := "is:closed closed:" + since.Format(time.RFC3339) + ".." + through.Format(time.RFC3339)
 		ids, err := s.searchItems(ctx, b.fetcher, b.repos, filter, limit, time.Time{})
 		if count, ok := errors.AsType[tooManyItemsError](err); ok {
-			span := max(24*time.Hour, through.Sub(since)/time.Duration(count)*time.Duration(limit)).Truncate(time.Second)
-			since = through.Add(-span)
+			since = through.Add(-max(time.Second, min(span/2, span/time.Duration(count)*time.Duration(limit))).Truncate(time.Second))
 			continue
 		}
 		if err != nil {

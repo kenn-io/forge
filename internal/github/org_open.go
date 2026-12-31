@@ -31,26 +31,29 @@ type orgOpenNode struct {
 	} `graphql:"... on PullRequest"`
 }
 
+type orgOpenSearch struct {
+	Search struct {
+		IssueCount int
+		Nodes      []orgOpenNode
+		PageInfo   platformgithub.GraphQLPageInfo
+	} `graphql:"search(query:$query,type:ISSUE,first:50,after:$cursor)"`
+}
+
 func (g *GraphQLFetcher) fetchOpenItems(ctx context.Context, owner string, names []string) ([]orgOpenNode, error) {
 	ctx = tokenauth.WithGitHubOwner(ctx, owner)
-	prefix := "repo:" + owner + "/"
-	base := prefix + strings.Join(names, " "+prefix) + " is:open sort:created-desc"
+	base := "repo:" + owner + "/" + strings.Join(names, " repo:"+owner+"/") + " is:open sort:created-desc"
 	search := base
 	var until time.Time
+	var cursor *string
 	var items []orgOpenNode
 	seen := make(map[string]bool)
 	for {
-		var q struct {
-			Search struct {
-				IssueCount int
-				Nodes      []orgOpenNode
-			} `graphql:"search(query:$query,type:ISSUE,first:50)"`
-		}
-		if err := g.client.Query(ctx, &q, map[string]any{"query": githubv4.String(search)}); err != nil {
+		var q orgOpenSearch
+		if err := g.client.Query(ctx, &q, map[string]any{"query": githubv4.String(search), "cursor": (*githubv4.String)(cursor)}); err != nil {
 			return nil, err
 		}
 		page := q.Search
-		if len(page.Nodes) < min(page.IssueCount, 50) {
+		if (cursor == nil || page.PageInfo.HasNextPage) && len(page.Nodes) < min(page.IssueCount, 50) {
 			return nil, fmt.Errorf("GitHub returned %d of %d open items", len(page.Nodes), page.IssueCount)
 		}
 		for _, n := range page.Nodes {
@@ -63,16 +66,21 @@ func (g *GraphQLFetcher) fetchOpenItems(ctx context.Context, owner string, names
 				seen[n.Issue.ID] = true
 			}
 		}
-		if page.IssueCount <= 50 {
+		if page.IssueCount <= 50 || cursor != nil && !page.PageInfo.HasNextPage {
 			return items, nil
 		}
 		// Repeat the boundary second so closing an earlier item cannot shift the next page.
+		// A full page within one second cannot move that boundary, so follow its cursor.
 		oldest := page.Nodes[len(page.Nodes)-1].Issue.CreatedAt
-		if oldest.IsZero() || !until.IsZero() && !oldest.Before(until) {
+		switch {
+		case !oldest.IsZero() && (until.IsZero() || oldest.Before(until)):
+			until, cursor = oldest, nil
+			search = base + " created:<=" + until.UTC().Format(time.RFC3339)
+		case page.PageInfo.HasNextPage && (cursor == nil || *cursor != page.PageInfo.EndCursor):
+			cursor = &page.PageInfo.EndCursor
+		default:
 			return nil, errors.New("GitHub search window did not advance")
 		}
-		until = oldest
-		search = base + " created:<=" + until.UTC().Format(time.RFC3339)
 	}
 }
 

@@ -446,3 +446,29 @@ func TestOrgOpenCommentBeforeRetry(t *testing.T) {
 	orgRun(t, s)
 	require.Contains(t, orgRun(t, s), "repo090")
 }
+
+func TestOrgOpenTiedCreationTimes(t *testing.T) {
+	at := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Second)
+	var items []string
+	for i := range 51 {
+		items = append(items, openNode("Issue", "repo090", i+1, at))
+	}
+	server := orgServer(t, func(req orgRequest) string {
+		if !strings.Contains(req.Variables.Query, "repo:acme/repo090 ") {
+			return ""
+		}
+		if !strings.Contains(req.Query, "pageInfo") {
+			return fmt.Sprintf(`{"search":{"issueCount":51,"nodes":[%s]}}`, strings.Join(items[:50], ","))
+		}
+		if req.Variables.Cursor == "after50" {
+			return fmt.Sprintf(`{"search":{"issueCount":51,"nodes":[%s],"pageInfo":{"hasNextPage":false}}}`, items[50])
+		}
+		return fmt.Sprintf(`{"search":{"issueCount":51,"nodes":[%s],"pageInfo":{"hasNextPage":true,"endCursor":"after50"}}}`, strings.Join(items[:50], ","))
+	})
+	s := newOrgRepos(t, 101, server.URL, &mockClient{})
+	orgRun(t, s)
+	require.Empty(t, s.Status().LastError)
+	numbers, err := s.db.GetPreviouslyOpenIssueNumbers(t.Context(), s.TrackedRepos()[90].RepoID, nil)
+	require.NoError(t, err)
+	require.Len(t, numbers, 51)
+}

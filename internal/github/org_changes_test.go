@@ -48,6 +48,7 @@ func orgTestRepos(t *testing.T, n int, serverURL string, client Client) *Syncer 
 }
 
 type orgRequest struct {
+	Query     string
 	Variables struct{ Query, Owner, Cursor string }
 }
 

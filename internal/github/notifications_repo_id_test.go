@@ -17,7 +17,7 @@ import (
 )
 
 func TestNotificationRepositoryIdentity(t *testing.T) {
-	for _, scenario := range []string{"unchanged", "reused", "renamed", "hourly rename", "recreated", "pulls 404"} {
+	for _, scenario := range []string{"unchanged", "reused", "renamed", "hourly rename", "hourly replacement", "recreated", "pulls 404"} {
 		t.Run(scenario, func(t *testing.T) {
 			require := require.New(t)
 			assert := assert.New(t)
@@ -29,12 +29,12 @@ func TestNotificationRepositoryIdentity(t *testing.T) {
 			require.NoError(err)
 			var byName, byID, inbox, conditional atomic.Int32
 			var publish atomic.Bool
-			name := "widget"
+			name, id := "widget", 42
 			if scenario == "renamed" || scenario == "hourly rename" {
 				name = "gadget"
 			}
-			id := 42
-			if scenario == "reused" || scenario == "recreated" {
+			recreated := scenario == "recreated" || scenario == "hourly replacement"
+			if scenario == "reused" || recreated {
 				id = 43
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -54,7 +54,7 @@ func TestNotificationRepositoryIdentity(t *testing.T) {
 				case "/api/v3/repositories/42", "/api/v3/repos/acme/widget", "/api/v3/repos/acme/gadget":
 					if r.URL.Path == "/api/v3/repositories/42" {
 						byID.Add(1)
-						if scenario == "recreated" {
+						if recreated {
 							http.NotFound(w, r)
 							return
 						}
@@ -101,18 +101,22 @@ func TestNotificationRepositoryIdentity(t *testing.T) {
 				assert.Equal(want, *rows[0].RepoID)
 			}
 			s, budget := newSyncer()
-			if scenario == "hourly rename" {
+			switch scenario {
+			case "hourly rename":
 				s.interval = 2 * time.Hour
 				markFullPassDue()
-				err := s.SyncNotifications(ctx)
+				require.ErrorContains(s.SyncNotifications(ctx), "retry required")
 				require.Equal("gadget", s.TrackedRepos()[0].Name)
-				require.ErrorContains(err, "retry required")
-				assert.Equal(int32(1), byID.Load())
-				assert.Zero(byName.Load())
+				assert.Equal(int32(1), byName.Load())
+				assert.Zero(byID.Load())
 				return
-			}
-			if scenario == "renamed" {
+			case "renamed":
 				require.NoError(s.SyncNotifications(ctx))
+			case "hourly replacement":
+				s.interval = 24 * time.Hour
+			case "recreated", "pulls 404":
+				require.ErrorContains(s.syncRepo(ctx, repo), "404")
+				require.Equal(int32(1), byID.Load())
 			}
 			publish.Store(true)
 			switch scenario {
@@ -144,9 +148,7 @@ func TestNotificationRepositoryIdentity(t *testing.T) {
 				require.NoError(s.SyncNotifications(ctx))
 				assert.Zero(conditional.Load())
 				checkStored(repoID)
-			case "recreated":
-				require.ErrorContains(s.syncRepo(ctx, repo), "404")
-				require.Equal(int32(1), byID.Load())
+			case "recreated", "hourly replacement":
 				fullPass(s)
 				assert.Equal(int32(1), byName.Load())
 				tracked := s.TrackedRepos()
@@ -155,8 +157,6 @@ func TestNotificationRepositoryIdentity(t *testing.T) {
 				assert.NotEqual(repoID, tracked[0].RepoID)
 				checkStored(tracked[0].RepoID)
 			case "pulls 404":
-				require.ErrorContains(s.syncRepo(ctx, repo), "404")
-				require.Equal(int32(1), byID.Load())
 				// The provider checks the route when classifying the pull request 404.
 				byName.Store(0)
 				fullPass(s)

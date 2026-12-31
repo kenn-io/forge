@@ -163,7 +163,7 @@ func (s *Syncer) SyncNotifications(ctx context.Context) error {
 		}
 		if dbRepo != nil {
 			trackedRepo.RepoID = dbRepo.ID
-			if !repo.Key.IsZero() && repo.Key == dbRepo.Key && !s.needsRepoRecheck(repo) {
+			if s.interval <= notificationFullSyncInterval && !repo.Key.IsZero() && repo.Key == dbRepo.Key && !s.needsRepoRecheck(repo) {
 				trackedRepo.Key = repo.Key
 			}
 		}
@@ -649,8 +649,6 @@ func (s *Syncer) persistNotificationPage(
 	return nil
 }
 
-// Regular polling discovers renames unless it runs less often than
-// a full notification scan. In that case, check the route by ID here.
 func (s *Syncer) prepareNotificationRepo(
 	ctx context.Context,
 	kind platform.Kind,
@@ -658,7 +656,7 @@ func (s *Syncer) prepareNotificationRepo(
 	client notificationClient,
 	repo RepoRef,
 ) (*notificationRepoTarget, error) {
-	if !repo.Key.IsZero() && s.interval <= notificationFullSyncInterval {
+	if !repo.Key.IsZero() {
 		return &notificationRepoTarget{repo: repo, identity: platformdb.DBRepoIdentity(platformRepoRef(repo))}, nil
 	}
 	if err := s.ensureNotificationIdentityBudget(repo, client); err != nil {

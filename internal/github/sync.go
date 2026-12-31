@@ -68,6 +68,7 @@ type Syncer struct {
 	rateLimitSnapshotRefresh map[string]time.Time
 	repos                    []RepoRef
 	reposMu                  sync.Mutex
+	reposByIdentity          map[platform.RepositoryIdentity]RepoRef
 	mergedActorCursorMu      sync.Mutex
 	mergedActorCursors       map[int64]mergedActorSweepState
 	archivedItems            sync.Map // repository ID -> archivedItems until unarchived

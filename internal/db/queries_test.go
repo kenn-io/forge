@@ -7223,7 +7223,7 @@ func TestClosedItemsCoverage(t *testing.T) {
 	require.Equal(t, id, rows[0].ID)
 	require.False(t, rows[0].Synced)
 	extend := func(from, to time.Time) {
-		require.NoError(t, d.ExtendClosedItems(ctx, []int64{id}, oldest, from, to))
+		require.NoError(t, d.ExtendClosedItems(ctx, map[int64]string{id: "acme/one"}, oldest, from, to))
 	}
 	extend(oldest.AddDate(-1, 0, 0), oldest.Add(-time.Hour))
 	extend(refresh, now)
@@ -7234,4 +7234,38 @@ func TestClosedItemsCoverage(t *testing.T) {
 	require.True(t, rows[0].Through.Equal(now))
 	extend(oldest, refresh)
 	require.Empty(t, due())
+}
+
+func TestClosedItemsOrder(t *testing.T) {
+	d := openTestDB(t)
+	ctx := t.Context()
+	id := insertTestRepo(t, d, "acme", "widget")
+	now := baseTime()
+	for i, age := range []int{7, 250} {
+		closed := now.AddDate(0, 0, -age)
+		activity := closed
+		if i == 1 {
+			activity = now
+		}
+		_, err := d.UpsertIssue(ctx, &Issue{RepoID: id, PlatformID: int64(i + 1), Number: i + 1, State: "closed", CreatedAt: now.AddDate(-1, 0, 0), UpdatedAt: activity, LastActivityAt: activity, ClosedAt: &closed})
+		require.NoError(t, err)
+		mr := &MergeRequest{RepoID: id, PlatformID: int64(i + 3), Number: i + 3, State: "closed", CreatedAt: now.AddDate(-1, 0, 0), UpdatedAt: activity, LastActivityAt: activity, ClosedAt: &closed}
+		if i == 0 {
+			mr.State = "merged"
+			mr.MergedAt = &closed
+			mr.ClosedAt = nil
+		}
+		_, err = d.UpsertMergeRequest(ctx, mr)
+		require.NoError(t, err)
+	}
+	for offset := range 2 {
+		issues, err := d.ListIssues(ctx, ListIssuesOpts{AllowedRepoIDs: []int64{id}, State: "closed", Limit: 1, Offset: offset})
+		require.NoError(t, err)
+		require.Len(t, issues, 1)
+		require.Equal(t, offset+1, issues[0].Number)
+		prs, err := d.ListMergeRequests(ctx, ListMergeRequestsOpts{AllowedRepoIDs: []int64{id}, State: "closed", Limit: 1, Offset: offset})
+		require.NoError(t, err)
+		require.Len(t, prs, 1)
+		require.Equal(t, offset+3, prs[0].Number)
+	}
 }

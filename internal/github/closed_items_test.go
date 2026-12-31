@@ -47,7 +47,7 @@ func closedRange(t *testing.T, req orgRequest) (time.Time, time.Time) {
 func TestClosedItemsNewestFirst(t *testing.T) {
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Second)
-	recent := now.AddDate(0, 0, -7)
+	recent := now.AddDate(0, 0, -7).Add(12 * time.Hour)
 	older := now.AddDate(0, -10, 0)
 	expired := now.AddDate(0, -13, 0)
 	var nodes []string
@@ -59,7 +59,7 @@ func TestClosedItemsNewestFirst(t *testing.T) {
 		require.True(t, from.After(expired))
 		if !recent.Before(from) && !recent.After(to) {
 			if to.Sub(from) > 24*time.Hour {
-				return `{"search":{"issueCount":502}}`
+				return fmt.Sprintf(`{"search":{"issueCount":%d}}`, int(to.Sub(from)/time.Hour)*500)
 			}
 			start, _ := strconv.Atoi(req.Variables.Cursor)
 			end := min(start+50, len(nodes))
@@ -146,7 +146,7 @@ func TestClosedItemsCatchUp(t *testing.T) {
 	server := newMemoryServer(t, orgHandler(t, func(req orgRequest) string {
 		from, to := closedRange(t, req)
 		if to.Sub(from) > 48*time.Hour {
-			return `{"search":{"issueCount":501}}`
+			return `{"search":{"issueCount":1250}}`
 		}
 		ranges = append(ranges, [2]time.Time{from, to})
 		if to.Equal(now) {
@@ -159,7 +159,7 @@ func TestClosedItemsCatchUp(t *testing.T) {
 	closedQuota(s, now, "host")
 	oldest := now.AddDate(-1, 0, 0)
 	for i, at := range []time.Time{start, now.Add(-6 * time.Hour)} {
-		require.NoError(t, s.db.ExtendClosedItems(ctx, []int64{s.repos[i].RepoID}, oldest, oldest, at))
+		require.NoError(t, s.db.ExtendClosedItems(ctx, map[int64]string{s.repos[i].RepoID: "acme/" + s.repos[i].Name}, oldest, oldest, at))
 	}
 	require.True(t, s.loadClosedItems(ctx))
 	due, err := s.db.DueClosedItems(ctx, oldest, now)
@@ -170,6 +170,7 @@ func TestClosedItemsCatchUp(t *testing.T) {
 	require.False(t, s.loadClosedItems(ctx))
 	require.Len(t, ranges, 2)
 	require.Equal(t, start.Add(-time.Hour), ranges[0][0])
+	require.Equal(t, 73*time.Hour*500/1250, ranges[0][1].Sub(ranges[0][0]))
 	require.Equal(t, ranges[0][1].Add(-time.Hour), ranges[1][0])
 	mr, err := s.db.GetMergeRequest(ctx, "github", "github.com", "acme", "repo000", 2)
 	require.NoError(t, err)
@@ -216,6 +217,8 @@ func TestClosedItemsIncomplete(t *testing.T) {
 			}))
 			s := orgTestRepos(t, 2, server.URL, &mockClient{})
 			s.repos[1].Owner = "other"
+			_, renameErr := s.db.ObserveRepository(t.Context(), db.RepoIdentity{Platform: "github", PlatformHost: "github.com", Key: s.repos[1].Key, Owner: "other", Name: s.repos[1].Name})
+			require.NoError(t, renameErr)
 			s.SetClock(func() time.Time { return now })
 			closedQuota(s, now, "host")
 			ctx := t.Context()
@@ -293,4 +296,34 @@ func TestClosedItemsWaitForFirstSync(t *testing.T) {
 	empty, err := s.db.EmptyUnreadRepos(t.Context())
 	require.NoError(t, err)
 	require.True(t, empty[s.repos[0].RepoID])
+}
+
+func TestClosedItemsRename(t *testing.T) {
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Second)
+	server := newMemoryServer(t, orgHandler(t, func(req orgRequest) string {
+		if strings.Contains(req.Variables.Query, "repo:acme/renamed ") {
+			return fmt.Sprintf(`{"search":{"issueCount":1,"nodes":[%s]}}`, closedNode("Issue", 1, now.AddDate(0, 0, -7)))
+		}
+		return ""
+	}))
+	s := orgTestRepos(t, 1, server.URL, &mockClient{})
+	s.SetClock(func() time.Time { return now })
+	closedQuota(s, now, "host")
+	require.True(t, s.loadClosedItems(ctx))
+	require.False(t, s.loadClosedItems(ctx))
+	refs := s.TrackedRepos()
+	renamed := db.GitHubRepoIdentity("github.com", "acme", "renamed")
+	renamed.Key = refs[0].Key
+	_, err := s.db.ObserveRepository(ctx, renamed)
+	require.NoError(t, err)
+	// An old search can finish between catalog observation and tracked publication.
+	require.True(t, s.loadClosedItems(ctx))
+	refs[0].Name = "renamed"
+	s.SetRepos(refs)
+	require.True(t, s.loadClosedItems(ctx))
+	issue, err := s.db.GetIssueByRepoIDAndNumber(ctx, refs[0].RepoID, 1)
+	require.NoError(t, err)
+	require.NotNil(t, issue)
+	require.False(t, s.loadClosedItems(ctx))
 }

@@ -39,7 +39,11 @@ type orgOpenSearch struct {
 	} `graphql:"search(query:$query,type:ISSUE,first:50,after:$cursor)"`
 }
 
-var errTooManyItems = errors.New("GitHub search exceeds batch limit")
+type errTooManyItems int
+
+func (e errTooManyItems) Error() string {
+	return fmt.Sprintf("GitHub search exceeds batch limit: %d items", e)
+}
 
 func (g *GraphQLFetcher) fetchItems(ctx context.Context, owner string, names []string, filter string, limit int) ([]orgOpenNode, error) {
 	ctx = tokenauth.WithGitHubOwner(ctx, owner)
@@ -59,7 +63,7 @@ func (g *GraphQLFetcher) fetchItems(ctx context.Context, owner string, names []s
 		if expected < 0 {
 			expected = page.IssueCount
 			if limit > 0 && expected > limit {
-				return nil, errTooManyItems
+				return nil, errTooManyItems(expected)
 			}
 		}
 		if (cursor == nil || page.PageInfo.HasNextPage) && len(page.Nodes) < min(page.IssueCount, 50) {

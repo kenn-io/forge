@@ -1044,7 +1044,7 @@ dispatch:
 		// repository left to observe it.
 		s.revokeExhaustedBuckets(ctx, eligibleBuckets, state, activeRepos)
 		s.revokeExhaustedBuckets(ctx, drainEligibleBuckets, state, activeRepos)
-		failedDetails = s.drainDetailQueue(ctx, drainEligibleBuckets, activeRepos, s.retryGit(ctx, quiet)...)
+		failedDetails = s.drainDetailQueue(ctx, drainEligibleBuckets, activeRepos, quiet...)
 	}
 
 	if !canceled.Load() && ctx.Err() == nil {

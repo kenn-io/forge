@@ -140,11 +140,17 @@ func TestOrgChangesSearchWindows(t *testing.T) {
 					return fmt.Sprintf(`{"repositoryOwner":{"repositories":{"nodes":[{"databaseId":4,"pushedAt":%q},{"databaseId":5,"pushedAt":%q}],"pageInfo":{"hasNextPage":true}}}}`, now.Format(time.RFC3339), now.Add(-2*time.Hour).Format(time.RFC3339))
 				}
 				page := pages.Add(1)
+				boundary := now.Add(-time.Minute)
 				if strings.Contains(req.Variables.Query, "..") && !stuck {
-					return fmt.Sprintf(`{"search":{"issueCount":2,"nodes":[%s,%s]}}`, node(1, now), node(2, now.Add(-time.Minute)))
+					assert.Contains(t, req.Variables.Query, ".."+boundary.Format(time.RFC3339)+" sort:")
+					return fmt.Sprintf(`{"search":{"issueCount":2,"nodes":[%s,%s]}}`, node(1, boundary), node(2, boundary))
 				}
 				row := node(1, now)
-				return fmt.Sprintf(`{"search":{"issueCount":1001,"nodes":[%s],"pageInfo":{"hasNextPage":%t,"endCursor":"%d"}}}`, strings.Repeat(row+",", 99)+row, page%10 != 0, page)
+				last := row
+				if page == 10 && !stuck {
+					last = node(1, boundary)
+				}
+				return fmt.Sprintf(`{"search":{"issueCount":1001,"nodes":[%s],"pageInfo":{"hasNextPage":%t,"endCursor":"%d"}}}`, strings.Repeat(row+",", 99)+last, page%10 != 0, page)
 			})
 			g := NewGraphQLFetcherWithClient(githubv4.NewEnterpriseClient(server.URL, server.Client()), nil)
 			changes, err := g.fetchOrgChanges(t.Context(), "acme", now.Add(-time.Hour))
@@ -286,17 +292,35 @@ func TestOrgChangesStoreRetry(t *testing.T) {
 	s := orgTestRepos(t, 101, server.URL, client)
 	s.clones = gitclone.New(t.TempDir(), nil)
 	t.Cleanup(s.clones.Wait)
-	repo := s.TrackedRepos()[90]
+	repos := s.TrackedRepos()[90:92]
 	_, err := s.db.WriteDB().ExecContext(ctx, "CREATE TRIGGER reject_write BEFORE INSERT ON forge_branch_tips BEGIN SELECT RAISE(ABORT, 'reject write'); END")
 	require.NoError(t, err)
-	require.NoError(t, s.syncRepo(ctx, repo))
+	for _, repo := range repos {
+		require.NoError(t, s.syncRepo(ctx, repo))
+	}
 	_, err = s.db.WriteDB().ExecContext(ctx, "DROP TRIGGER reject_write")
 	require.NoError(t, err)
-	// The Git retry stores the tip without reading GitHub.
-	require.Empty(t, orgRun(t, s))
-	tip, err := s.db.GetBranchTip(ctx, repo.RepoID, "main")
-	require.NoError(t, err)
-	require.NotNil(t, tip)
+	// Both retries must enter the worker pool before either finishes.
+	var arrived atomic.Int32
+	release := make(chan struct{})
+	get := client.getRepositoryFn
+	client.getRepositoryFn = func(ctx context.Context, owner, name string) (*gh.Repository, error) {
+		if arrived.Add(1) == 2 {
+			close(release)
+		}
+		select {
+		case <-release:
+		case <-time.After(5 * time.Second):
+			t.Error("Git retries ran serially")
+		}
+		return get(ctx, owner, name)
+	}
+	require.ElementsMatch(t, []string{repos[0].Name, repos[1].Name}, orgRun(t, s))
+	for _, repo := range repos {
+		tip, err := s.db.GetBranchTip(ctx, repo.RepoID, "main")
+		require.NoError(t, err)
+		require.NotNil(t, tip)
+	}
 }
 
 func TestOrgChangesRepoRetry(t *testing.T) {
@@ -376,6 +400,8 @@ func TestOrgChangesPushRetry(t *testing.T) {
 	f := setupSyncBranchActivityFixture(t, "main")
 	t.Cleanup(f.Syncer.Stop)
 	syncActivityCommitAndPush(t, f.Work, "first", "first", "first", "main")
+	syncActivityGitRun(t, f.Work, "tag", "v1.0.0")
+	syncActivityGitRun(t, f.Work, "push", "origin", "--tags")
 	now := time.Now().UTC().Truncate(time.Second)
 	var pushed atomic.Bool
 	server := orgServer(t, func(req orgRequest) string {
@@ -384,13 +410,13 @@ func TestOrgChangesPushRetry(t *testing.T) {
 		}
 		return ""
 	})
-	var reads atomic.Int32
 	client := &mockClient{getRepositoryFn: func(_ context.Context, owner, name string) (*gh.Repository, error) {
-		reads.Add(1)
 		return &gh.Repository{ID: new(testRepoID(owner, name)), Owner: &gh.User{Login: &owner}, Name: &name, CloneURL: &f.Remote, DefaultBranch: new("main")}, nil
 	}}
+	client.listTags = []*gh.RepositoryTag{{Name: new("v1.0.0")}}
 	s := orgTestRepos(t, 101, server.URL, client)
 	s.clones = gitclone.New(t.TempDir(), nil)
+	t.Cleanup(s.clones.Wait)
 	repo := s.TrackedRepos()[90]
 	ctx := t.Context()
 	require.NoError(t, s.syncRepo(ctx, repo))
@@ -401,16 +427,25 @@ func TestOrgChangesPushRetry(t *testing.T) {
 	require.NoError(t, os.Rename(f.Remote, f.Remote+".offline"))
 	require.Equal(t, []string{repo.Name}, orgRun(t, s))
 	pushed.Store(false)
-	reads.Store(0)
-	orgRun(t, s)
-	assert.Zero(t, reads.Load(), "still offline")
+	assert.Equal(t, []string{repo.Name}, orgRun(t, s), "retry through the repository workers")
 	require.NoError(t, os.Rename(f.Remote+".offline", f.Remote))
 	orgRun(t, s)
-	assert.Zero(t, reads.Load(), "recovered")
 	tip, err := s.db.GetBranchTip(ctx, repo.RepoID, "main")
 	require.NoError(t, err)
 	require.NotNil(t, tip)
 	require.Equal(t, sha, tip.TipSHA)
+	summaries, err := s.db.ListRepoSummaries(ctx)
+	require.NoError(t, err)
+	for _, summary := range summaries {
+		if summary.Repo.ID == repo.RepoID {
+			require.NotNil(t, summary.Overview.CommitsSinceRelease)
+			require.Equal(t, 1, *summary.Overview.CommitsSinceRelease)
+			require.Len(t, summary.Overview.CommitTimeline, 1)
+			require.Equal(t, sha, summary.Overview.CommitTimeline[0].SHA)
+			return
+		}
+	}
+	t.Fatal("missing repository summary")
 }
 
 // While the second page loads, an edit can move an unseen row onto page one.

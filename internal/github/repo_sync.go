@@ -97,6 +97,7 @@ func (s *Syncer) syncRepoResolving(
 		s.recordAbortedRepoSync(ctx, repo, repoID, err)
 		return err
 	}
+	s.clearRepoRecheck(repo)
 
 	if err := s.db.UpdateRepoSyncStarted(ctx, repoID, time.Now().UTC()); err != nil {
 		return fmt.Errorf("mark sync started for %s/%s: %w", repo.Owner, repo.Name, err)
@@ -277,7 +278,6 @@ func (s *Syncer) reconcileRepoForDirectSync(
 		return resolvedRef, repoID, nil
 	}
 	if err := s.updateRepoSettingsFromProvider(ctx, repoID, *providerRepo); err != nil {
-		s.recordRepoSync(resolvedRef, err)
 		return RepoRef{}, 0, fmt.Errorf(
 			"persist repository settings for %s/%s: %w",
 			resolvedRef.Owner, resolvedRef.Name, err,

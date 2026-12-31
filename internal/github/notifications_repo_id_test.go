@@ -18,7 +18,7 @@ import (
 )
 
 func TestNotificationRepositoryIdentity(t *testing.T) {
-	for _, scenario := range []string{"unchanged", "reused", "renamed", "recreated", "pulls 404", "settings failure"} {
+	for _, scenario := range []string{"unchanged", "reused", "renamed", "recreated", "pulls 404", "settings failure", "settings repaired before pulls 404"} {
 		t.Run(scenario, func(t *testing.T) {
 			require := require.New(t)
 			assert := assert.New(t)
@@ -64,7 +64,7 @@ func TestNotificationRepositoryIdentity(t *testing.T) {
 					}
 					_, _ = fmt.Fprintf(w, `{"id":%d,"name":%q,"owner":{"login":"acme"},"archived":false,"allow_squash_merge":true,"allow_merge_commit":false,"allow_rebase_merge":false}`, id, name)
 				case "/api/v3/repos/acme/widget/pulls":
-					if scenario == "pulls 404" {
+					if scenario == "pulls 404" || scenario == "settings repaired before pulls 404" {
 						http.NotFound(w, r)
 						return
 					}
@@ -151,14 +151,23 @@ func TestNotificationRepositoryIdentity(t *testing.T) {
 				assert.Zero(byName.Load())
 				assert.Equal(int32(1), byID.Load())
 				checkStored(repoID)
-			case "settings failure":
+			case "settings failure", "settings repaired before pulls 404":
 				_, err := database.WriteDB().ExecContext(ctx, `CREATE TRIGGER reject_settings BEFORE UPDATE OF allow_squash_merge ON forge_repos
      BEGIN SELECT RAISE(ABORT, 'reject settings'); END`)
 				require.NoError(err)
 				require.ErrorContains(s.syncRepo(ctx, repo), "reject settings")
-				s.recordRepoSync(repo, errors.New("connection reset"))
 				_, err = database.WriteDB().ExecContext(ctx, "DROP TRIGGER reject_settings")
 				require.NoError(err)
+				if scenario == "settings repaired before pulls 404" {
+					require.ErrorContains(s.syncRepo(ctx, repo), "404")
+					require.Equal(int32(2), byID.Load())
+					byName.Store(0)
+					fullPass(s)
+					assert.Zero(byName.Load())
+					checkStored(repoID)
+					return
+				}
+				s.recordRepoSync(repo, errors.New("connection reset"))
 				fullPass(s)
 				assert.Equal(int32(1), byName.Load())
 				stored, err := database.GetRepoByIdentity(ctx, identity)

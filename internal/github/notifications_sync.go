@@ -674,7 +674,6 @@ func (s *Syncer) prepareNotificationRepo(
 	repo = resolved
 	if providerRepo != nil {
 		if err := s.updateRepoSettingsFromProvider(ctx, observedRepoID, *providerRepo); err != nil {
-			s.recordRepoSync(repo, err)
 			return nil, fmt.Errorf(
 				"persist repository settings before notification sync of %s/%s on %s: %w",
 				repo.Owner, repo.Name, host, err,

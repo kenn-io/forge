@@ -156,6 +156,19 @@ func (s *Server) WriteCredentialGateForRepo(repo db.Repo) operationapi.WriteCred
 			)
 		}
 	}
+	if s.syncer != nil {
+		provider, err := s.syncer.Registry().Provider(httpapi.ProviderKind(repo), httpapi.ProviderHost(repo))
+		if checker, ok := provider.(platform.WriteLoginChecker); err == nil && ok {
+			return s.operationapi.CachedWriteCredentialGate(
+				"login\x00"+httpapi.ProviderHost(repo),
+				func() operationapi.WriteCredentialGate {
+					ctx, cancel := context.WithTimeout(s.streamCtx, operationapi.WriteCredentialProbeTimeout)
+					defer cancel()
+					return operationapi.WriteLoginGate(s.streamCtx, httpapi.ProviderHost(repo), checker.CheckWriteLogin(ctx))
+				},
+			)
+		}
+	}
 	if s.tokenSources == nil {
 		return operationapi.WriteCredentialGate{}
 	}

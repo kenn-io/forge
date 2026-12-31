@@ -1,8 +1,8 @@
 // Package tangled reads repositories, pull requests, and issues from Tangled
 // through its public API, an AT Protocol XRPC service.
 //
-// Every read is anonymous. Writes need an AT Protocol session, which this
-// package does not have, so it advertises no mutation capability.
+// Every read is anonymous. Writes need an AT Protocol session, which belongs
+// to Tangled's own CLI, so this package writes through that.
 package tangled
 
 import (
@@ -35,11 +35,18 @@ var (
 	_ platform.MergeRequestReader = (*Client)(nil)
 	_ platform.IssueReader        = (*Client)(nil)
 	_ platform.LabelReader        = (*Client)(nil)
+
+	_ platform.WriteLoginChecker          = (*Client)(nil)
+	_ platform.CommentMutator             = (*Client)(nil)
+	_ platform.StateMutator               = (*Client)(nil)
+	_ platform.MergeRequestContentMutator = (*Client)(nil)
+	_ platform.IssueContentMutator        = (*Client)(nil)
 )
 
 type Client struct {
 	http *http.Client
 	rate platform.RateObserver
+	cli  CLI
 
 	mu    sync.Mutex
 	repos map[string]repoMemory
@@ -53,16 +60,20 @@ type repoMemory struct {
 	patches map[int]patchState
 }
 
-func NewClient(host string, transport http.RoundTripper, rate platform.RateObserver) (*Client, error) {
+func NewClient(host string, transport http.RoundTripper, rate platform.RateObserver, cli CLI) (*Client, error) {
 	if host != platform.DefaultTangledHost {
 		return nil, &platform.Error{Code: platform.ErrCodeInvalidArgument, Provider: platform.KindTangled, Field: "platform_host", Err: fmt.Errorf("tangled requires %s", platform.DefaultTangledHost)}
 	}
 	if transport == nil {
 		return nil, &platform.Error{Code: platform.ErrCodeInvalidArgument, Provider: platform.KindTangled, Field: "transport"}
 	}
+	if cli == nil {
+		return nil, &platform.Error{Code: platform.ErrCodeInvalidArgument, Provider: platform.KindTangled, Field: "cli"}
+	}
 	return &Client{
 		http:  &http.Client{Timeout: 30 * time.Second, Transport: transport},
 		rate:  rate,
+		cli:   cli,
 		repos: make(map[string]repoMemory),
 	}, nil
 }
@@ -74,6 +85,7 @@ func (*Client) Capabilities() platform.Capabilities {
 	return platform.Capabilities{
 		ReadRepositories: true, ReadMergeRequests: true, ReadIssues: true,
 		ReadComments: true, ReadLabels: true,
+		CommentMutation: true, StateMutation: true,
 	}
 }
 

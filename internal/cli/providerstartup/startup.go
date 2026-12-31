@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/forge/internal/github"
 	"go.kenn.io/forge/internal/server/syncevents"
 	"go.kenn.io/forge/internal/stacks"
+	"go.kenn.io/forge/internal/tangledcli"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/internal/tracing"
 	"go.kenn.io/forge/platform"
@@ -447,7 +448,7 @@ func DefaultFactories() map[string]providerFactory {
 			return providerFactoryOutput{provider: client}, err
 		},
 		string(platform.KindTangled): func(_ context.Context, input providerFactoryInput) (providerFactoryOutput, error) {
-			client, err := tangled.NewClient(input.host, github.WrapSyncBudgetTransport(tracing.HTTPTransport(nil), input.budget), input.rateObserver())
+			client, err := tangled.NewClient(input.host, github.WrapSyncBudgetTransport(tracing.HTTPTransport(nil), input.budget), input.rateObserver(), tangledcli.Run)
 			if err != nil {
 				return providerFactoryOutput{}, err
 			}

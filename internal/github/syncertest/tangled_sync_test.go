@@ -1,6 +1,7 @@
 package syncertest
 
 import (
+	"context"
 	"encoding/json/v2"
 	"io"
 	"net/http"
@@ -17,6 +18,11 @@ import (
 	"go.kenn.io/forge/platform"
 	"go.kenn.io/forge/platform/tangled"
 )
+
+// noCLI is a machine without the tangled CLI. Sync never writes.
+func noCLI(context.Context, string, ...string) ([]byte, error) {
+	return nil, tangled.ErrCLINotInstalled
+}
 
 // tangledTicketAPI serves one repository with one pull request whose state
 // the test changes between syncs.
@@ -153,7 +159,7 @@ func TestTangledSyncFollowsACloseAndAReopen(t *testing.T) {
 	ctx := t.Context()
 	d := openTestDB(t)
 	api := &tangledTicketAPI{state: "open"}
-	provider, err := tangled.NewClient(platform.DefaultTangledHost, api, nil)
+	provider, err := tangled.NewClient(platform.DefaultTangledHost, api, nil, noCLI)
 	require.NoError(err)
 	registry, err := platform.NewRegistry(provider)
 	require.NoError(err)
@@ -221,7 +227,7 @@ func TestTangledListSyncFetchesASubmittedHeadForItsDiff(t *testing.T) {
 	require.NoError(err)
 	gitfixture.Run(t, cloneDir, "config", "url."+work.Remote+".insteadOf", "https://tangled.org/owner.example/widgets")
 
-	provider, err := tangled.NewClient(platform.DefaultTangledHost, &tangledTicketAPI{state: "open", head: head, base: base}, nil)
+	provider, err := tangled.NewClient(platform.DefaultTangledHost, &tangledTicketAPI{state: "open", head: head, base: base}, nil, noCLI)
 	require.NoError(err)
 	registry, err := platform.NewRegistry(provider)
 	require.NoError(err)
@@ -250,7 +256,7 @@ func TestTangledSyncKeepsAStoredHeadWhenItsPatchIsLost(t *testing.T) {
 	api := &tangledTicketAPI{state: "open", head: strings.Repeat("a", 40)}
 	// Each sync starts a new client, as a restart does, so nothing is remembered.
 	syncAfterRestart := func() (string, string, string) {
-		provider, err := tangled.NewClient(platform.DefaultTangledHost, api, nil)
+		provider, err := tangled.NewClient(platform.DefaultTangledHost, api, nil, noCLI)
 		require.NoError(err)
 		registry, err := platform.NewRegistry(provider)
 		require.NoError(err)
@@ -291,7 +297,7 @@ func TestTangledSyncFollowsAPullRequestWhoseNewestPatchWasDeleted(t *testing.T) 
 	}
 	first, second := strings.Repeat("a", 40), strings.Repeat("c", 40)
 	api := &tangledTicketAPI{state: "open", head: second, patchedAt: "2026-01-03T00:00:00Z"}
-	provider, err := tangled.NewClient(platform.DefaultTangledHost, api, nil)
+	provider, err := tangled.NewClient(platform.DefaultTangledHost, api, nil, noCLI)
 	require.NoError(err)
 	registry, err := platform.NewRegistry(provider)
 	require.NoError(err)
@@ -319,7 +325,7 @@ func TestTangledListSyncLeavesIssueTimelinesToTheDetailQueue(t *testing.T) {
 		Owner: "owner.example", Name: "widgets", RepoPath: "owner.example/widgets", Key: key,
 	}
 	api := &tangledTicketAPI{state: "closed", issues: 5}
-	provider, err := tangled.NewClient(platform.DefaultTangledHost, api, nil)
+	provider, err := tangled.NewClient(platform.DefaultTangledHost, api, nil, noCLI)
 	require.NoError(err)
 	registry, err := platform.NewRegistry(provider)
 	require.NoError(err)
@@ -345,7 +351,7 @@ func TestTangledItemsAreReadOnceMoreAfterTheyClose(t *testing.T) {
 			api := &tangledTicketAPI{
 				state: "open", head: strings.Repeat("a", 40), issues: 1, commentsLost: !readWhileOpen,
 			}
-			provider, err := tangled.NewClient(platform.DefaultTangledHost, api, nil)
+			provider, err := tangled.NewClient(platform.DefaultTangledHost, api, nil, noCLI)
 			require.NoError(err)
 			registry, err := platform.NewRegistry(provider)
 			require.NoError(err)

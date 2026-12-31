@@ -488,6 +488,24 @@ func WriteCredentialProbeGate(stop context.Context, host string, err error) Writ
 	return WriteCredentialGateFromError(host, err)
 }
 
+// WriteLoginGate classifies what a platform.WriteLoginChecker reported.
+func WriteLoginGate(stop context.Context, host string, err error) WriteCredentialGate {
+	if err == nil || stop.Err() != nil {
+		return WriteCredentialProbeGate(stop, host, err)
+	}
+	if missing, ok := errors.AsType[*platform.Error](err); ok && missing.Code == platform.ErrCodeMissingToken {
+		reason := httpapi.ProviderReason(err)
+		if reason == "" {
+			reason = missing.Hint
+		}
+		return WriteCredentialGate{Code: AvailabilityCodeMissingWriteCredential, Reason: reason}
+	}
+	return WriteCredentialGate{
+		Code:   AvailabilityCodeWriteCredentialError,
+		Reason: "Forge couldn't check your login for " + host + ". Try again in a moment.",
+	}
+}
+
 func WriteCredentialGateFromError(host string, err error) WriteCredentialGate {
 	switch {
 	case err == nil:

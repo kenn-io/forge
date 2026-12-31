@@ -509,12 +509,7 @@ func (c *Client) ticketEvents(ctx context.Context, uri string) ([]ticketEvent, s
 	return nil, nil, &platform.Error{Code: platform.ErrCodePageLimit, Provider: platform.KindTangled, PlatformHost: platform.DefaultTangledHost}
 }
 
-func (c *Client) timeline(ctx context.Context, ref platform.RepoRef, number int, pull bool) ([]timelineEvent, error) {
-	repoDID, err := c.repositoryDID(ctx, ref)
-	if err != nil {
-		return nil, err
-	}
-	uri := ticketURI(repoDID, number)
+func (c *Client) comments(ctx context.Context, uri string) ([]timelineEvent, error) {
 	comments, data, err := enrichComplete[comment](ctx, c, "org.tangled.feed.listComments",
 		map[string]any{"subject": uri, "order": "asc"}, accounts("items[].uri", "items[].editor"))
 	if err != nil {
@@ -530,6 +525,19 @@ func (c *Client) timeline(ctx context.Context, ref platform.RepoRef, number int,
 			externalID: row.URI, eventType: "issue_comment", author: data.handle(row.author()),
 			body: row.Body.Text, threadID: threadRoot(row, byURI), createdAt: row.CreatedAt.UTC(),
 		})
+	}
+	return timeline, nil
+}
+
+func (c *Client) timeline(ctx context.Context, ref platform.RepoRef, number int, pull bool) ([]timelineEvent, error) {
+	repoDID, err := c.repositoryDID(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	uri := ticketURI(repoDID, number)
+	timeline, err := c.comments(ctx, uri)
+	if err != nil {
+		return nil, err
 	}
 	events, data, err := c.ticketEvents(ctx, uri)
 	if err != nil {
@@ -554,11 +562,7 @@ func (c *Client) ListMergeRequestEvents(ctx context.Context, ref platform.RepoRe
 			// Sync records the merge from MergedAt and MergedBy.
 			continue
 		}
-		events = append(events, platform.MergeRequestEvent{
-			Repo: ref, PlatformExternalID: event.externalID, MergeRequestNumber: number,
-			EventType: event.eventType, Author: event.author, Summary: event.summary, Body: event.body,
-			MetadataJSON: event.metadata, CreatedAt: event.createdAt, DedupeKey: event.externalID, ThreadID: event.threadID,
-		})
+		events = append(events, event.mergeRequest(ref, number))
 	}
 	return events, nil
 }
@@ -570,16 +574,7 @@ func (c *Client) ListIssueEvents(ctx context.Context, ref platform.RepoRef, numb
 	}
 	events := make([]platform.IssueEvent, 0, len(timeline))
 	for _, event := range timeline {
-		dedupeKey := event.externalID
-		if event.eventType == "closed" {
-			// Sync records a closure under this key when it notices one.
-			dedupeKey = "closed:" + event.createdAt.Format(time.RFC3339Nano)
-		}
-		events = append(events, platform.IssueEvent{
-			Repo: ref, PlatformExternalID: event.externalID, IssueNumber: number,
-			EventType: event.eventType, Author: event.author, Summary: event.summary, Body: event.body,
-			MetadataJSON: event.metadata, CreatedAt: event.createdAt, DedupeKey: dedupeKey, ThreadID: event.threadID,
-		})
+		events = append(events, event.issue(ref, number))
 	}
 	return events, nil
 }

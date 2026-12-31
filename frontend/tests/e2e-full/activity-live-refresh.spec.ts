@@ -680,6 +680,7 @@ test("six background tabs leave room for a seventh pull request and catch up on 
   const setVisibility = (tab: Page, state: DocumentVisibilityState) =>
     tab.evaluate((value) => {
       Object.defineProperty(document, "visibilityState", { configurable: true, value });
+      Object.defineProperty(document, "hidden", { configurable: true, value: value === "hidden" });
       document.dispatchEvent(new Event("visibilitychange"));
     }, state);
   try {

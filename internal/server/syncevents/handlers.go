@@ -15,6 +15,8 @@ import (
 // handlers use. The server package builds it in wireHandlers and shares
 // mutable server fields by pointer.
 type Handlers struct {
+	readerTried           map[string]struct{} // Protected by DetailSyncMu.
+	readerWaiting         map[string]struct{} // Protected by DetailSyncMu.
 	BgCtx                 context.Context
 	Db                    *dbpkg.DB
 	DetailSyncInFlight    *map[string]struct{}

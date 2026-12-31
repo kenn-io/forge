@@ -701,7 +701,7 @@ func (s *Syncer) refreshRelayRefs(ctx context.Context, repo RepoRef) error {
 	if err != nil {
 		return err
 	}
-	if s.clones == nil {
+	if s.clones == nil || s.defersDownload(ctx, repo) {
 		return nil
 	}
 	ctx = withCloneRepositoryIdentity(ctx, repo)

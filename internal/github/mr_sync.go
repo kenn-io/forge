@@ -440,11 +440,21 @@ func (s *Syncer) syncMRForRepoResolved(
 		*resolvedRepoID = repoID
 	}
 	repo = resolvedRef
-	if repo.Archived && !IsArchiveSyncBudgetContext(ctx) && (mode != mrDetailFull || providerAttempted != nil) {
-		slog.Debug("skipping MR detail sync for archived repo",
-			"repo", owner+"/"+name, "number", number,
-		)
-		return nil
+	// Preserve derived fields that provider detail doesn't populate. CI is
+	// refreshed later in this sync path; keeping the previous values here
+	// prevents detail reads from briefly seeing "no CI" during refresh.
+	existing, err := s.db.GetMergeRequestByRepoIDAndNumber(
+		ctx, repoID, number,
+	)
+	if err != nil {
+		return fmt.Errorf("get existing MR #%d: %w", number, err)
+	}
+
+	if repo.Archived && !IsArchiveSyncBudgetContext(ctx) {
+		firstDiff := mode == mrDetailPage && s.clones != nil && downloadsOnUse(repo) && existing != nil && existing.DiffHeadSHA == ""
+		if providerAttempted != nil || (mode != mrDetailFull && !firstDiff) {
+			return nil
+		}
 	}
 	removed, err := s.removedUpstreamForLiveSync(
 		ctx, repoID, db.ArchiveItemTypeMergeRequest, number,
@@ -458,16 +468,6 @@ func (s *Syncer) syncMRForRepoResolved(
 	ctx = withCloneRepositoryIdentity(ctx, repo)
 	defer s.refreshMergeBypassAfterDetailSync(ctx, repo, repoID, number, &retErr)
 	defer s.refreshMergeQueueAfterDetailSync(ctx, repo, repoID, number, &retErr)
-
-	// Preserve derived fields that provider detail doesn't populate. CI is
-	// refreshed later in this sync path; keeping the previous values here
-	// prevents detail reads from briefly seeing "no CI" during refresh.
-	existing, err := s.db.GetMergeRequestByRepoIDAndNumber(
-		ctx, repoID, number,
-	)
-	if err != nil {
-		return fmt.Errorf("get existing MR #%d: %w", number, err)
-	}
 
 	var ghPR *gh.PullRequest
 	var platformMR platform.MergeRequest

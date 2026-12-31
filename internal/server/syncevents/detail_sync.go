@@ -104,6 +104,34 @@ func (s *Handlers) EnqueueDetailSyncOrRerunWithCompletion(
 	return s.enqueueDetailSyncOpts(key, attrs, repo, number, fn, after, true)
 }
 
+// StartDetailSyncOnce lets automatic reads join any sync, but start only one
+// themselves. A page refresh or explicit Retry can always request another.
+func (s *Handlers) StartDetailSyncOnce(key string, attrs []any, repo db.Repo, number int, fn func(context.Context) error) bool {
+	s.DetailSyncMu.Lock()
+	_, running := (*s.DetailSyncInFlight)[key]
+	_, tried := s.readerTried[key]
+	if !running && tried {
+		s.DetailSyncMu.Unlock()
+		return false
+	}
+	if s.readerWaiting == nil {
+		s.readerWaiting = make(map[string]struct{})
+		s.readerTried = make(map[string]struct{})
+	}
+	s.readerWaiting[key] = struct{}{}
+	if running {
+		s.DetailSyncMu.Unlock()
+		return true
+	}
+	s.readerTried[key] = struct{}{}
+	if *s.DetailSyncInFlight == nil {
+		*s.DetailSyncInFlight = make(map[string]struct{})
+	}
+	(*s.DetailSyncInFlight)[key] = struct{}{}
+	s.DetailSyncMu.Unlock()
+	return s.startDetailSyncJob(key, DetailSyncJob{attrs: attrs, repo: repo, number: number, fn: fn})
+}
+
 func (s *Handlers) enqueueDetailSyncOpts(
 	key string,
 	attrs []any,
@@ -151,7 +179,7 @@ func (s *Handlers) startDetailSyncJob(key string, job DetailSyncJob) bool {
 	started := s.RunBackground(func(ctx context.Context) {
 		defer func() {
 			var pending DetailSyncJob
-			var hasPending bool
+			var hasPending, waiting bool
 			s.DetailSyncMu.Lock()
 			if (*s.DetailSyncPending) != nil {
 				pending, hasPending = (*s.DetailSyncPending)[key]
@@ -159,10 +187,16 @@ func (s *Handlers) startDetailSyncJob(key string, job DetailSyncJob) bool {
 			}
 			if !hasPending {
 				delete((*s.DetailSyncInFlight), key)
+				_, waiting = s.readerWaiting[key]
+				delete(s.readerWaiting, key)
 			}
 			s.DetailSyncMu.Unlock()
 			if hasPending {
 				s.startDetailSyncJob(key, pending)
+			} else if waiting {
+				// A failed sync can leave the snapshot unchanged. Wake readers
+				// after removing the key so they can see the final result.
+				s.broadcastDetailChange(job.repo)
 			}
 		}()
 
@@ -198,8 +232,7 @@ func (s *Handlers) startDetailSyncJob(key string, job DetailSyncJob) bool {
 			return
 		}
 		if before != after {
-			event := RepositoryEvent{Provider: job.repo.Platform, PlatformHost: job.repo.PlatformHost, RepoPath: job.repo.RepoPath, Key: job.repo.Key}
-			(*s.Hub).Broadcast(Event{Type: "data_changed", Data: RepositoryChanges{Repositories: []RepositoryEvent{event}}})
+			s.broadcastDetailChange(job.repo)
 			// Broadcast pr_detail_refreshed so open PR views refresh over SSE
 			// without waiting for background poll intervals (broad data_changed
 			// does not refresh an open PR detail). Mutation jobs broadcast it in
@@ -216,6 +249,12 @@ func (s *Handlers) startDetailSyncJob(key string, job DetailSyncJob) bool {
 	s.DetailSyncMu.Lock()
 	delete((*s.DetailSyncInFlight), key)
 	delete((*s.DetailSyncPending), key)
+	delete(s.readerWaiting, key)
 	s.DetailSyncMu.Unlock()
 	return false
+}
+
+func (s *Handlers) broadcastDetailChange(repo db.Repo) {
+	event := RepositoryEvent{Provider: repo.Platform, PlatformHost: repo.PlatformHost, RepoPath: repo.RepoPath, Key: repo.Key}
+	(*s.Hub).Broadcast(Event{Type: "data_changed", Data: RepositoryChanges{Repositories: []RepositoryEvent{event}}})
 }

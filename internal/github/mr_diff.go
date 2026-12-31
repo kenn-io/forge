@@ -21,7 +21,7 @@ func (s *Syncer) syncMRDiff(
 	ghPR *gh.PullRequest, normalized *db.MergeRequest,
 ) error {
 	ctx = withCloneRepositoryIdentity(ctx, repo)
-	if s.clones == nil {
+	if s.clones == nil || s.defersDownload(ctx, repo) {
 		return nil
 	}
 	host := repoHost(repo)

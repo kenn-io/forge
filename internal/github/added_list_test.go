@@ -17,6 +17,7 @@ import (
 	"github.com/shurcooL/githubv4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/activityrelay"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/gitclone"
 	"go.kenn.io/forge/platform"
@@ -154,6 +155,84 @@ func checkAddedIssues(t *testing.T, readded bool) {
 	assert.EqualValues(t, 1, comments.Load())
 }
 
+func TestPatternDownloadsOnlyOnUse(t *testing.T) {
+	f := setupSyncBranchActivityFixture(t, "main")
+	t.Cleanup(f.Syncer.Stop)
+	base := syncActivityCommitAndPush(t, f.Work, "file", "base\n", "base", "main")
+	head := syncActivityCommitAndPush(t, f.Work, "file", "change\n", "change", "topic")
+	pr := buildOpenPRWithSHA(1, time.Now().UTC().Truncate(time.Second), head)
+	pr.Base.SHA = &base
+	var archived atomic.Bool
+	var reads atomic.Int32
+	client := &mockClient{
+		getRepositoryFn: func(_ context.Context, owner, name string) (*gh.Repository, error) {
+			return &gh.Repository{ID: new(testRepoID(owner, name)), Name: &name, Owner: &gh.User{Login: &owner}, CloneURL: &f.Remote, Archived: new(archived.Load() && name != "one"), DefaultBranch: new("main")}, nil
+		},
+		getPullRequestFn: func(context.Context, string, string, int) (*gh.PullRequest, error) { reads.Add(1); return pr, nil },
+		openPRs:          []*gh.PullRequest{pr},
+	}
+	repos := []RepoRef{}
+	for _, name := range []string{"one", "two", "named"} {
+		repos = append(repos, RepoRef{Owner: "owner", Name: name, PlatformHost: "github.com", Key: platform.RepositoryIDKey(testRepoID("owner", name)), CloneURL: f.Remote})
+	}
+	repos[2].ConfiguredRepoPath = "owner/named"
+	clones := gitclone.New(t.TempDir(), nil)
+	t.Cleanup(clones.Wait)
+	s := NewSyncer(map[string]Client{"github.com": client}, f.DB, clones, repos, time.Minute, nil, testBudget(10000))
+	t.Cleanup(s.Stop)
+	var listed atomic.Int32
+	s.SetOnInitialMRList(func() { listed.Add(1) })
+	ctx := t.Context()
+	s.RunOnce(ctx)
+	require.Empty(t, s.Status().LastError)
+	require.EqualValues(t, len(repos), listed.Load())
+	require.NotEmpty(t, s.existingRepoClonePath(ctx, repos[2]))
+	s.runOnce(ctx, true, nil, nil)
+	bg := WithSyncBudget(ctx)
+	s.SetActiveMRWindow(time.Hour)
+	s.SyncWatchedMRs(ctx)
+	visible := WatchedMR{Owner: "owner", Name: "one", Number: 1}
+	require.NoError(t, s.SyncProbedMR(bg, platform.KindGitHub, "github.com", ProbedMR{WatchedMR: visible}))
+	archived.Store(true)
+	repos[1].Archived = true
+	repos[2].Archived = true
+	s.SetRepos(repos)
+	_, archiveErr := s.SyncArchiveItem(WithArchiveSyncBudget(ctx), platformRepoRef(repos[1]), db.ArchiveItemTypeMergeRequest, 1)
+	require.NoError(t, archiveErr)
+	hint := activityrelay.Hint{Provider: "github", Host: "github.com", RepositoryID: testRepoID("owner", "one"), Target: activityrelay.PullRequest, Number: 1}
+	require.NoError(t, s.refreshRelayHint(bg, hint))
+	hint.Target, hint.Number = activityrelay.Repository, 0
+	require.NoError(t, s.refreshRelayHint(bg, hint))
+	hint.Target = activityrelay.RepositoryRefs
+	require.NoError(t, s.refreshRelayHint(bg, hint))
+	for _, repo := range repos[:2] {
+		require.Empty(t, s.existingRepoClonePath(ctx, repo))
+	}
+	row, err := f.DB.GetRepoByIdentity(ctx, verifiedGitHubRepoIdentity("github.com", "owner", "one"))
+	require.NoError(t, err)
+	require.NotNil(t, row)
+	mr, err := f.DB.GetMergeRequestByRepoIDAndNumber(ctx, row.ID, 1)
+	require.NoError(t, err)
+	require.NotNil(t, mr)
+	require.NotNil(t, mr.DetailFetchedAt)
+	require.Empty(t, mr.MergeBaseSHA)
+	require.NoError(t, s.SyncMROnProviderIfChanged(ctx, platform.KindGitHub, "github.com", "owner", "one", 1))
+	mr, err = f.DB.GetMergeRequestByRepoIDAndNumber(ctx, row.ID, 1)
+	require.NoError(t, err)
+	require.Equal(t, base, mr.MergeBaseSHA)
+	tip := syncActivityCommitAndPush(t, f.Work, "file", "next\n", "next", "main")
+	s.runOnce(ctx, true, nil, nil)
+	require.Empty(t, s.existingRepoClonePath(ctx, repos[1]))
+	require.Equal(t, tip, syncActivityGitRun(t, s.existingRepoClonePath(ctx, repos[0]), "rev-parse", "refs/remotes/origin/main"))
+	require.NoError(t, s.SyncMROnProviderIfChanged(ctx, platform.KindGitHub, "github.com", "owner", "two", 1))
+	require.NotEmpty(t, s.existingRepoClonePath(ctx, repos[1]), "opening the archived pull downloads its code")
+	before := reads.Load()
+	for _, name := range []string{"named", "two"} {
+		require.NoError(t, s.SyncMROnProviderIfChanged(ctx, platform.KindGitHub, "github.com", "owner", name, 1))
+		assert.Equal(t, before, reads.Load(), name)
+	}
+}
+
 func TestAddedGitHubRepoGetsMergeBasesOnFollowUp(t *testing.T) {
 	for _, mode := range []string{"downloading", "overlapping pull lists", "restart before download", "follow-up during first read"} {
 		t.Run(mode, func(t *testing.T) { checkAddedMergeBases(t, mode) })
@@ -204,8 +283,8 @@ func checkAddedMergeBases(t *testing.T, mode string) {
 		return nil, notModifiedErr()
 	}
 	repos := []RepoRef{
-		{Owner: "owner", Name: "existing", PlatformHost: "github.example.com", CloneURL: f.Remote},
-		{Owner: "owner", Name: "added", PlatformHost: "github.com", CloneURL: f.Remote},
+		{Owner: "owner", Name: "existing", ConfiguredRepoPath: "owner/existing", PlatformHost: "github.example.com", CloneURL: f.Remote},
+		{Owner: "owner", Name: "added", ConfiguredRepoPath: "owner/added", PlatformHost: "github.com", CloneURL: f.Remote},
 	}
 	routes := &delayedCloneRoutes{started: make(chan struct{}), release: make(chan struct{})}
 	clones := gitclone.New(t.TempDir(), routes)

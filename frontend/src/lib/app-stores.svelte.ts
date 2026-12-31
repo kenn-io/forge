@@ -20,7 +20,7 @@ import { createIssuesStore } from "./stores/issues.svelte.js";
 import { createDetailStore } from "./stores/detail.svelte.js";
 import { createActivityStore } from "./stores/activity.svelte.js";
 import { createSyncStore } from "./stores/sync.svelte.js";
-import { createDiffStore, repositoryDownloadingMessage } from "./stores/diff.svelte.js";
+import { createDiffStore } from "./stores/diff.svelte.js";
 import { createDiffReviewDraftStore } from "./stores/diff-review-draft.svelte.js";
 import { createRepoBrowserStore } from "./stores/repo-browser.svelte.js";
 import { createGroupingStore } from "./stores/grouping.svelte.js";
@@ -319,10 +319,7 @@ export function createAppStores(options: AppStoreOptions): AppStoreComposition {
   }
 
   // A diff that failed mid-clone has no poll of its own.
-  const retryFailedDiff = Effect.sync(() => {
-    if (diffStore.getDiffError() !== null) diffStore.retryDiff();
-    else if (diffStore.getCommitsError() === repositoryDownloadingMessage) diffStore.loadCommits();
-  });
+  const retryFailedDiff = Effect.sync(diffStore.rereadFailedDiff);
 
   function reconcileProviderState() {
     return Effect.all(
@@ -389,7 +386,11 @@ export function createAppStores(options: AppStoreOptions): AppStoreComposition {
       ),
     onWorkspaceStatus: () =>
       settingsStore.getWorkspaceSettings().show_agent_status_in_lists ? refreshVisibleData(false) : Effect.void,
-    onConnectionStateChange: (state) => syncStore.setLiveUpdatesConnected(state === "connected"),
+    onConnectionStateChange: (state) => {
+      syncStore.setLiveUpdatesConnected(state === "connected");
+      // A download can end before the stream opens, and its notice is not replayed.
+      if (state === "connected") diffStore.rereadFailedDiff();
+    },
     onSyncStatus: (status) => Effect.sync(() => syncStore.setSyncStatus(status)),
     onHubConnectionChanged: ({ connected }) =>
       connected ? reconcileProviderStateAfterHubConnection() : Effect.sync(() => syncStore.setProviderAvailable(false)),

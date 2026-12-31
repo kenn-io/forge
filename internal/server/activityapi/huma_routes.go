@@ -614,36 +614,44 @@ func (s *Handlers) EnqueuePRSync(ctx context.Context, input *itemapi.RepoNumberI
 			httpapi.CodePullNotFound, "pull request not found", nil,
 		)
 	}
-	kind := httpapi.ProviderKind(repo.Repo)
-	host := httpapi.ProviderHost(repo.Repo)
-	s.EnqueueDetailSyncOrRerun(
-		prDetailSyncKey(repo, input.Number),
-		[]any{
-			"type", "pr",
-			"provider", string(kind),
-			"platform_host", host,
-			"repo_path", repo.RepoPath,
-			"owner", repo.Owner,
-			"name", repo.Name,
-			"number", input.Number,
-		},
-		repo.Repo, input.Number,
-		func(ctx context.Context) error {
-			removed, err := s.Db.IsArchiveItemRemovedUpstream(
-				ctx, repo.ID, db.ArchiveItemTypeMergeRequest, input.Number,
-			)
-			if err != nil {
-				return fmt.Errorf("check pull request visibility: %w", err)
-			}
-			if removed {
-				return nil
-			}
-			return (*s.Syncer).SyncMROnProviderIfChanged(
-				ctx, kind, host, repo.Owner, repo.Name, input.Number,
-			)
-		},
-	)
+	key, attrs, sync := s.pullSync(repo.Repo, input.Number)
+	s.EnqueueDetailSyncOrRerun(key, attrs, repo.Repo, input.Number, sync)
 	return &itemapi.AcceptedOutput{Status: http.StatusAccepted}, nil
+}
+
+func (s *Handlers) StartPullDownload(_ context.Context, repo db.Repo, number int) bool {
+	if !(*s.Syncer).DownloadsOnUse(repo) {
+		return false
+	}
+	key, attrs, sync := s.pullSync(repo, number)
+	return s.StartDetailSyncOnce(key, attrs, repo, number, sync)
+}
+
+func (s *Handlers) pullSync(repo db.Repo, number int) (string, []any, func(context.Context) error) {
+	kind, host := httpapi.ProviderKind(repo), httpapi.ProviderHost(repo)
+	key := prDetailSyncKey(repo, number)
+	attrs := []any{
+		"type", "pr",
+		"provider", string(kind),
+		"platform_host", host,
+		"repo_path", repo.RepoPath,
+		"owner", repo.Owner,
+		"name", repo.Name,
+		"number", number,
+	}
+	sync := func(ctx context.Context) error {
+		removed, err := s.Db.IsArchiveItemRemovedUpstream(
+			ctx, repo.ID, db.ArchiveItemTypeMergeRequest, number,
+		)
+		if err != nil {
+			return fmt.Errorf("check pull request visibility: %w", err)
+		}
+		if removed {
+			return nil
+		}
+		return (*s.Syncer).SyncMROnProviderIfChanged(ctx, kind, host, repo.Owner, repo.Name, number)
+	}
+	return key, attrs, sync
 }
 
 func (s *Handlers) SyncIssue(ctx context.Context, input *itemapi.SyncIssueInput) (*itemapi.SyncIssueOutput, error) {

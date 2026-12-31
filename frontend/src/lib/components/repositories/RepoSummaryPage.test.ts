@@ -148,6 +148,22 @@ describe("RepoSummaryPage", () => {
     });
   });
 
+  it.each([undefined, 0])("shows release status only with a known commit count (%s)", async (count) => {
+    mockGet.mockResolvedValue({
+      data: [
+        {
+          ...repoSummaryFixture({ provider: "github", platformHost: "github.com", owner: "acme", name: "widgets" }),
+          latest_release: { tag_name: "v1.0.0", name: "", url: "", target_commitish: "main", prerelease: false },
+          commits_since_release: count,
+        },
+      ],
+      error: undefined,
+    });
+    render(RepoSummaryPage);
+    await screen.findAllByText("v1.0.0");
+    expect(screen.queryAllByText("Latest").length > 0).toBe(count === 0);
+  });
+
   it("renders repository summaries from the API", async () => {
     mockGet.mockResolvedValue({
       data: [

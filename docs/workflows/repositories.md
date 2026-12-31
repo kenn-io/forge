@@ -18,6 +18,8 @@ request, issue, activity item, or workspace provides the repository context.
   <figcaption>The source browser keeps the ref, file tree, selected file, and file history in one view.</figcaption>
 </figure>
 
+For GitHub repositories matched by a pattern, Forge downloads the code when you first open a pull request, browse the source, or create a workspace. Forge downloads repositories you add by name during sync.
+
 ## Pick a ref and file
 
 Use the ref picker to switch between branches and tags, and use the path filter

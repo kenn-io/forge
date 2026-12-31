@@ -339,6 +339,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
   let commitsGeneration = 0;
   let activeCommitsLoad: AppExecution<void, ApiProblemError | TransientTransportError> | null = null;
   let workspaceLoadGeneration = 0;
+  let refreshDuringRead = false;
   let currentWorkspaceLoadToken: object | undefined;
   let scope = $state<DiffScope>({ kind: "head" });
   let filePreviewGeneration = $state(0);
@@ -646,6 +647,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
     options: ProviderDiffReadOptions,
   ): void {
     prepareProviderDiffRead(options.loadFiles);
+    refreshDuringRead = false;
     const key = providerDiffReadKey(ref, number, options.loadFiles);
     const request = providerDiffRequest(ref, number, generation, options.loadFiles);
     const program = Effect.gen(function* () {
@@ -680,6 +682,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
         storeError = diffReadErrorMessage(failure);
         diff = null;
         fileList = null;
+        if (refreshDuringRead && storeError === repositoryDownloadingMessage) retryDiff();
       },
     });
   }
@@ -690,7 +693,6 @@ export function createDiffStore(opts: DiffStoreOptions) {
     clearFilePreviewCache();
     loading = true;
     fileListLoading = includeFiles;
-    storeError = null;
   }
 
   function reloadDiffOnly(): void {
@@ -717,11 +719,41 @@ export function createDiffStore(opts: DiffStoreOptions) {
     }
   }
 
+  // The download can finish before the first "still downloading" response arrives.
+  function rereadFailedDiff(): void {
+    refreshDuringRead = true;
+    if (storeError !== null && !loading) retryDiff();
+    else if (commitsError === repositoryDownloadingMessage) loadCommits();
+  }
+
   // Loads the shown diff again after a failed load, with a pull request's file
   // list and a commit list that failed too.
   function retryDiff(): void {
     reloadShownDiff(() => loadDiff(currentOwner, currentName, currentNumber, currentRouteRef()));
     if (commitsError !== null) loadCommits({ force: true });
+  }
+
+  // The Retry button. A read never restarts a failed first download, so a pull
+  // request asks for the sync a page load asks for, then reads again.
+  function retryDiffWithSync(): void {
+    if (!currentNumber) return retryDiff();
+    const generation = ++workspaceLoadGeneration;
+    loading = true;
+    const ref = currentRouteRef();
+    const number = currentNumber;
+    const sync = executeGeneratedApiRequest("POST asynchronous pull request synchronization", (client, signal) =>
+      providerUsesHostRoute(ref)
+        ? client.PullRequestsService.enqueuePrSyncOnHost({ ...providerHostRouteParams(ref), number }, { signal })
+        : client.PullRequestsService.enqueuePrSync({ ...providerRouteParams(ref), number }, { signal }),
+    );
+    const reread = Effect.sync(() => {
+      if (generation === workspaceLoadGeneration) retryDiff();
+    });
+    runtime.runCommand(sync.pipe(Effect.ensuring(reread)), {
+      operation: "retry pull request diff",
+      safeContext: { owner: ref.owner, name: ref.name, number },
+      onFailure: () => {},
+    });
   }
 
   function toggleFileCollapsed(owner: string, name: string, number: number, filePath: string): void {
@@ -1057,6 +1089,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
   }
 
   function resetDiffScopeState(): void {
+    storeError = null;
     scope = { kind: "head" };
     fileCategoryFilter = "all";
     commits = null;
@@ -1100,6 +1133,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
   }
 
   function applyDiffResult(data: DiffResponse): void {
+    storeError = null;
     diff = normalizeDiffResult(data);
     setActiveIfNeeded(getVisibleDiffFiles());
   }
@@ -1222,7 +1256,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
             }
             loading = true;
             fileListLoading = true;
-            storeError = null;
+            if (diff !== null) storeError = null;
           });
           const filesRequest = workspaceHostKey
             ? executeGeneratedDefaultResponse<FilesResponse>(
@@ -1302,6 +1336,7 @@ export function createDiffStore(opts: DiffStoreOptions) {
             break;
           }
           if (preserveAttempt) {
+            storeError = null;
             fileList = normalizeFilesResult(pendingFiles);
             diff = normalizeDiffResult(diffResult.success);
             setActiveIfNeeded(getVisibleDiffFiles());
@@ -1389,7 +1424,6 @@ export function createDiffStore(opts: DiffStoreOptions) {
     diff = null;
     fileList = null;
     loading = true;
-    storeError = null;
 
     const ref = currentRouteRef();
     let settled = false;
@@ -1756,6 +1790,8 @@ export function createDiffStore(opts: DiffStoreOptions) {
     setAllVisibleFilesCollapsed,
     loadDiff,
     retryDiff,
+    rereadFailedDiff,
+    retryDiffWithSync,
     loadCommitDiff,
     loadFilePreview,
     loadFileContextPreviews,

@@ -197,3 +197,116 @@ func TestACPBindRefreshesIdleClock(t *testing.T) {
 	require.Error(t, rejectedService.Bind(ACPMCPBinding{URL: "not-a-url"}, &struct{}{}))
 	assert.True(t, rejected.parkIfIdle(time.Now(), time.Minute), "a failed bind must not postpone idle parking")
 }
+
+// Reloading an idle chat stops its agent even while a browser views it, and
+// the next start loads the same session with its transcript.
+func TestACPReloadRestartsAnIdleChatOnItsSession(t *testing.T) {
+	t.Parallel()
+	manager, info, dir, exits := idleACPChat(t)
+	chat, err := manager.ACP("workspace", info.Key)
+	require.NoError(t, err)
+	_, unsubscribe := chat.Subscribe()
+	t.Cleanup(unsubscribe)
+	require.NoError(t, chat.Command(ACPCommand{Type: "prompt", Text: "remember", ID: "kept"}))
+	require.Eventually(t, func() bool { state := publishedACPState(t, chat); return !state.Busy && len(state.Messages) == 2 }, 5*time.Second, 10*time.Millisecond)
+	pid := agentPID(t, dir)
+
+	require.NoError(t, chat.Command(ACPCommand{Type: "reload"}))
+	unsubscribe()
+	select {
+	case parked := <-exits:
+		assert.Equal(t, SessionStatusParked, parked.Status)
+		assert.True(t, parked.Reloading)
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "the reloaded chat did not park")
+	}
+	require.Eventually(t, func() bool { return !processAlive(pid) }, 5*time.Second, 10*time.Millisecond, "reloading must stop the old agent")
+
+	manager.acpIdleTimeout = 0
+	require.NoError(t, restoreACPChat(manager, info, dir))
+	resumed, err := manager.ACP("workspace", info.Key)
+	require.NoError(t, err)
+	assert.NotEqual(t, pid, agentPID(t, dir))
+	state := publishedACPState(t, resumed)
+	require.Len(t, state.Messages, 2)
+	assert.Equal(t, "kept", state.Messages[0].SubmissionID)
+	sessions, err := os.ReadFile(filepath.Join(dir, "sessions"))
+	require.NoError(t, err)
+	assert.Equal(t, "session/new\nsession/load\n", string(sessions))
+}
+
+// A refused reload leaves the running agent and its chat alone.
+func TestACPReloadRefusesAnAgentWaitingForAnAnswer(t *testing.T) {
+	t.Parallel()
+	manager, info, dir, _ := idleACPChat(t)
+	chat, err := manager.ACP("workspace", info.Key)
+	require.NoError(t, err)
+	_, unsubscribe := chat.Subscribe()
+	t.Cleanup(unsubscribe)
+	require.NoError(t, chat.Command(ACPCommand{Type: "prompt", Text: "permission", ID: "asks"}))
+	require.Eventually(t, func() bool { return len(publishedACPState(t, chat).Permissions) == 1 }, 5*time.Second, 10*time.Millisecond)
+	pid := agentPID(t, dir)
+
+	require.ErrorContains(t, chat.Command(ACPCommand{Type: "reload"}), errACPReloadBusy.Error())
+	state := publishedACPState(t, chat)
+	assert.True(t, state.Connected)
+	assert.Len(t, state.Permissions, 1)
+	assert.True(t, processAlive(pid))
+}
+
+func TestACPParkForReloadRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		use  func(*ACP)
+		want error
+	}{
+		{name: "no session load", use: func(a *ACP) { a.loadSession = false }, want: ErrACPCannotReload},
+		{name: "running turn", use: func(a *ACP) { a.state.Busy = true }, want: errACPReloadBusy},
+		{name: "queued prompt", use: func(a *ACP) { a.state.Queue = []ACPQueuedPrompt{{}} }, want: errACPReloadBusy},
+		{name: "failed save", use: func(a *ACP) { a.recordPath = filepath.Join(filepath.Dir(a.recordPath), "missing", "session.json") }, want: os.ErrNotExist},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			agent := &ACP{
+				state:       ACPState{Connected: true},
+				loadSession: true,
+				recordPath:  filepath.Join(t.TempDir(), "session.json"),
+				subscribers: make(map[chan struct{}]struct{}),
+			}
+			tc.use(agent)
+			require.ErrorIs(t, agent.parkForReload(), tc.want)
+			assert.True(t, agent.state.Connected)
+			assert.False(t, agent.Parked())
+		})
+	}
+}
+
+// Reloading a chat whose agent is not running never swaps its session for an
+// empty one.
+func TestDormantACPReloadNeedsALoadableSession(t *testing.T) {
+	starts := 0
+	chat := newDormantACP(ACPState{}, func() (ACPChat, error) { starts++; return &acpAttachment{}, nil })
+	require.ErrorIs(t, chat.Command(ACPCommand{Type: "reload"}), ErrACPCannotReload)
+	assert.Zero(t, starts)
+	chat.saved.loadSession = true
+	require.NoError(t, chat.Command(ACPCommand{Type: "reload"}))
+	assert.Equal(t, 1, starts)
+}
+
+// A second browser's reload is refused without cancelling the restart the
+// first one was promised.
+func TestACPReloadRefusesAnOverlappingReload(t *testing.T) {
+	t.Parallel()
+	manager, info, _, _ := idleACPChat(t)
+	chat, err := manager.ACP("workspace", info.Key)
+	require.NoError(t, err)
+	_, unsubscribe := chat.Subscribe()
+	t.Cleanup(unsubscribe)
+	attachment := chat.(observedACP).ACPChat.(*acpAttachment)
+	attachment.setReloading(true)
+	// The owner refuses this one, as it does once the first reload parked it.
+	require.NoError(t, chat.Command(ACPCommand{Type: "prompt", Text: "permission", ID: "asks"}))
+	require.Eventually(t, func() bool { return len(publishedACPState(t, chat).Permissions) == 1 }, 5*time.Second, 10*time.Millisecond)
+
+	require.Error(t, chat.Command(ACPCommand{Type: "reload"}))
+	assert.True(t, attachment.Reloading())
+}

@@ -43,6 +43,27 @@ test("the launcher resumes an ACP agent's earlier session in a new chat", async 
     await expect(conversation.getByText("We stopped at the parser tests.")).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath("acp-resumed-chat.png") });
 
+    // Reloading the idle chat replaces its agent process, without a prompt, and
+    // keeps the conversation.
+    const generation = async () => {
+      const runtime = (await (await api.get(`/api/v1/workspaces/${workspace.id}/runtime`)).json()) as {
+        sessions: { key: string; label: string }[];
+      };
+      const key = runtime.sessions.find((session) => session.label === "Resumable chat")?.key;
+      if (!key) return undefined;
+      const response = await api.get(`/api/v1/workspaces/${workspace.id}/runtime/sessions/${key}/chat`);
+      const state = (await response.json()) as { runtimeGeneration?: string; connected?: boolean };
+      return state.connected ? state.runtimeGeneration : undefined;
+    };
+    const before = await generation();
+    expect(before).toBeTruthy();
+    const reload = chat.getByRole("button", { name: "Reload agent", exact: true });
+    await reload.click();
+    await expect.poll(async () => ![undefined, before].includes(await generation()), { timeout: 15_000 }).toBe(true);
+    await expect(reload).toBeEnabled();
+    await expect(conversation.getByText("We stopped at the parser tests.")).toHaveCount(1);
+    await page.screenshot({ path: testInfo.outputPath("acp-reloaded-chat.png") });
+
     // The chat continues the loaded session rather than a new one.
     await chat.getByRole("textbox", { name: "Message agent" }).fill("Pick up from there");
     await chat.getByRole("button", { name: "Send", exact: true }).click();

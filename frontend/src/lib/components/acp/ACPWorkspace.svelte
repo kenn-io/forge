@@ -14,6 +14,7 @@
   import CornerDownLeft from "@lucide/svelte/icons/corner-down-left";
   import X from "@lucide/svelte/icons/x";
   import ListPlus from "@lucide/svelte/icons/list-plus";
+  import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import ChatOptionMenu from "./ChatOptionMenu.svelte";
   import ChatSessionOptions from "./ChatSessionOptions.svelte";
   import { Button, Card, overlayScrollbars, Spinner, Tooltip, isComposingKey } from "@kenn-io/kit-ui";
@@ -102,6 +103,9 @@
   let follow = $state(true);
   let settingsOpen = $state(false);
   let settingPending = $state(false);
+  // The running agent was asked to reload. The host restarts it, and the chat
+  // reconnects to the new one.
+  let reloading = $state(false);
   let textarea = $state<HTMLTextAreaElement | null>(null);
   let section = $state<HTMLElement | null>(null);
   let caret = $state(0);
@@ -121,7 +125,10 @@
   // A chat whose agent is not running takes input too: the host starts the
   // agent for the first command that needs it.
   const accepting = $derived(
-    (!!chatState?.connected || !!chatState?.dormant) && !chatState?.externalReadOnly && !chatState?.agentNoRestart,
+    (!!chatState?.connected || !!chatState?.dormant) &&
+      !chatState?.externalReadOnly &&
+      !chatState?.agentNoRestart &&
+      !reloading,
   );
   const commandMatches = $derived(
     slash && !commandMenuDismissed && !disabled && accepting ? matchCommands(commands, slash.query) : [],
@@ -139,6 +146,16 @@
     ) ?? [],
   );
   const optionsDisabled = $derived(!connected || !accepting || !!chatState?.configuring || settingPending || disabled);
+  // A reload mounts the chat again, which keeps the draft but nothing else unsent.
+  const reloadDisabled = $derived(
+    optionsDisabled ||
+      images.length > 0 ||
+      outbox.length > 0 ||
+      editing.length > 0 ||
+      !!chatState?.starting ||
+      !!chatState?.permissions.length ||
+      elicitations.length > 0,
+  );
   let resyncPending = false;
   let historyLoading = $state(false);
   // Transcript index of the first loaded message; earlier pages load on demand.
@@ -179,6 +196,7 @@
   );
   const running = $derived(!!chatState?.busy || !!chatState?.steering);
   const stopping = $derived(!!chatState?.stopping);
+  const working = $derived(running || stopping || !!chatState?.background || !!chatState?.agentTurn);
   const steeringSupported = $derived(!!chatState?.steeringSupported);
   const busyMode = $derived<PromptMode>(steeringSupported ? "steer" : "queue");
   const queue = $derived(chatState?.queue ?? []);
@@ -247,6 +265,7 @@
     if (chatState?.dormant && chatState.externalAwaitingInput) return { text: "Needs your answer in the terminal" };
     if (chatState?.dormant)
       return running ? { text: "Replying…", spinner: true, hidden: true } : { text: "", hidden: true };
+    if (reloading) return { text: "Reloading agent…" };
     if (!chatState?.connected) return { text: "Agent disconnected" };
     if (stopping) return { text: "Stopping…" };
     if (chatState.permissions.length || elicitations.length) return { text: "Needs your answer" };
@@ -338,11 +357,13 @@
           }
           error = message;
           if (failed?.command === "config") settingPending = false;
+          if (failed?.command === "reload") reloading = false;
         },
         onConnection: (value) => {
           connected = value;
           if (value) {
             resyncPending = true;
+            reloading = false;
             // A new socket starts without details; open tool calls ask again.
             detailsRequested.clear();
           }
@@ -615,6 +636,12 @@
   function configure(id: string, value: string) {
     error = "";
     settingPending = connection?.send({ type: "config", id, value }) ?? false;
+  }
+  function reloadAgent() {
+    error = "";
+    const sent = connection?.send({ type: "reload" }) ?? false;
+    // A chat with no running agent shows it starting instead.
+    reloading = sent && !chatState?.dormant;
   }
   function syncCaret() {
     caret = textarea?.selectionStart ?? draft.length;
@@ -1165,6 +1192,20 @@
                 onclick={() => (settingsOpen = !settingsOpen)}
               >
                 <Settings size={14} />
+              </button>
+            {/if}
+            <!-- Hidden while the agent works: it cannot reload then, and the turn
+               controls need the room on a phone. -->
+            {#if !working}
+              <button
+                type="button"
+                class="tb-chip"
+                aria-label="Reload agent"
+                title="Reload agent"
+                disabled={reloadDisabled}
+                onclick={reloadAgent}
+              >
+                <RefreshCw size={14} aria-hidden="true" />
               </button>
             {/if}
           </div>

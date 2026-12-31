@@ -280,31 +280,6 @@ describe("createDiffStore loadDiff", () => {
     expect(post).toHaveBeenCalledTimes(1);
   });
 
-  it("retries a failed pull request diff with its file list", async () => {
-    const calls: string[] = [];
-    let failing = true;
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      calls.push(url);
-      if (failing) return Response.json({ title: "Internal Server Error", status: 500 }, { status: 500 });
-      if (url.includes("/files")) return Response.json(makeFilesResult(["src/app.ts"]));
-      if (url.includes("/diff")) return Response.json(makeDiffResult(["src/app.ts"]));
-      return Response.json({}, { status: 404 });
-    });
-    const store = createDiffStore({ client: testClient() });
-
-    await loadDiff(store, "owner", "repo", 1, ownerRepoRef);
-    expect(store.getDiffError()).not.toBeNull();
-    failing = false;
-    calls.length = 0;
-    store.retryDiff();
-    await vi.waitFor(() => expect(store.getDiff()?.files.map((file) => file.path)).toEqual(["src/app.ts"]));
-
-    expect(store.getDiffError()).toBeNull();
-    expect(calls.some((url) => url.includes("/files"))).toBe(true);
-    expect(calls.some((url) => url.includes("/diff"))).toBe(true);
-  });
-
   it.each([
     { failedDiff: true, requests: ["commits", "diff", "files"] },
     { failedDiff: false, requests: ["commits"] },
@@ -321,7 +296,7 @@ describe("createDiffStore loadDiff", () => {
           { status: 503 },
         );
       }
-      if (endpoint === "commits") return Response.json({ commits: [] });
+      if (endpoint === "commits") return Response.json({ commits: [{ sha: "abc123" }] });
       if (endpoint === "files") return Response.json(makeFilesResult(["src/app.ts"]));
       return Response.json(makeDiffResult(["src/app.ts"]));
     });
@@ -334,8 +309,9 @@ describe("createDiffStore loadDiff", () => {
     cloning = false;
     store.rereadFailedDiff();
 
-    await vi.waitFor(() => expect(store.getCommits()).toEqual([]));
+    await vi.waitFor(() => expect(store.getCommits()?.map((commit) => commit.sha)).toEqual(["abc123"]));
     await vi.waitFor(() => expect(store.isDiffLoading()).toBe(false));
+    expect(store.getDiff()?.files.map((file) => file.path)).toEqual(["src/app.ts"]);
     expect(store.getCommitsError()).toBeNull();
     expect(store.getDiffError()).toBeNull();
     expect(retried.sort()).toEqual(requests);

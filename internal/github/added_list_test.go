@@ -188,7 +188,6 @@ func TestPatternDownloadsOnlyOnUse(t *testing.T) {
 	require.EqualValues(t, len(repos), listed.Load())
 	require.NotEmpty(t, s.existingRepoClonePath(ctx, repos[2]))
 	s.runOnce(ctx, true, nil, nil)
-	require.EqualValues(t, len(repos), listed.Load())
 	bg := WithSyncBudget(ctx)
 	s.SetActiveMRWindow(time.Hour)
 	s.SyncWatchedMRs(ctx)

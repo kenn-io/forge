@@ -23,10 +23,7 @@ it.each(["pull request", "commit"])("keeps the failure message and Retry in plac
   let release = () => {};
   const hold = () => (held = new Promise((resolve) => (release = resolve)));
   const runtime = makeTestAppRuntime({
-    POST: vi.fn(async () => {
-      await held;
-      return { data: undefined, response: new Response(null, { status: 202 }) };
-    }),
+    POST: vi.fn(async () => ({ data: undefined, response: new Response(null, { status: 202 }) })),
     GET: vi.fn(async () => {
       await held;
       return answer();

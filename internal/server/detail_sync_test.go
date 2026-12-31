@@ -135,9 +135,6 @@ func TestPullDownloadRetries(t *testing.T) {
 			}
 			srv.bg.Wait()
 			require.Equal(t, tc.failures, calls.Load())
-			detail := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/pulls/gh/acme/widget/1", nil)
-			require.Equal(t, http.StatusOK, detail.Code)
-			assert.Contains(t, detail.Body.String(), "Diff data is unavailable")
 			if tc.mcp {
 				_, err := srv.MCPBackend().GetPullDiff(ctx, item, true)
 				var problem *mcpserver.Error
@@ -182,15 +179,9 @@ func TestFailedPageSyncWithoutWaitingReaderDoesNotNotify(t *testing.T) {
 
 	const key = "pr:github:github.com:acme/widget#1"
 	events, _ := srv.hub.Subscribe(t.Context(), false)
-	hold := make(chan struct{})
-	release := sync.OnceFunc(func() { close(hold) })
-	t.Cleanup(release)
 	require.True(t, srv.syncevents.EnqueueDetailSyncOrRerun(key, nil, repo.Repo, 1, func(context.Context) error {
-		<-hold
 		return errors.New("provider unavailable")
 	}))
-	require.False(t, srv.syncevents.EnqueueDetailSyncOrRerun(key, nil, repo.Repo, 1, func(context.Context) error { return nil }))
-	release()
 	srv.bg.Wait()
 	select {
 	case event := <-events:

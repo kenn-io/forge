@@ -960,7 +960,10 @@ func (s *Syncer) runOnceWithSlot(
 	// A few new repositories all get a worker at once, so only more of them
 	// are listed first.
 	var unlisted []int
-	for i, r := range repos[:len(repos)-picked] {
+	for i, r := range repos {
+		if i >= total-picked {
+			break
+		}
 		if bucket, err := s.bucketKeyForRepo(r, false); err == nil && admitted(bucket, r) && s.needsInitialClone(ctx, r) {
 			unlisted = append(unlisted, i)
 		}

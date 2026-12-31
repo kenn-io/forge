@@ -337,3 +337,14 @@ func TestDailyCoverageIncludesNeverFetchedItemsWithLimitedCapacity(t *testing.T)
 	}
 	assert.Equal(t, []int{1, 2, 3}, checked)
 }
+
+func TestBuildQueueChangedBeforeFirstReads(t *testing.T) {
+	t.Parallel()
+	queue := BuildQueue([]QueueItem{
+		{Number: 1, IsOpen: true, UpdatedAt: testNow.Add(-72 * time.Hour)},
+		{Number: 2, IsOpen: true, UpdatedAt: testNow.Add(-time.Hour)},
+		{Number: 3, IsOpen: true, UpdatedAt: testNow, DetailFetchedAt: new(testNow.Add(-time.Hour))},
+	}, testNow)
+	require.Len(t, queue, 3)
+	assert.Equal(t, []int{3, 2, 1}, []int{queue[0].Number, queue[1].Number, queue[2].Number})
+}

@@ -242,7 +242,8 @@ func TestDetailDrainHydratesRecentNeverFetchedBeforeActiveWork(t *testing.T) {
 	require.NoError(err)
 	now := time.Now().UTC().Truncate(time.Second)
 	fetched := now.Add(-2 * time.Hour)
-	prs := []*gh.PullRequest{buildOpenPR(1, now), buildOpenPR(2, now.Add(-time.Hour))}
+	// The first PR is due a refresh but unchanged; a change would go first.
+	prs := []*gh.PullRequest{buildOpenPR(1, now.Add(-3*time.Hour)), buildOpenPR(2, now.Add(-time.Hour))}
 	for i, pr := range prs {
 		stored, err := NormalizePR(repoID, pr)
 		require.NoError(err)

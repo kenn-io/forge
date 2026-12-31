@@ -38,6 +38,7 @@ type QueueItem struct {
 	IsOpen              bool
 	LargeRepo           bool
 	dailyDue            bool
+	waitingSince        time.Time // orders daily reads oldest-first; zero orders by score
 	nodeID              string
 }
 
@@ -51,25 +52,10 @@ func (qi QueueItem) WorstCaseCost() int {
 func (qi QueueItem) Compare(other QueueItem) int {
 	// Once an item reaches the daily deadline, oldest checks go first.
 	// The separate watched/webhook paths still keep foreground work fast.
-	if qi.dailyDue != other.dailyDue {
-		if qi.dailyDue {
-			return -1
-		}
-		return 1
+	if qi.waitingSince.IsZero() != other.waitingSince.IsZero() {
+		return other.waitingSince.Compare(qi.waitingSince)
 	}
-	if qi.dailyDue {
-		left, right := qi.UpdatedAt, other.UpdatedAt
-		if qi.DetailFetchedAt != nil {
-			left = *qi.DetailFetchedAt
-		}
-		if other.DetailFetchedAt != nil {
-			right = *other.DetailFetchedAt
-		}
-		if order := left.Compare(right); order != 0 {
-			return order
-		}
-	}
-	return cmp.Compare(other.Score, qi.Score)
+	return cmp.Or(qi.waitingSince.Compare(other.waitingSince), cmp.Compare(other.Score, qi.Score))
 }
 
 // Staleness thresholds.
@@ -84,17 +70,31 @@ func BuildQueue(
 	items []QueueItem, now time.Time,
 ) []QueueItem {
 	var eligible []QueueItem
+	changed := slices.ContainsFunc(items, func(qi QueueItem) bool { return updatedSinceLastFetch(&qi) })
 	for i := range items {
 		if !isEligible(&items[i], now) {
 			continue
 		}
 		items[i].Score = score(&items[i], now)
-		items[i].dailyDue = items[i].DetailFetchedAt == nil ||
-			now.Sub(*items[i].DetailFetchedAt) >= dailyRefetchInterval
+		setDaily(&items[i], now, changed)
 		eligible = append(eligible, items[i])
 	}
 	slices.SortFunc(eligible, QueueItem.Compare)
 	return eligible
+}
+
+// setDaily marks an item owed its daily read. While a read item has changed,
+// first reads order by score instead of age, so the change goes ahead of them.
+func setDaily(qi *QueueItem, now time.Time, changed bool) {
+	since := qi.UpdatedAt
+	if qi.DetailFetchedAt != nil {
+		since = *qi.DetailFetchedAt
+	}
+	qi.dailyDue = qi.DetailFetchedAt == nil || now.Sub(since) >= dailyRefetchInterval
+	qi.waitingSince = time.Time{}
+	if qi.dailyDue && (qi.DetailFetchedAt != nil || !changed) {
+		qi.waitingSince = since
+	}
 }
 
 func updatedSinceLastFetch(qi *QueueItem) bool {

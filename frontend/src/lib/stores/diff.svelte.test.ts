@@ -224,7 +224,9 @@ describe("createDiffStore loadDiff", () => {
   });
 
   it("clears the previous pull request's error while loading another", async () => {
-    vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ title: "Unavailable" }, { status: 404 }));
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json({ title: "Unavailable" }, { status: 404 }),
+    );
     const store = createDiffStore({ client: testClient() });
     await loadDiff(store, "owner", "repo", 1, ownerRepoRef);
     expect(store.getDiffError()).not.toBeNull();

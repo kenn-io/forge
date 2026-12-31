@@ -334,8 +334,8 @@ func TestBuildQueueChangedBeforeFirstReads(t *testing.T) {
 	t.Parallel()
 	queue := BuildQueue([]QueueItem{
 		{Number: 1, IsOpen: true, UpdatedAt: testNow.Add(-72 * time.Hour)},
-		{Number: 2, IsOpen: true, UpdatedAt: testNow},
-		{Number: 3, IsOpen: true, UpdatedAt: testNow.Add(-3 * time.Hour), DetailFetchedAt: new(testNow.Add(-4 * time.Hour))},
+		{Number: 2, IsOpen: true, Starred: true, UpdatedAt: testNow},
+		{Number: 3, IsOpen: true, UpdatedAt: testNow.Add(-9 * time.Hour), DetailFetchedAt: new(testNow.Add(-10 * time.Hour))},
 	}, testNow)
 	require.Len(t, queue, 3)
 	assert.Equal(t, []int{3, 2, 1}, []int{queue[0].Number, queue[1].Number, queue[2].Number})

@@ -20,25 +20,26 @@ import (
 	"go.kenn.io/forge/platform"
 )
 
-func TestDetailQueueChangeBeforeStarredFirstRead(t *testing.T) {
+func TestDetailQueueIncludesIssueStarAndSyncTimes(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	s := orgTestRepos(t, 1, "", &mockClient{})
 	repos := s.TrackedRepos()
 	id := repos[0].RepoID
+	updated := testNow.Add(-9 * time.Hour)
+	fetched := testNow.Add(-10 * time.Hour)
 	_, err := s.db.UpsertIssue(ctx, &db.Issue{
-		RepoID: id, PlatformID: 1, Number: 1, State: "open", UpdatedAt: testNow,
+		RepoID: id, PlatformID: 1, Number: 1, State: "open",
+		UpdatedAt: updated, DetailFetchedAt: &fetched,
 	})
 	require.NoError(t, err)
 	require.NoError(t, s.db.SetStarred(ctx, db.ItemTypeIssue, id, 1))
-	_, err = s.db.UpsertIssue(ctx, &db.Issue{
-		RepoID: id, PlatformID: 2, Number: 2, State: "open",
-		UpdatedAt: testNow.Add(-9 * time.Hour), DetailFetchedAt: new(testNow.Add(-10 * time.Hour)),
-	})
-	require.NoError(t, err)
-	queue := BuildQueue(s.buildDetailQueueItems(ctx, repos), testNow)
-	require.Len(t, queue, 2)
-	assert.Equal(t, 2, queue[0].Number)
+
+	items := s.buildDetailQueueItems(ctx, repos)
+	require.Len(t, items, 1)
+	assert.True(t, items[0].Starred)
+	assert.Equal(t, updated, items[0].UpdatedAt)
+	assert.Equal(t, &fetched, items[0].DetailFetchedAt)
 }
 
 func TestDetailQueueIgnoresUntrackedOpenItems(t *testing.T) {

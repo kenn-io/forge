@@ -25,7 +25,8 @@ import (
 
 const tangledTestDID = "did:plc:repowidgets"
 
-// tangledIssueAPI serves the comments of one issue.
+// tangledIssueAPI serves the comments of one ticket, whose only patch was
+// deleted if it is a pull request.
 type tangledIssueAPI struct{ comments map[string]string }
 
 func (a *tangledIssueAPI) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -45,6 +46,10 @@ func (a *tangledIssueAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 		reply = `{"status":"indexed"}`
 	case "org.tangled.temp.track.listTicketEvents":
 		reply = `{"events":[]}`
+	case "org.tangled.track.getTicketView":
+		reply = `{"state":"open","author":{"handle":"author.example"},"title":{"text":"Add gears"},"targetBranch":"main","createdAt":"2026-01-02T03:04:05Z"}`
+	case "org.tangled.temp.review.listPatches":
+		reply = `{"items":[],"total":0}`
 	case "org.tangled.feed.listComments":
 		items := make([]string, 0, len(a.comments))
 		for uri, body := range a.comments {
@@ -148,4 +153,28 @@ func TestAPostedTangledCommentCanBeEditedByTheIDForgeReturns(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, events, 1)
 	require.Equal(t, "Fixed", events[0].Body)
+}
+
+// Deleting the newest patch moves the update time that Tangled reports back.
+func TestATangledTitleEditIsStoredAfterItsNewestPatchWasDeleted(t *testing.T) {
+	srv, database, repo := newTangledServer(t, &tangledIssueAPI{}, func(context.Context, string, ...string) ([]byte, error) {
+		return []byte(`{"uri":"at://` + tangledTestDID + `/org.tangled.track.ticket/7","cid":"c1"}`), nil
+	})
+	patchedAt := time.Date(2026, 1, 9, 0, 0, 0, 0, time.UTC)
+	_, err := database.UpsertMergeRequest(t.Context(), &db.MergeRequest{
+		RepoID: repo.ID, PlatformID: 7, Number: 7, Title: "Add gears", State: "open", HeadBranch: "gears", BaseBranch: "main",
+		CreatedAt: patchedAt.Add(-time.Hour), UpdatedAt: patchedAt, LastActivityAt: patchedAt,
+	})
+	require.NoError(t, err)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPatch, "/api/v1/pulls/tangled/owner.example/widgets/7", strings.NewReader(`{"title":"Add more gears"}`))
+	req.Header.Set("Content-Type", "application/json")
+	res := httptest.NewRecorder()
+
+	srv.ServeHTTP(res, req)
+
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	mr, err := database.GetMergeRequestByRepoIDAndNumber(t.Context(), repo.ID, 7)
+	require.NoError(t, err)
+	require.Equal(t, "Add more gears", mr.Title)
+	require.Equal(t, patchedAt, mr.UpdatedAt)
 }

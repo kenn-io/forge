@@ -1132,6 +1132,9 @@ func (s *Handler) editPRContent(
 			)
 		}
 	}
+	if updatedMR.UpdatedAtCanRegress && updatedAt.Before(mr.UpdatedAt) {
+		updatedAt = mr.UpdatedAt // an older time would store nothing
+	}
 	if err := s.db.UpdateMRTitleBody(
 		ctx, mr.ID, newTitle, newBody, updatedAt,
 	); err != nil {

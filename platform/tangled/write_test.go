@@ -62,9 +62,8 @@ func ticketReplies(state, target string) map[string]string {
 
 func TestPostedCommentIsReturnedAsTangledStoredIt(t *testing.T) {
 	api := &fakeAPI{replies: map[string]string{
-		"org.tangled.feed.listComments":           commentList(commentURI),
-		"org.tangled.temp.track.listTicketEvents": `{"output":{"events":[]},"data":{}}`,
-		"org.tangled.bobbin.awaitRecord":          `{"status":"indexed"}`,
+		"org.tangled.feed.listComments":  commentList(commentURI),
+		"org.tangled.bobbin.awaitRecord": `{"status":"indexed"}`,
 	}}
 	cli := &fakeCLI{stdout: `{"uri":"` + commentURI + `","cid":"c1"}`}
 
@@ -168,24 +167,60 @@ func TestAMergedPullRequestCannotBeClosedOrReopened(t *testing.T) {
 	}
 }
 
-func TestContentEditsSendOnlyWhatChanged(t *testing.T) {
-	same, title, body := "Add gears", "-Add more gears", "Why\n"
-	cli := &fakeCLI{stdout: `{"uri":"` + ticketSeven + `","cid":"c3"}`}
-	client := writingClient(t, &fakeAPI{replies: ticketReplies("open", "")}, cli)
+// Forge checks for a merge before it writes, but the CLI replaces any state.
+func TestAMergeThatLandsDuringACloseIsRestored(t *testing.T) {
+	event := func(at, state string) string {
+		return `{"$type":"org.tangled.temp.track.listTicketEvents#eventStateChanged","actor":"` + authorDID + `","createdAt":"` + at + `","state":"` + state + `"}`
+	}
+	api := &fakeAPI{replies: ticketReplies("open", "main")}
+	api.replies["org.tangled.temp.track.listTicketEvents"] = `{"output":{"events":[` +
+		event("2026-01-04T00:00:00Z", "completed") + `,` + event("2026-01-04T00:00:01Z", "closed") + `]},"data":{}}`
+	cli := &fakeCLI{stdout: `{"uri":"` + ticketSeven + `","cid":"c2"}`}
 
-	_, err := client.EditIssueContent(t.Context(), repoRef(t), 7, &same, nil)
-	require.NoError(t, err)
-	assert.Empty(t, cli.runs, "the CLI refuses an edit that changes nothing")
+	_, err := writingClient(t, api, cli).SetMergeRequestState(t.Context(), repoRef(t), 7, "closed")
 
-	_, err = client.EditIssueContent(t.Context(), repoRef(t), 7, &same, &body)
-	require.NoError(t, err)
-	issue, err := client.EditIssueContent(t.Context(), repoRef(t), 7, &title, nil)
+	require.ErrorIs(t, err, &platform.Error{Code: platform.ErrCodeConflict})
+	assert.Equal(t, []string{
+		"pull close " + ticketSeven + " --template json < ",
+		"pull merge " + ticketSeven + " --manual --template json < ",
+	}, cli.runs)
+}
+
+// The API can still show the values from before the previous write.
+func TestAWriteReachesTheCLIEvenWhenTheAPIAlreadyShowsItsValues(t *testing.T) {
+	title, body, comment := "-Add gears", "Why\n", "Looks good"
+	replies := ticketReplies("open", "")
+	cli := &fakeCLI{err: &tangled.CLIError{Message: ticketSeven + " already has these values, so the edit was not made"}}
+	client := writingClient(t, &fakeAPI{replies: replies}, cli)
+
+	issue, err := client.EditIssueContent(t.Context(), repoRef(t), 7, &title, &body)
 	require.NoError(t, err)
 	assert.Equal(t, title, issue.Title)
+	assert.Equal(t, "Why", issue.Body)
+	replies["org.tangled.feed.listComments"] = commentList(commentURI)
+	_, err = client.EditIssueComment(t.Context(), repoRef(t), 7, commentKeyID, comment)
+	require.NoError(t, err)
+	replies["org.tangled.feed.listComments"] = `{"total":0,"items":[]}`
+	cli.err = nil // an unchanged state is no error and prints nothing
+	_, err = client.SetIssueState(t.Context(), repoRef(t), 7, "open")
+	require.NoError(t, err)
 	assert.Equal(t, []string{
-		"issue edit " + ticketSeven + " --body - --template json < Why",
-		"issue edit " + ticketSeven + " --title=" + title + " --template json < ",
+		"issue edit " + ticketSeven + " --title=" + title + " --body - --template json < Why",
+		"comment edit " + commentURI + " --body - --template json < " + comment,
+		"issue reopen " + ticketSeven + " --template json < ",
 	}, cli.runs)
+}
+
+func TestAnEditOfADescriptionThatChangedIsRefused(t *testing.T) {
+	expected, body := "An older description", "Mine"
+	cli := &fakeCLI{}
+	client := writingClient(t, &fakeAPI{replies: ticketReplies("open", "main")}, cli)
+
+	current, err := client.EditMergeRequestContent(t.Context(), repoRef(t), 7, nil, &body, &expected)
+
+	require.ErrorIs(t, err, platform.ErrStaleState)
+	assert.Equal(t, 7, current.Number, "the editor shows the text that was read")
+	assert.Empty(t, cli.runs)
 }
 
 func TestPullRequestEditKeepsTheLastActivity(t *testing.T) {

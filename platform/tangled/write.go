@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -99,8 +100,8 @@ func (c *Client) CheckWriteLogin(ctx context.Context) error {
 	return err
 }
 
-// written is what the CLI prints about a record it wrote. It prints nothing
-// when a ticket already had the requested state.
+// written names the record that the CLI wrote. It is empty when the record
+// already had the requested values.
 type written struct {
 	URI string `json:"uri"`
 	CID string `json:"cid"`
@@ -121,6 +122,11 @@ func (c *Client) write(ctx context.Context, stdin string, args ...string) (writt
 			Hint: "The tangled CLI did not finish. Check Tangled before you try again.", Err: ctx.Err(),
 		}
 	case err != nil:
+		// The CLI compares with the stored record, which the API can lag
+		// behind, so it alone decides whether an edit changes anything.
+		if refused, ok := errors.AsType[*CLIError](err); ok && strings.Contains(refused.Message, "already has these values") {
+			return written{}, nil
+		}
 		return written{}, err
 	case len(strings.TrimSpace(string(out))) == 0:
 		return written{}, nil
@@ -153,7 +159,7 @@ func (c *Client) settle(ctx context.Context, record written) bool {
 	return true
 }
 
-func (c *Client) createComment(ctx context.Context, ref platform.RepoRef, number int, body string, pull bool) (timelineEvent, error) {
+func (c *Client) createComment(ctx context.Context, ref platform.RepoRef, number int, body string) (timelineEvent, error) {
 	repoDID, err := c.repositoryDID(ctx, ref)
 	if err != nil {
 		return timelineEvent{}, err
@@ -166,11 +172,11 @@ func (c *Client) createComment(ctx context.Context, ref platform.RepoRef, number
 		return timelineEvent{}, contract("tangled CLI result", errors.New("it names no comment"))
 	}
 	if c.settle(ctx, record) {
-		timeline, err := c.timeline(ctx, ref, number, pull)
+		comments, err := c.comments(ctx, ticketURI(repoDID, number))
 		if err != nil {
 			slog.Warn("tangled comment posted but not read back", "uri", record.URI, "err", err)
 		}
-		for _, event := range timeline {
+		for _, event := range comments {
 			if event.externalID == record.URI {
 				return event, nil
 			}
@@ -214,11 +220,7 @@ func (c *Client) editComment(ctx context.Context, ref platform.RepoRef, number i
 	if err != nil {
 		return timelineEvent{}, err
 	}
-	// The CLI drops trailing space, and refuses an edit that changes nothing.
-	body = strings.TrimRight(body, " \t\r\n")
-	if event.body == body {
-		return event, nil
-	}
+	body = trimEnd(body)
 	record, err := c.write(ctx, body, "comment", "edit", event.externalID, "--body", "-")
 	if err != nil {
 		return timelineEvent{}, err
@@ -241,6 +243,9 @@ func (c *Client) deleteComment(ctx context.Context, ref platform.RepoRef, number
 	return nil
 }
 
+// trimEnd drops what the CLI drops from a body.
+func trimEnd(body string) string { return strings.TrimRight(body, " \t\r\n") }
+
 func conflict(message string) error {
 	return &platform.Error{
 		Code: platform.ErrCodeConflict, Provider: platform.KindTangled, PlatformHost: platform.DefaultTangledHost,
@@ -249,7 +254,7 @@ func conflict(message string) error {
 }
 
 func (c *Client) CreateMergeRequestComment(ctx context.Context, ref platform.RepoRef, number int, body string) (platform.MergeRequestEvent, error) {
-	event, err := c.createComment(ctx, ref, number, body, true)
+	event, err := c.createComment(ctx, ref, number, body)
 	if err != nil {
 		return platform.MergeRequestEvent{}, err
 	}
@@ -269,7 +274,7 @@ func (c *Client) DeleteMergeRequestComment(ctx context.Context, ref platform.Rep
 }
 
 func (c *Client) CreateIssueComment(ctx context.Context, ref platform.RepoRef, number int, body string) (platform.IssueEvent, error) {
-	event, err := c.createComment(ctx, ref, number, body, false)
+	event, err := c.createComment(ctx, ref, number, body)
 	if err != nil {
 		return platform.IssueEvent{}, err
 	}
@@ -314,14 +319,16 @@ func (c *Client) SetMergeRequestState(ctx context.Context, ref platform.RepoRef,
 		// Tangled would let this overwrite the merged state.
 		return platform.MergeRequest{}, conflict("The pull request is already merged")
 	}
-	if mr.State == state {
-		return mr, nil
-	}
 	record, err := c.writeTicket(ctx, ref, number, "", "pull", command)
 	if err != nil {
 		return platform.MergeRequest{}, err
 	}
 	if c.settle(ctx, record) {
+		if record.URI != "" {
+			if err := c.restoreMerge(ctx, record.URI); err != nil {
+				return platform.MergeRequest{}, err
+			}
+		}
 		if updated, err := c.GetMergeRequest(ctx, ref, number); err == nil && updated.State == state {
 			return updated, nil
 		}
@@ -333,6 +340,29 @@ func (c *Client) SetMergeRequestState(ctx context.Context, ref platform.RepoRef,
 	return mr, nil
 }
 
+// restoreMerge undoes a state change that replaced a merge. The CLI cannot be
+// told which state to expect, so a merge can land between Forge's check and
+// the CLI's write. The ticket's history shows it.
+func (c *Client) restoreMerge(ctx context.Context, uri string) error {
+	events, _, err := c.ticketEvents(ctx, uri)
+	if err != nil {
+		slog.Warn("tangled state change not checked for a lost merge", "uri", uri, "err", err)
+		return nil
+	}
+	states := slices.DeleteFunc(events, func(event ticketEvent) bool { return event.Type != eventStateChanged })
+	slices.SortStableFunc(states, func(a, b ticketEvent) int { return a.CreatedAt.Compare(b.CreatedAt) })
+	if len(states) < 2 || states[len(states)-1].State == "completed" || states[len(states)-2].State != "completed" {
+		return nil
+	}
+	record, err := c.write(ctx, "", "pull", "merge", uri, "--manual")
+	if err != nil {
+		slog.Error("tangled pull request lost its merged state", "uri", uri, "err", err)
+		return conflict("The pull request was merged at the same moment, and Forge couldn't mark it as merged again. Run `tangled pull merge " + uri + " --manual`")
+	}
+	c.settle(ctx, record)
+	return conflict("The pull request is already merged")
+}
+
 func (c *Client) SetIssueState(ctx context.Context, ref platform.RepoRef, number int, state string) (platform.Issue, error) {
 	command, err := stateCommand(state)
 	if err != nil {
@@ -341,11 +371,6 @@ func (c *Client) SetIssueState(ctx context.Context, ref platform.RepoRef, number
 	issue, err := c.GetIssue(ctx, ref, number)
 	if err != nil {
 		return platform.Issue{}, err
-	}
-	if issue.State == state {
-		// A completed issue counts as closed, and closing it again would
-		// overwrite that.
-		return issue, nil
 	}
 	record, err := c.writeTicket(ctx, ref, number, "", "issue", command)
 	if err != nil {
@@ -371,23 +396,18 @@ func (c *Client) writeTicket(ctx context.Context, ref platform.RepoRef, number i
 	return c.write(ctx, stdin, append([]string{kind, command, ticketURI(repoDID, number)}, flags...)...)
 }
 
-// editTicket writes the fields that differ from the current ones and updates
-// them in place. The CLI refuses an edit that changes nothing.
+// editTicket writes the given fields and updates the current ones in place.
 func (c *Client) editTicket(ctx context.Context, ref platform.RepoRef, number int, kind string, currentTitle, currentBody, title, body *string) error {
 	var stdin string
 	var flags []string
-	if title != nil && *title != *currentTitle {
+	if title != nil {
 		flags = append(flags, "--title="+*title)
 		*currentTitle = *title
 	}
 	if body != nil {
-		if text := strings.TrimRight(*body, " \t\r\n"); text != *currentBody {
-			flags = append(flags, "--body", "-")
-			stdin, *currentBody = text, text
-		}
-	}
-	if len(flags) == 0 {
-		return nil
+		flags = append(flags, "--body", "-")
+		stdin = trimEnd(*body)
+		*currentBody = stdin
 	}
 	record, err := c.writeTicket(ctx, ref, number, stdin, kind, "edit", flags...)
 	if err != nil {
@@ -397,12 +417,13 @@ func (c *Client) editTicket(ctx context.Context, ref platform.RepoRef, number in
 	return nil
 }
 
-// EditMergeRequestContent needs no expectedBody: the CLI refuses an edit when
-// the record changes after it reads it, and the caller compares the text.
-func (c *Client) EditMergeRequestContent(ctx context.Context, ref platform.RepoRef, number int, title, body, _ *string) (platform.MergeRequest, error) {
+func (c *Client) EditMergeRequestContent(ctx context.Context, ref platform.RepoRef, number int, title, body, expectedBody *string) (platform.MergeRequest, error) {
 	mr, err := c.GetMergeRequest(ctx, ref, number)
 	if err != nil {
 		return platform.MergeRequest{}, err
+	}
+	if body != nil && expectedBody != nil && mr.Body != *expectedBody {
+		return mr, &platform.Error{Code: platform.ErrCodeStaleState, Provider: platform.KindTangled, PlatformHost: platform.DefaultTangledHost}
 	}
 	if err := c.editTicket(ctx, ref, number, "pull", &mr.Title, &mr.Body, title, body); err != nil {
 		return platform.MergeRequest{}, err

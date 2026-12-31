@@ -41,7 +41,9 @@ func orgTestRepos(t *testing.T, n int, serverURL string, client Client) *Syncer 
 	}
 	s := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos, 5*time.Minute, nil, nil)
 	t.Cleanup(s.Stop)
-	s.SetFetchers(map[string]*GraphQLFetcher{"github.com": NewGraphQLFetcherWithClient(githubv4.NewEnterpriseClient(serverURL, http.DefaultClient), nil)})
+	if serverURL != "" {
+		s.SetFetchers(map[string]*GraphQLFetcher{"github.com": NewGraphQLFetcherWithClient(githubv4.NewEnterpriseClient(serverURL, http.DefaultClient), nil)})
+	}
 	return s
 }
 
@@ -354,18 +356,68 @@ func TestOrgChangesMovedResult(t *testing.T) {
 }
 
 func TestOrgChangesDisabledIssues(t *testing.T) {
-	ctx := t.Context()
-	s, repo := issueIndex(t, openTestDB(t), &mockClient{})
-	now := time.Now().UTC()
-	old := now.Add(-24 * time.Hour)
-	require.NoError(t, s.db.UpdateRepoIssueSyncTimes(ctx, repo.RepoID, old, &old))
-	s.SetClock(func() time.Time { return now })
-	s.featureCooldowns.deferUntil(repo, platform.RepositoryFeatureIssues, now.Add(time.Hour))
-	require.NoError(t, s.indexSyncRepo(ctx, repo, repo.RepoID, false))
-	through, full, err := s.db.RepoIssueSyncTimes(ctx, repo.RepoID)
-	require.NoError(t, err)
-	require.Equal(t, old, through)
-	require.Equal(t, now, full)
+	for _, n := range []int{100, 101} {
+		t.Run(strconv.Itoa(n), func(t *testing.T) {
+			ctx := t.Context()
+			start := time.Now().UTC().Truncate(time.Second)
+			now := start
+			client := &mockClient{openIssues: []*gh.Issue{buildOpenIssue(1, start)}}
+			var listErr error
+			client.listIssuesPageFn = func(context.Context, string, string, string, int, time.Time) ([]*gh.Issue, bool, error) {
+				return client.openIssues, false, listErr
+			}
+			client.getIssueFn = func(context.Context, string, string, int) (*gh.Issue, error) { return nil, mockNotFound() }
+			s := orgTestRepos(t, n, "", client)
+			s.SetClock(func() time.Time { return now })
+			repo := s.TrackedRepos()[0]
+			read := func() {
+				t.Helper()
+				require.NoError(t, s.indexSyncRepo(ctx, repo, repo.RepoID, false))
+			}
+			read()
+			client.openIssues = nil
+			now = now.Add(time.Hour)
+			listErr = platform.RepositoryFeatureDisabled(platform.KindGitHub, "github.com", platform.RepositoryFeatureIssues, errors.New("issues disabled"))
+			read()
+			// A skipped probe just before issues return must not postpone a full list on small accounts.
+			now = now.Add(repositoryFeatureProbeInterval - time.Minute)
+			read()
+			if n == 101 {
+				through, full, err := s.db.RepoIssueSyncTimes(ctx, repo.RepoID)
+				require.NoError(t, err)
+				require.Equal(t, start, through)
+				require.Equal(t, now, full)
+				return
+			}
+			now = now.Add(time.Minute)
+			listErr = nil
+			read()
+			count, err := s.db.CountOpenIssuesForRepo(ctx, repo.RepoID)
+			require.NoError(t, err)
+			require.Zero(t, count)
+		})
+	}
+}
+
+func TestOrgChangesRestoredAccess(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var restored bool
+		server := newMemoryServer(t, orgHandler(t, func(req orgRequest) string {
+			if restored && req.Variables.Query != "" {
+				return fmt.Sprintf(`{"search":{"issueCount":1,"nodes":[{"repository":{"databaseId":%d},"updatedAt":%q}]}}`, testRepoID("acme", "repo000"), time.Now().UTC().Format(time.RFC3339))
+			}
+			return ""
+		}))
+		client := &mockClient{getRepositoryFn: func(context.Context, string, string) (*gh.Repository, error) { return nil, mockNotFound() }}
+		s := orgTestRepos(t, 101, server.URL, client)
+		require.Equal(t, []string{"repo000"}, orgRun(t, s))
+		require.Contains(t, s.Status().LastError, "repository not found")
+		time.Sleep(s.interval)
+		client.getRepositoryFn = nil
+		restored = true
+		require.Contains(t, orgRun(t, s), "repo000")
+		require.Empty(t, s.Status().LastError)
+	})
 }
 
 func TestOrgChangesSameUserDifferentTokens(t *testing.T) {

@@ -255,7 +255,7 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 		for _, c := range candidates {
 			// GitHub and the local clock can disagree about which happened first.
 			id, _ := c.ref.Key.ID()
-			if !c.missing && changes[id].After(c.row.LastSyncStartedAt.Add(-time.Minute)) {
+			if changes[id].After(c.row.LastSyncStartedAt.Add(-time.Minute)) {
 				continue
 			}
 			skip[c.ref] = true

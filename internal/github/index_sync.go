@@ -553,7 +553,7 @@ func (s *Syncer) indexSyncRepoWithInitialList(ctx context.Context, observation *
 			}
 		}
 	}
-	if hasGitHubClient && (!issueProbeDue || disabledScope&failIssues != 0) {
+	if hasGitHubClient && (!issueProbeDue || disabledScope&failIssues != 0) && s.usesOrgChanges(repo) {
 		since, _, err := s.db.RepoIssueSyncTimes(ctx, repoID)
 		if err != nil {
 			return err

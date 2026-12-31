@@ -18,6 +18,7 @@ describe("review drawer live log scrolling", () => {
 
   afterEach(async () => {
     cleanup();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
     if (runtime) await Effect.runPromise(runtime.disposeEffect);
     runtime = undefined;
@@ -102,6 +103,20 @@ describe("review drawer live log scrolling", () => {
     expect(log().scrollTop).toBeGreaterThan(0);
 
     const follow = page.getByRole("button", { name: "Follow" });
+    log().scrollTop = 200;
+    await expect.element(follow).toHaveAttribute("aria-pressed", "false");
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.waitFor(() => expect(stream.desiredSize).toBe(0));
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.waitFor(() => expect(requests).toBe(2));
+    send({ text: "line 1" });
+    await new Promise(requestAnimationFrame);
+    for (let line = 2; line <= 61; line++) send({ text: `line ${line}` });
+    await vi.waitFor(() => expect(lines()).toHaveLength(61));
+    expect(log().scrollTop).toBe(200);
+
     log().scrollTop = 0;
     await expect.element(follow).toHaveAttribute("aria-pressed", "false");
     await append(5);
@@ -120,7 +135,7 @@ describe("review drawer live log scrolling", () => {
     // The stream's closing record is not a line of output.
     send({ type: "complete", status: "done" });
     await append(1);
-    expect(requests).toBe(1);
+    expect(requests).toBe(2);
     expect(log().scrollTop).toBe(0);
     expect(visible(lines()[0]!)).toBe(true);
   });

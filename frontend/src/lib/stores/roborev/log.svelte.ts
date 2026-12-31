@@ -16,6 +16,14 @@ export interface LogStoreOptions {
   onError?: (message: string) => void;
 }
 
+// Keep the rendered log and its scroll position while the daemon replays the same lines.
+function appendLogLine(lines: LogLine[], output: LogLine[], line: LogLine): LogLine[] {
+  const previous = lines[output.length];
+  output.push(line);
+  if (previous?.ts === line.ts && previous.text === line.text && previous.lineType === line.lineType) return lines;
+  return [...output];
+}
+
 function logLineFromPayload(payload: RoborevLogLinePayload): LogLine {
   return {
     ts: payload.ts ?? "",
@@ -45,8 +53,8 @@ export function createLogStore(opts: LogStoreOptions) {
         activeLogOwner = logOwner;
         connectedJobId = jobId;
         streaming = true;
-        lines = [];
       });
+      const output: LogLine[] = [];
       if (previousOwner !== undefined && previousOwner !== logOwner) yield* workflow.stopLog(previousOwner);
       yield* workflow.log(
         logOwner,
@@ -54,7 +62,7 @@ export function createLogStore(opts: LogStoreOptions) {
         Stream.runForEach(roborevJobOutputStream(opts.baseUrl, jobId), (payload) =>
           Effect.sync(() => {
             if (activeLogOwner !== logOwner) return;
-            lines = [...lines, logLineFromPayload(payload)];
+            lines = appendLogLine(lines, output, logLineFromPayload(payload));
           }),
         ).pipe(
           Effect.catch((failure) =>
@@ -79,7 +87,6 @@ export function createLogStore(opts: LogStoreOptions) {
     activeLogOwner = logOwner;
     connectedJobId = jobId;
     streaming = true;
-    lines = [];
     opts.runtime.runCommand(startStreamingEffect(jobId, logOwner, previousOwner, true), {
       operation: "stream Roborev job output",
       safeContext: { job_id: jobId, owner: logOwner },

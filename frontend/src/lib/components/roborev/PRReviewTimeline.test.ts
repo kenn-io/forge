@@ -56,7 +56,7 @@ function urlOf(input: RequestInfo | URL): URL {
 function stubServer(options: {
   daemonAvailable: boolean;
   branch?: string | undefined;
-  onLogClose?: () => void;
+  logResponse?: () => Response;
 }): URL[] {
   const calls: URL[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL) => {
@@ -101,7 +101,7 @@ function stubServer(options: {
         jobStatus = "canceled";
         return Response.json({ success: true });
       case "/api/roborev/api/job/output":
-        return new Response(new ReadableStream({ cancel: () => options.onLogClose?.() }));
+        return options.logResponse?.() ?? new Response(null, { status: 404 });
       case "/api/roborev/api/stream/events":
         streamCount += 1;
         return new Response(
@@ -273,14 +273,24 @@ describe("PRReviewTimeline", () => {
     jobStatus = "running";
     const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
     const onLogClose = vi.fn();
-    const calls = stubServer({ daemonAvailable: true, onLogClose });
-    const logs = () =>
-      calls.filter((url) => url.pathname === "/api/roborev/api/job/output" && url.searchParams.has("stream"));
+    const logResponse = vi
+      .fn(() => new Response(null, { status: 503 }))
+      .mockReturnValueOnce(
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode('{"text":"first output"}\n'));
+            },
+            cancel: onLogClose,
+          }),
+        ),
+      );
+    stubServer({ daemonAvailable: true, logResponse });
     renderTimeline("ws-1");
     await waitFor(() => expect(streamCount).toBe(1));
     await fireEvent.click(within(screen.getAllByRole("listitem")[1] as HTMLElement).getByRole("button"));
     await fireEvent.click(await screen.findByRole("button", { name: "Log" }));
-    await waitFor(() => expect(logs()).toHaveLength(1));
+    await screen.findByText("first output");
 
     hidden.mockReturnValue(true);
     document.dispatchEvent(new Event("visibilitychange"));
@@ -290,7 +300,9 @@ describe("PRReviewTimeline", () => {
     hidden.mockReturnValue(false);
     document.dispatchEvent(new Event("visibilitychange"));
     await waitFor(() => expect(streamCount).toBe(2));
-    await waitFor(() => expect(logs()).toHaveLength(2));
+    await waitFor(() => expect(logResponse).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByText("Streaming...")).toBeNull());
+    expect(screen.getByText("first output")).toBeTruthy();
   });
 
   it("stops listening once neither the panel nor the drawer shows a running review", async () => {

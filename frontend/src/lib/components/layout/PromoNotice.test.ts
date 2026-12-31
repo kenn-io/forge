@@ -13,7 +13,9 @@ vi.mock("../../app/telemetry.js", () => ({
 import PromoNotice from "./PromoNotice.svelte";
 
 async function renderClaimed() {
-  mocks.request.mockResolvedValue(Response.json({ text: "Join the beta:", url: "https://example.com/beta" }));
+  mocks.request.mockResolvedValue(
+    Response.json({ text: "Join the beta:", url: "https://example.com/?utm_source=app#beta" }),
+  );
   render(PromoNotice);
   return screen.findByRole("link");
 }
@@ -25,7 +27,8 @@ afterEach(() => {
 
 it("shows the claimed notice until it is dismissed", async () => {
   const link = await renderClaimed();
-  expect(link.getAttribute("href")).toBe("https://example.com/beta");
+  expect(link.getAttribute("href")).toBe("https://example.com/?utm_source=app#beta");
+  expect(link.textContent?.trim()).toBe("https://example.com/#beta");
   expect(mocks.report.mock.calls).toEqual([["beta_notice_shown"]]);
 
   await fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
@@ -56,7 +59,9 @@ it.each([
 
 it("waits for a background tab to become visible", async () => {
   const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
-  mocks.request.mockResolvedValue(Response.json({ text: "Join the beta:", url: "https://example.com/beta" }));
+  mocks.request.mockResolvedValue(
+    Response.json({ text: "Join the beta:", url: "https://example.com/?utm_source=app#beta" }),
+  );
   render(PromoNotice);
   expect(mocks.request).not.toHaveBeenCalled();
 

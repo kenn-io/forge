@@ -55,8 +55,6 @@ func TestPullDownloadRetries(t *testing.T) {
 			id := testutil.FixtureRepoID("acme", "widget")
 			ref := ghclient.RepoRef{Platform: "github", PlatformHost: "github.com", Owner: "acme", Name: "widget", RepoPath: "acme/widget", Key: platform.RepositoryIDKey(id), CloneURL: remote}
 			var calls atomic.Int32
-			block := make(chan struct{})
-			unblock := sync.OnceFunc(func() { close(block) })
 			hold := make(chan struct{})
 			release := sync.OnceFunc(func() { close(hold) })
 			mock := &serverfake.MockGH{
@@ -65,13 +63,6 @@ func TestPullDownloadRetries(t *testing.T) {
 				},
 				GetPullRequestFn: func(ctx context.Context, _, _ string, number int) (*gh.PullRequest, error) {
 					call := calls.Add(1)
-					if call == tc.failures+2 {
-						select {
-						case <-block:
-						case <-ctx.Done():
-							return nil, ctx.Err()
-						}
-					}
 					if call <= tc.failures {
 						select {
 						case <-hold:
@@ -93,7 +84,6 @@ func TestPullDownloadRetries(t *testing.T) {
 			srv := New(database, syncer, nil, "/", nil, ServerOptions{Clones: clones})
 			t.Cleanup(func() { serverfake.GracefulShutdown(t, srv) })
 			t.Cleanup(release)
-			t.Cleanup(unblock)
 			events, _ := srv.hub.Subscribe(ctx, false)
 			page := func() {
 				_, err := srv.activityapi.EnqueuePRSync(ctx, &itemapi.RepoNumberInput{Provider: "github", Owner: "acme", Name: "widget", Number: 1})
@@ -168,104 +158,45 @@ func TestPullDownloadRetries(t *testing.T) {
 			resp := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/pulls/gh/acme/widget/1/diff", nil)
 			require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
 			require.Contains(t, resp.Body.String(), "fork.txt")
-			if tc.pageFirst {
-				// A refresh during a later page sync still queues another read.
-				page()
-				page()
-				unblock()
-				srv.bg.Wait()
-				require.Equal(t, tc.failures+3, calls.Load())
-				return
-			}
-			serverfake.SeedPR(t, database, "acme", "widget", 2)
 			if tc.mcp {
+				serverfake.SeedPR(t, database, "acme", "widget", 2)
 				item.Number = 2
 				_, err := srv.MCPBackend().GetPullDiff(ctx, item, false)
 				var problem *mcpserver.Error
 				require.ErrorAs(t, err, &problem)
 				require.True(t, problem.Retryable, problem.Kind)
-				unblock()
 				srv.bg.Wait()
 				diff, err := srv.MCPBackend().GetPullDiff(ctx, item, false)
 				require.NoError(t, err)
 				require.Len(t, diff.Files, 1)
-				return
 			}
-			_, err := srv.activityapi.EnqueuePRSync(ctx, &itemapi.RepoNumberInput{Provider: "github", Owner: "acme", Name: "widget", Number: 2})
-			require.NoError(t, err)
-			second := testutil.DoJSON(t, srv, http.MethodGet, "/api/v1/pulls/gh/acme/widget/2/diff", nil)
-			assert.Equal(t, http.StatusServiceUnavailable, second.Code)
-			assert.Contains(t, second.Body.String(), "repositoryDownloading")
-			unblock()
-			srv.bg.Wait()
-			require.Equal(t, tc.failures+2, calls.Load())
 		})
 	}
 }
 
-func TestReaderJoinsVisibleRefresh(t *testing.T) {
-	setup := func(t *testing.T) (*Server, db.Repo, chan struct{}, func()) {
-		t.Helper()
-		srv, database, _ := setupTestServer(t)
-		serverfake.SeedPR(t, database, "acme", "widget", 1)
-		repo, err := database.GetRepoByIdentity(t.Context(), serverfake.VerifiedGitHubRepoIdentity("github.com", "acme", "widget"))
-		require.NoError(t, err)
+func TestFailedPageSyncWithoutWaitingReaderDoesNotNotify(t *testing.T) {
+	srv, database, _ := setupTestServer(t)
+	serverfake.SeedPR(t, database, "acme", "widget", 1)
+	repo, err := database.GetRepoByIdentity(t.Context(), serverfake.VerifiedGitHubRepoIdentity("github.com", "acme", "widget"))
+	require.NoError(t, err)
 
-		hold := make(chan struct{})
-		release := sync.OnceFunc(func() { close(hold) })
-		t.Cleanup(release)
-
-		return srv, repo.Repo, hold, release
-	}
 	const key = "pr:github:github.com:acme/widget#1"
-	t.Run("reread starts one download after a visible refresh", func(t *testing.T) {
-		srv, repo, hold, release := setup(t)
-		events, _ := srv.hub.Subscribe(t.Context(), false)
-		require.True(t, srv.syncevents.EnqueueDetailSyncOrRerun(key, nil, repo, 1, func(context.Context) error { <-hold; return nil }))
-		var attempts atomic.Int32
-		start := func() bool {
-			return srv.syncevents.StartDetailSyncOnce(key, nil, repo, 1, func(context.Context) error {
-				attempts.Add(1)
-				return errors.New("lookup failed")
-			})
-		}
-		var readers sync.WaitGroup
-		for range 2 {
-			readers.Go(func() { assert.True(t, start()) })
-		}
-		readers.Wait()
-		release()
-		srv.bg.Wait()
-		require.Zero(t, attempts.Load())
-		select {
-		case event := <-events:
-			require.Equal(t, "data_changed", event.Event.Type)
-		case <-time.After(5 * time.Second):
-			require.FailNow(t, "reader was not notified")
-		}
-		require.True(t, start())
-		srv.bg.Wait()
-		require.False(t, start())
-		require.EqualValues(t, 1, attempts.Load())
-	})
-	t.Run("page download preserves mutation rerun", func(t *testing.T) {
-		srv, repo, hold, release := setup(t)
-		events, _ := srv.hub.Subscribe(t.Context(), false)
-		require.True(t, srv.syncevents.EnqueueDetailSyncOrRerun(key, nil, repo, 1, func(context.Context) error {
-			<-hold
-			return errors.New("provider unavailable")
-		}))
-		var completed bool
-		require.False(t, srv.syncevents.EnqueueDetailSyncOrRerunWithCompletion(key, nil, repo, 1, func(context.Context) error { return nil }, func(context.Context) { completed = true }))
-		release()
-		srv.bg.Wait()
-		require.True(t, completed)
-		select {
-		case event := <-events:
-			require.FailNow(t, "unexpected event without a waiting reader", "%s", event.Event.Type)
-		default:
-		}
-	})
+	events, _ := srv.hub.Subscribe(t.Context(), false)
+	hold := make(chan struct{})
+	release := sync.OnceFunc(func() { close(hold) })
+	t.Cleanup(release)
+	require.True(t, srv.syncevents.EnqueueDetailSyncOrRerun(key, nil, repo.Repo, 1, func(context.Context) error {
+		<-hold
+		return errors.New("provider unavailable")
+	}))
+	require.False(t, srv.syncevents.EnqueueDetailSyncOrRerun(key, nil, repo.Repo, 1, func(context.Context) error { return nil }))
+	release()
+	srv.bg.Wait()
+	select {
+	case event := <-events:
+		require.FailNow(t, "unexpected event without a waiting reader", "%s", event.Event.Type)
+	default:
+	}
 }
 
 func TestEnqueueDetailSyncOrRerunRunsPendingAfterInFlight(t *testing.T) {

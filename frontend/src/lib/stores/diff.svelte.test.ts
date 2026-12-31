@@ -237,6 +237,49 @@ describe("createDiffStore loadDiff", () => {
     await vi.waitFor(() => expect(store.isDiffLoading()).toBe(false));
   });
 
+  it("rereads the diff when the download finishes before the downloading response", async () => {
+    const pending = Promise.withResolvers<Response>();
+    let reads = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/files")) return Response.json(makeFilesResult([]));
+      if (++reads === 1) return pending.promise;
+      return Response.json(makeDiffResult([]));
+    });
+    const store = createDiffStore({ client: testClient() });
+    store.loadDiff("owner", "repo", 1, ownerRepoRef);
+    await vi.waitFor(() => expect(reads).toBe(1));
+    store.rereadFailedDiff();
+    pending.resolve(
+      Response.json({ code: "serviceUnavailable", details: { reason: "repositoryDownloading" } }, { status: 503 }),
+    );
+    await vi.waitFor(() => expect(store.getDiff()?.files).toEqual([]));
+    expect(store.getDiffError()).toBeNull();
+  });
+
+  // The server never restarts a failed first download for a read, only for the
+  // pull request sync a page load asks for.
+  it("downloads a diff again from Retry after a failed first download", async () => {
+    let downloaded = false;
+    const post = vi.fn(async () => {
+      downloaded = true;
+      return { data: undefined, response: new Response(null, { status: 202 }) };
+    });
+    const data = makeDiffResult(["a.ts"]);
+    const failure = { error: { title: "unavailable", status: 404 }, response: new Response(null, { status: 404 }) };
+    runtime = makeTestAppRuntime({
+      POST: post,
+      GET: vi.fn(async () => (downloaded ? { data, response: new Response() } : failure)),
+    });
+    const diff = createRuntimeDiffStore({ runtime });
+    await loadDiff(diff, "owner", "repo", 1, ownerRepoRef);
+    expect(diff.getDiffError()).not.toBeNull();
+    expect(post).not.toHaveBeenCalled();
+    diff.retryDiffWithSync();
+    await vi.waitFor(() => expect(diff.getDiff()?.files[0]?.path).toBe("a.ts"));
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
   it("retries a failed pull request diff with its file list", async () => {
     const calls: string[] = [];
     let failing = true;

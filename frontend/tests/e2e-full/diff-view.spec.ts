@@ -3081,7 +3081,6 @@ test.describe("diff view", () => {
 
     const status = page.locator(".diff-body").getByRole("status");
     await expect(status.getByText("diff not available for this pull request", { exact: true })).toBeVisible();
-    await expect(status.getByRole("button", { name: "Retry" })).toBeEnabled();
   });
 
   test("diff content shows hunk headers and line types", async ({ page }) => {

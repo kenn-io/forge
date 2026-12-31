@@ -505,16 +505,13 @@ describe("app store event wiring", () => {
     expect(getSettings).toHaveBeenCalled();
   });
 
-  it("checks for a failed diff after a stale reconnect", async () => {
+  it("checks for a failed diff on stale reconnect and initial connection", async () => {
     const { diff } = compose().stores;
 
     await acceptEvent(captured.store?.options.onReconnectStale?.({}));
 
     expect(diff.rereadFailedDiff).toHaveBeenCalledOnce();
-  });
-
-  it("checks for a failed diff when live updates connect", () => {
-    const { diff } = compose().stores;
+    vi.mocked(diff.rereadFailedDiff).mockClear();
 
     captured.store?.options.onConnectionStateChange?.("connected");
 

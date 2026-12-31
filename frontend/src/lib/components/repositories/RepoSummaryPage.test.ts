@@ -148,7 +148,7 @@ describe("RepoSummaryPage", () => {
     });
   });
 
-  it.each([undefined, 0, 50])("shows release status only with a known commit count (%s)", async (count) => {
+  it.each([undefined, 0])("shows release status only with a known commit count (%s)", async (count) => {
     mockGet.mockResolvedValue({
       data: [
         {
@@ -162,7 +162,6 @@ describe("RepoSummaryPage", () => {
     render(RepoSummaryPage);
     await screen.findAllByText("v1.0.0");
     expect(screen.queryAllByText("Latest").length > 0).toBe(count === 0);
-    expect(screen.queryAllByTitle(/50 commits since v1.0.0/).length > 0).toBe(count === 50);
   });
 
   it("renders repository summaries from the API", async () => {

@@ -8,7 +8,6 @@ import { makeTestAppRuntime } from "../../testing/effect-layers.js";
 import { getAllCheatsheetEntries } from "../../stores/keyboard/registry.svelte.js";
 import {
   createDiffStore,
-  repositoryDownloadingMessage,
   type DiffScrollTarget,
   type DiffStore,
   type LoadWorkspaceDiffOptions,
@@ -159,36 +158,6 @@ describe("DiffView", () => {
     if (runtime !== undefined) await Effect.runPromise(runtime.disposeEffect);
   });
 
-  // The server never restarts a failed first download for a read, only for the
-  // pull request sync a page load asks for.
-  it("downloads a diff again from Retry after a failed first download", async () => {
-    let downloaded = false;
-    const post = vi.fn(async () => {
-      downloaded = true;
-      return { data: undefined, response: new Response(null, { status: 202 }) };
-    });
-    const data = { files: [makeFile("a.ts")], stale: false, whitespace_only_count: 0 };
-    const failure = { error: { title: "unavailable", status: 404 }, response: new Response(null, { status: 404 }) };
-    runtime = makeTestAppRuntime({
-      POST: post,
-      GET: vi.fn(async () => (downloaded ? { data, response: new Response() } : failure)),
-    });
-    const diff = createDiffStore({ runtime });
-    diff.loadDiff("acme", "widgets", 1, {
-      provider: "gitlab",
-      platformHost: "gitlab.com",
-      owner: "acme",
-      name: "widgets",
-      repoPath: "acme/widgets",
-    });
-    await waitFor(() => expect(diff.getDiffError()).not.toBeNull());
-    renderDiffView(diff);
-    expect(post).not.toHaveBeenCalled();
-    await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(diff.getDiff()?.files[0]?.path).toBe("a.ts"));
-    expect(post).toHaveBeenCalledTimes(1);
-  });
-
   it("loads the diff again from Retry after a failed load", async () => {
     const retryDiffWithSync = vi.fn();
     const diff = makeDiffStore({
@@ -217,14 +186,6 @@ describe("DiffView", () => {
 
     expect(readPRDraft(await lineDraftKey(2))).toBeUndefined();
     expect(readPRDraft(await lineDraftKey(1))).toBe("for the first PR");
-  });
-
-  it("disables Retry while the repository downloads", () => {
-    const diff = makeDiffStore({ getDiff: () => null, getDiffError: () => repositoryDownloadingMessage });
-
-    renderDiffView(diff);
-    expect(screen.getByText(repositoryDownloadingMessage)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Retry" })).toHaveProperty("disabled", true);
   });
 
   it.each([

@@ -709,10 +709,16 @@ func (s *Syncer) syncIssueForRepo(
 	}
 	automatic := providerAttempted != nil || (len(options) > 0 && (options[0].PagePoll || options[0].Background))
 	if repo.Archived && !IsArchiveSyncBudgetContext(ctx) && automatic {
-		slog.Debug("skipping issue detail sync for archived repo",
-			"repo", repo.Owner+"/"+repo.Name, "number", number,
-		)
-		return nil
+		existing, err := s.db.GetIssueByRepoIDAndNumber(ctx, repoID, number)
+		if err != nil {
+			return fmt.Errorf("get existing issue #%d: %w", number, err)
+		}
+		if existing == nil || existing.State != "closed" || existing.DetailFetchedAt != nil {
+			slog.Debug("skipping issue detail sync for archived repo",
+				"repo", repo.Owner+"/"+repo.Name, "number", number,
+			)
+			return nil
+		}
 	}
 
 	providerCalls, err := s.fetchIssueDetail(ctx, repo, repoID, number, options...)

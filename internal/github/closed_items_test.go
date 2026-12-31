@@ -1,6 +1,7 @@
 package github
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -9,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	gh "github.com/google/go-github/v93/github"
 	"github.com/shurcooL/githubv4"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/testutil/reposeed"
@@ -272,6 +275,58 @@ func TestClosedItemsFailedSync(t *testing.T) {
 	require.False(t, s.loadClosedItems(ctx))
 	require.NoError(t, s.db.UpdateRepoSyncCompleted(ctx, r.RepoID, time.Now().UTC(), ""))
 	require.True(t, s.loadClosedItems(ctx))
+}
+
+func TestClosedItemsArchivedAfterFailedSync(t *testing.T) {
+	ctx := t.Context()
+	server := newMemoryServer(t, orgHandler(t, func(orgRequest) string { return "" }))
+	s := newOrgRepos(t, 1, server.URL, &mockClient{})
+	closedQuota(s, time.Now(), "host")
+	r := s.repos[0]
+	s.recordAbortedRepoSync(ctx, r, r.RepoID, errors.New("repository unavailable"))
+	require.False(t, s.loadClosedItems(ctx))
+	r.Archived = true
+	s.SetRepos([]RepoRef{r})
+	require.True(t, s.loadClosedItems(ctx))
+}
+
+func TestClosedItemsArchivedFirstOpen(t *testing.T) {
+	ctx := t.Context()
+	now := time.Now().UTC()
+	closed := now.Add(-time.Hour)
+	server := newMemoryServer(t, orgHandler(t, func(orgRequest) string {
+		return fmt.Sprintf(`{"search":{"issueCount":2,"nodes":[%s,%s]}}`, closedNode("Issue", 1, closed), closedNode("PullRequest", 2, closed))
+	}))
+	var issueReads, prReads int
+	client := &mockClient{
+		getRepositoryFn: func(_ context.Context, owner, name string) (*gh.Repository, error) {
+			return &gh.Repository{ID: new(testRepoID(owner, name)), Name: &name, Owner: &gh.User{Login: &owner}, Archived: new(true)}, nil
+		},
+		getIssueFn: func(_ context.Context, _, _ string, number int) (*gh.Issue, error) {
+			issueReads++
+			issue := buildOpenIssue(number, now)
+			issue.State = new("closed")
+			return issue, nil
+		},
+		getPullRequestFn: func(_ context.Context, _, _ string, number int) (*gh.PullRequest, error) {
+			prReads++
+			pr := buildOpenPR(number, now)
+			pr.State = new("closed")
+			pr.MergedAt = &gh.Timestamp{Time: closed}
+			return pr, nil
+		},
+	}
+	s := newOrgRepos(t, 1, server.URL, client)
+	s.repos[0].Archived = true
+	r := s.repos[0]
+	closedQuota(s, now, "host")
+	require.True(t, s.loadClosedItems(ctx))
+	for range 2 {
+		require.NoError(t, s.syncIssueForRepo(ctx, r, 1, nil, IssueSyncOptions{Background: true}))
+		require.NoError(t, s.syncMRForRepo(ctx, r, 2, mrDetailPage, nil))
+		assert.Equal(t, 1, issueReads)
+		assert.Equal(t, 1, prReads)
+	}
 }
 
 func TestClosedItemsSameCreationSecond(t *testing.T) {

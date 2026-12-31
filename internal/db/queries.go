@@ -1371,10 +1371,10 @@ type ClosedItemsRepo struct {
 func (d *DB) DueClosedItems(ctx context.Context, oldest, refresh time.Time) ([]ClosedItemsRepo, error) {
 	rows, err := d.roQueryContext(ctx, `
         SELECT id, platform, platform_host, platform_repo_id,
-               closed_items_since, closed_items_through, last_sync_completed_at IS NOT NULL
+               closed_items_since, closed_items_through, last_sync_completed_at IS NOT NULL AND last_sync_error IS ''
         FROM forge_repos r
         WHERE lifecycle_state = 'active' AND platform = 'github' AND platform_repo_id > 0
-          AND last_sync_error = '' AND (closed_items_since IS NULL OR closed_items_since > ? OR closed_items_through <= ?)
+          AND (closed_items_since IS NULL OR closed_items_since > ? OR closed_items_through <= ?)
           AND NOT EXISTS (SELECT 1 FROM forge_archive_repos WHERE repo_id = r.id AND operator_state = 'paused')
         ORDER BY id`, oldest, refresh)
 	if err != nil {

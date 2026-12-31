@@ -220,6 +220,8 @@ func TestOrgOpenRestartAndChanges(t *testing.T) {
 	t.Cleanup(s.Stop)
 	s.SetFetchers(first.hosts().fetchers)
 	listed := now.Add(500 * time.Millisecond)
+	_, err := s.db.WriteDB().ExecContext(ctx, "UPDATE forge_repos SET created_at = ?", listed)
+	require.NoError(t, err)
 	s.SetClock(func() time.Time { return listed })
 	var results []RepoSyncResult
 	s.SetOnSyncCompleted(func(rs []RepoSyncResult) { results = rs })
@@ -374,4 +376,72 @@ func TestOrgOpenCredentialQuota(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, i == 90, row.LastSyncCompletedAt != nil)
 	}
+}
+
+func TestOrgOpenViewerWithoutPermission(t *testing.T) {
+	server := orgServer(t, func(req orgRequest) string {
+		if strings.Contains(req.Variables.Query, "repo:acme/repo090 ") {
+			return fmt.Sprintf(`{"search":{"issueCount":1,"nodes":[%s]}}`, openNode("PullRequest", "repo090", 1, time.Now()))
+		}
+		return ""
+	})
+	s := newOrgRepos(t, 101, server.URL, &mockClient{})
+	orgRun(t, s)
+	mr, err := s.db.GetMergeRequest(t.Context(), "github", "github.com", "acme", "repo090", 1)
+	require.NoError(t, err)
+	require.NotNil(t, mr)
+	row, err := s.db.GetRepoByID(t.Context(), mr.RepoID)
+	require.NoError(t, err)
+	require.False(t, row.ViewerCanMerge)
+}
+
+func TestOrgOpenReusedName(t *testing.T) {
+	server := orgServer(t, func(req orgRequest) string {
+		if strings.Contains(req.Variables.Query, "repo:acme/repo090 ") {
+			return fmt.Sprintf(`{"search":{"issueCount":2,"nodes":[%s,%s]}}`, openNode("Issue", "replacement", 1, time.Now()), openNode("Issue", "repo091", 2, time.Now()))
+		}
+		return ""
+	})
+	s := newOrgRepos(t, 101, server.URL, &mockClient{})
+	orgRun(t, s)
+	repos := s.TrackedRepos()
+	issue, err := s.db.GetIssueByRepoIDAndNumber(t.Context(), repos[91].RepoID, 2)
+	require.NoError(t, err)
+	require.NotNil(t, issue)
+	row, err := s.db.GetRepoByID(t.Context(), repos[90].RepoID)
+	require.NoError(t, err)
+	require.Nil(t, row.LastSyncCompletedAt)
+}
+
+func TestOrgOpenYieldsAfterInterval(t *testing.T) {
+	now := time.Now()
+	var searches atomic.Int32
+	server := orgServer(t, func(req orgRequest) string {
+		if strings.Contains(req.Variables.Query, "is:open") {
+			searches.Add(1)
+		}
+		return ""
+	})
+	s := newOrgRepos(t, 201, server.URL, &mockClient{})
+	s.SetClock(func() time.Time { return now.Add(time.Duration(searches.Load()) * s.interval) })
+	orgRun(t, s)
+	require.EqualValues(t, 1, searches.Load())
+}
+
+func TestOrgOpenCommentBeforeRetry(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	server := orgServer(t, func(req orgRequest) string {
+		q := req.Variables.Query
+		if strings.Contains(q, "repo:acme/repo090 ") {
+			return fmt.Sprintf(`{"search":{"issueCount":1,"nodes":[%s]}}`, openNode("Issue", "repo090", 1, now.Add(-time.Hour)))
+		}
+		if strings.Contains(q, "updated:") {
+			return fmt.Sprintf(`{"search":{"issueCount":1,"nodes":[{"repository":{"databaseId":%d},"updatedAt":%q}]}}`, testRepoID("acme", "repo090"), now.Add(time.Minute).Format(time.RFC3339))
+		}
+		return ""
+	})
+	s := newOrgRepos(t, 101, server.URL, &mockClient{})
+	s.SetClock(func() time.Time { return now.Add(10 * time.Minute) })
+	orgRun(t, s)
+	require.Contains(t, orgRun(t, s), "repo090")
 }

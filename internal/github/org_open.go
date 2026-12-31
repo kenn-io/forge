@@ -78,14 +78,12 @@ func (g *GraphQLFetcher) fetchOpenItems(ctx context.Context, owner string, names
 
 func (s *Syncer) listOpenItems(ctx context.Context, state *runState, groups [][]orgCandidate) {
 	ctx = WithEssentialSyncBudget(WithSyncSpendKind(ctx, SyncSpendDiscovery))
+	deadline := s.nowUTC().Add(s.interval)
 	stopped := make(map[string]bool)
 	for _, group := range groups {
 		bucket, _ := s.bucketKeyForRepo(group[0].ref, false)
 		for batch := range slices.Chunk(group, 50) {
-			if ctx.Err() != nil {
-				return
-			}
-			if stopped[bucket] {
+			if stopped[bucket] || ctx.Err() != nil || !s.nowUTC().Before(deadline) {
 				break
 			}
 			repo := batch[0].ref
@@ -117,7 +115,7 @@ func (s *Syncer) listOpenBatch(ctx context.Context, batch []orgCandidate) error 
 		names = append(names, c.ref.Name)
 		rows = append(rows, c.row.ID)
 	}
-	at := s.nowUTC()
+	at := slices.MinFunc(batch, func(a, b orgCandidate) int { return a.row.CreatedAt.Compare(b.row.CreatedAt) }).row.CreatedAt
 	nodes, err := fetcher.fetchOpenItems(ctx, repo.Owner, names)
 	if err != nil {
 		return err
@@ -127,6 +125,7 @@ func (s *Syncer) listOpenBatch(ctx context.Context, batch []orgCandidate) error 
 	for _, n := range nodes {
 		repoID, ok := ids[n.Issue.Repository.DatabaseID]
 		if !ok {
+			rows = nil
 			continue
 		}
 		switch n.Typename {
@@ -146,11 +145,9 @@ func (s *Syncer) listOpenBatch(ctx context.Context, batch []orgCandidate) error 
 			issues = append(issues, issue)
 		}
 	}
-	if err := s.db.InsertNewOpenItems(ctx, rows, at, prs, issues); err != nil {
-		return err
-	}
-	if s.onInitialMRList != nil && len(prs)+len(issues) > 0 {
+	err = s.db.InsertNewOpenItems(ctx, rows, at, prs, issues)
+	if err == nil && s.onInitialMRList != nil && len(prs)+len(issues) > 0 {
 		s.onInitialMRList()
 	}
-	return nil
+	return err
 }

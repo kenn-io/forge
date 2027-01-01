@@ -420,8 +420,8 @@ export function createDetailStore(opts: DetailStoreOptions) {
   // provider + platformHost too so an unrelated repo with the same
   // owner/name/number (different host or provider) doesn't inherit
   // another repo's pending body.
-  function withPreservedLocalBody(next: PullDetail): PullDetail {
-    next = withHiddenDeletedComments(next);
+  function withPreservedLocalBody(next: PullDetail, saved = false): PullDetail {
+    next = withHiddenDeletedComments(next, saved);
     if (!unsavedLocalBody) return next;
     if (!detail) return next;
     if (
@@ -460,7 +460,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
     };
   }
 
-  function withHiddenDeletedComments(next: PullDetail): PullDetail {
+  function withHiddenDeletedComments(next: PullDetail, saved = false): PullDetail {
     if (Object.keys(hiddenDeletedCommentIDs).length === 0) return next;
     const key = prKey({
       repositoryKey: repositoryKeyFromWire(next.repo),
@@ -474,9 +474,10 @@ export function createDetailStore(opts: DetailStoreOptions) {
     const hidden = hiddenDeletedCommentIDs[key];
     if (!hidden || hidden.length === 0) return next;
     const events = next.events ?? [];
-    const stillHidden = hidden.filter((id) =>
-      events.some((event) => event.EventType === "issue_comment" && event.PlatformID === id),
-    );
+    // A saved view was stored without the comment, which does not mean the provider removed it.
+    const stillHidden = saved
+      ? hidden
+      : hidden.filter((id) => events.some((event) => event.EventType === "issue_comment" && event.PlatformID === id));
     if (stillHidden.length === 0) {
       delete hiddenDeletedCommentIDs[key];
       return next;
@@ -1214,7 +1215,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
   // The caller marks the view as cached; it stays read-only until revalidated.
   function showSavedDetail(saved: SavedDetail): void {
     // Do not rebase mutations or advance workspace freshness from a saved view.
-    detail = withPreservedLocalBody(saved.detail);
+    detail = withPreservedLocalBody(saved.detail, true);
     detailEnvelopeTick = saved.envelopeTick;
     detailLoaded = saved.loaded;
     discussionLoaded = saved.discussionLoaded;
@@ -1233,7 +1234,8 @@ export function createDetailStore(opts: DetailStoreOptions) {
       repoPath: row.repo.repo_path,
       number: row.Number,
     };
-    if (!ref.repositoryKey) return;
+    // The open page reads its own pull request, and a later preview would outrank that read.
+    if (!ref.repositoryKey || isSelected(ref)) return;
     const key = savedDetailKey(ref);
     // Rows built from activity have no description, which would read as an empty one.
     if (!recentDetails.get(key) && row.Body !== undefined) {

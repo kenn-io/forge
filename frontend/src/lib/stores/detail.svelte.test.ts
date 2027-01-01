@@ -487,6 +487,33 @@ describe("createDetailStore", () => {
     expect(store.getDetail()).toBeNull();
   });
 
+  it("applies a reopened pull's own read when search highlights it meanwhile", async () => {
+    const reopened = deferred<PullDetail>();
+    const pageReads = [Promise.resolve(pullDetail("cached-head")), reopened.promise];
+    const getPull = vi.fn((_path: unknown, init?: RequestInit) =>
+      new Headers(init?.headers).has("Cache-Control")
+        ? Promise.resolve(pullDetail("preview-head"))
+        : pageReads.shift()!,
+    );
+    const store = createDetailStore({ client: makeGeneratedClient({ PullRequestsService: { getPull } }) });
+    const options = {
+      provider: "github",
+      repoPath: "acme/widget",
+      repositoryKey: { kind: "id", id: 1001 },
+      sync: false,
+    } as const;
+
+    await loadDetail(store, "acme", "widget", 7, options);
+    store.clearDetail();
+    store.loadDetail("acme", "widget", 7, options);
+    store.previewPull(pullRow());
+    await new Promise((resolve) => setTimeout(resolve));
+    reopened.resolve(pullDetail("fresh-head"));
+    await vi.waitFor(() => expect(store.isDetailLoading()).toBe(false));
+    expect(store.getDetail()?.platform_head_sha).toBe("fresh-head");
+    expect(store.isDetailFromCache()).toBe(false);
+  });
+
   it("does not treat a restored optimistic snapshot as a confirmed mutation baseline", async () => {
     const mutation = deferred<{ error: ProblemBody }>();
     const freshRead = deferred<{ data: PullDetail }>();

@@ -3579,6 +3579,20 @@ describe("PullDetail approvals", () => {
     expect(screen.queryByRole("button", { name: "Add suggestion to batch" })).toBeNull();
   });
 
+  it.each([false, true])("offers to resolve a review thread only on a confirmed detail (cached=%s)", async (cached) => {
+    const detail = pullDetail();
+    addReviewSuggestionToDetail(detail);
+    detail.repo.capabilities.review_thread_resolution = true;
+    renderPullDetail(detail, undefined, undefined, {
+      detailFromCache: cached,
+      diff: makeReviewSuggestionDiffStore(),
+      diffReviewDraft: { setRouteContext: vi.fn(), isSubmitting: () => false },
+    });
+
+    await screen.findByText("This can return directly.");
+    expect(screen.queryAllByRole("button", { name: "Resolve" })).toHaveLength(cached ? 0 : 1);
+  });
+
   it("uses the controlled detail tab when a focused review thread jumps to its diff", async () => {
     const detail = pullDetail();
     addReviewSuggestionToDetail(detail);

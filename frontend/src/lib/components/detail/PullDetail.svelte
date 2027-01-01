@@ -4736,7 +4736,9 @@
                       {number}
                       itemType="pull"
                       currentHeadSHA={latestPlatformHeadSha}
-                      canResolveReviewThreads={capabilities.review_thread_resolution && !resolveThreadGate.unavailable}
+                      canResolveReviewThreads={
+                        capabilities.review_thread_resolution && !stalePR && !resolveThreadGate.unavailable
+                      }
                       canReplyToThreads={capabilities.thread_reply && !stalePR && !replyThreadGate.unavailable}
                       filtered={hasActiveTimelineFilters}
                       filterScope={timelineFilterScope}

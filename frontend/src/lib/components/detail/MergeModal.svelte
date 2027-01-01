@@ -454,7 +454,9 @@
       </div>
     {/if}
 
-    {#if chosenMethodDisallowed && methods.length > 0}
+    {#if noMergeMethod}
+      <div class="ci-defer-note" role="alert">No merge method is allowed on this branch.</div>
+    {:else if chosenMethodDisallowed && methods.length > 0}
       <div class="ci-defer-note" role="alert">Selected merge method is no longer allowed on this branch.</div>
     {/if}
 

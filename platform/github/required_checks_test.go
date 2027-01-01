@@ -51,7 +51,6 @@ func TestGetRequiredChecksCombinesRulesetsAndBranchProtection(t *testing.T) {
 	assert.Equal([]string{"build", "deploy-gate", "shared"}, required.Contexts)
 	assert.Equal([]string{".github/workflows/gate.yml"}, required.WorkflowPaths)
 	assert.True(required.RulesetsComplete)
-	assert.False(required.ProtectionComplete, "protected branch summary without required_linear_history leaves linear history unknown")
 	assert.False(required.ForbidMergeCommit)
 	assert.False(required.ForbidSquashMerge)
 	assert.False(required.ForbidRebaseMerge)
@@ -73,7 +72,6 @@ func TestGetRequiredChecksReadsBranchMergeMethodRules(t *testing.T) {
 		required, err := client.GetRequiredChecks(t.Context(), "acme", "widgets", "dev")
 		require.NoError(t, err)
 		assert.True(required.RulesetsComplete)
-		assert.True(required.ProtectionComplete)
 		assert.True(required.ForbidMergeCommit)
 		assert.False(required.ForbidSquashMerge)
 		assert.True(required.ForbidRebaseMerge)
@@ -112,49 +110,30 @@ func TestGetRequiredChecksReadsBranchMergeMethodRules(t *testing.T) {
 		required, err := client.GetRequiredChecks(t.Context(), "acme", "widgets", "main")
 		require.NoError(t, err)
 		assert.True(required.RulesetsComplete)
-		assert.True(required.ProtectionComplete)
 		assert.True(required.ForbidMergeCommit)
 		assert.False(required.ForbidSquashMerge)
 		assert.False(required.ForbidRebaseMerge)
 	})
 
-	t.Run("classic branch protection linear history forbids merge commits", func(t *testing.T) {
+	t.Run("refused rulesets leave RulesetsComplete false so stored rules are not wiped", func(t *testing.T) {
 		assert := assert.New(t)
 		client := requiredChecksClient(t, func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/api/v3/repos/acme/widgets/rules/branches/main" {
 				w.WriteHeader(http.StatusNotFound)
 				return
 			}
-			_, _ = w.Write([]byte(`{"name":"main","protected":true,"protection":{"required_linear_history":{"enabled":true}}}`))
+			_, _ = w.Write([]byte(`{"name":"main","protected":true,"protection":{"enabled":true}}`))
 		})
 
 		required, err := client.GetRequiredChecks(t.Context(), "acme", "widgets", "main")
 		require.NoError(t, err)
-		assert.False(required.RulesetsComplete, "refused rulesets must not claim complete rulesets")
-		assert.True(required.ProtectionComplete)
-		assert.True(required.ForbidMergeCommit)
+		assert.False(required.RulesetsComplete, "refused rulesets must not overwrite stored rules")
+		assert.False(required.ForbidMergeCommit)
 		assert.False(required.ForbidSquashMerge)
 		assert.False(required.ForbidRebaseMerge)
 	})
 
-	t.Run("readable rulesets with refused classic branch protection leaves protection incomplete", func(t *testing.T) {
-		assert := assert.New(t)
-		client := requiredChecksClient(t, func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/api/v3/repos/acme/widgets/rules/branches/main" {
-				_, _ = w.Write([]byte(`[]`))
-				return
-			}
-			w.WriteHeader(http.StatusForbidden)
-		})
-
-		required, err := client.GetRequiredChecks(t.Context(), "acme", "widgets", "main")
-		require.NoError(t, err)
-		assert.True(required.RulesetsComplete)
-		assert.False(required.ProtectionComplete, "refused branch protection must not claim complete linear-history observation")
-		assert.False(required.ForbidMergeCommit)
-	})
-
-	t.Run("protected branch summary omitting required_linear_history leaves protection incomplete", func(t *testing.T) {
+	t.Run("readable empty rulesets mark RulesetsComplete true so removed rules clear", func(t *testing.T) {
 		assert := assert.New(t)
 		client := requiredChecksClient(t, func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/api/v3/repos/acme/widgets/rules/branches/main" {
@@ -167,8 +146,9 @@ func TestGetRequiredChecksReadsBranchMergeMethodRules(t *testing.T) {
 		required, err := client.GetRequiredChecks(t.Context(), "acme", "widgets", "main")
 		require.NoError(t, err)
 		assert.True(required.RulesetsComplete)
-		assert.False(required.ProtectionComplete)
 		assert.False(required.ForbidMergeCommit)
+		assert.False(required.ForbidSquashMerge)
+		assert.False(required.ForbidRebaseMerge)
 	})
 }
 

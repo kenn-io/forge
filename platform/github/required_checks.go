@@ -22,16 +22,12 @@ type RequiredChecks struct {
 	// appears once for each repository whose file of that path is required.
 	WorkflowPaths []string
 	// RulesetsComplete is true when GitHub branch rulesets were readable
-	// (not refused), making ForbidSquashMerge and ForbidRebaseMerge
-	// authoritative.
-	RulesetsComplete bool
-	// ProtectionComplete is true when classic branch protection was readable
-	// (not refused). Together with RulesetsComplete, this makes
-	// ForbidMergeCommit authoritative as well.
-	ProtectionComplete bool
-	ForbidMergeCommit  bool
-	ForbidSquashMerge  bool
-	ForbidRebaseMerge  bool
+	// (not refused), making the ruleset merge-method restrictions below
+	// authoritative so they can replace previously stored rules.
+	RulesetsComplete  bool
+	ForbidMergeCommit bool
+	ForbidSquashMerge bool
+	ForbidRebaseMerge bool
 }
 
 // GetRequiredChecks reads both places GitHub can require checks: active
@@ -103,12 +99,9 @@ func (c *Client) GetRequiredChecks(ctx context.Context, owner, repo, branch stri
 		required.WorkflowPaths = append(required.WorkflowPaths, workflow.path)
 	}
 
-	protection, linearHistoryKnown, err := c.getBranchProtection(ctx, owner, repo, branch)
+	protection, err := c.getBranchProtection(ctx, owner, repo, branch)
 	if err != nil && !IsAccessRefusal(err) {
 		return RequiredChecks{}, err
-	}
-	if err == nil && linearHistoryKnown {
-		required.ProtectionComplete = true
 	}
 	if protection != nil {
 		if checks := protection.RequiredStatusChecks; checks != nil {
@@ -121,9 +114,6 @@ func (c *Client) GetRequiredChecks(ctx context.Context, owner, repo, branch stri
 				}
 			}
 		}
-		if protection.GetRequireLinearHistory().GetEnabled() {
-			required.ForbidMergeCommit = true
-		}
 	}
 
 	slices.Sort(required.Contexts)
@@ -135,29 +125,24 @@ func (c *Client) GetRequiredChecks(ctx context.Context, owner, repo, branch stri
 // getBranchProtection reads the protection summary from the branch endpoint,
 // which needs only read access; the protection endpoint needs admin.
 // It goes through Do because go-github's GetBranch skips error classification.
-// linearHistoryKnown is true only when the branch is unprotected or the
-// response explicitly includes required_linear_history; GitHub's branch summary
-// omits that field for credentials without full protection visibility.
 func (c *Client) getBranchProtection(
 	ctx context.Context, owner, repo, branch string,
-) (*gh.Protection, bool, error) {
+) (*gh.Protection, error) {
 	req, err := c.gh.NewRequest(
 		ctx, http.MethodGet,
 		fmt.Sprintf("repos/%s/%s/branches/%s", owner, repo, url.PathEscape(branch)),
 		nil,
 	)
 	if err != nil {
-		return nil, false, fmt.Errorf("building branch request for %s/%s branch %s: %w", owner, repo, branch, err)
+		return nil, fmt.Errorf("building branch request for %s/%s branch %s: %w", owner, repo, branch, err)
 	}
 	var result gh.Branch
 	resp, err := c.gh.Do(req, &result)
 	c.trackRate(resp)
 	if err != nil {
-		return nil, false, fmt.Errorf("getting %s/%s branch %s: %w", owner, repo, branch, err)
+		return nil, fmt.Errorf("getting %s/%s branch %s: %w", owner, repo, branch, err)
 	}
-	linearHistoryKnown := !result.GetProtected() ||
-		(result.Protection != nil && result.Protection.RequireLinearHistory != nil)
-	return result.Protection, linearHistoryKnown, nil
+	return result.Protection, nil
 }
 
 // IsAccessRefusal reports whether GitHub refused a read for this credential,

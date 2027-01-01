@@ -231,6 +231,7 @@ describe("MergeModal default commit message", () => {
       },
     });
 
+    expect(screen.getByRole("alert").textContent).toContain("No merge method is allowed on this branch.");
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Merge after CI" }).disabled).toBe(true);
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Merge now" }).disabled).toBe(true);
   });

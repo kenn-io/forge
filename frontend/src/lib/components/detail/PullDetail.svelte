@@ -1567,6 +1567,17 @@
   const resolveThreadGate = $derived(operationGate(repoOperations?.resolve_review_thread));
   const applySuggestionGate = $derived(operationGate(repoOperations?.apply_review_suggestion));
 
+  function effectiveMergeSettings(settings: RepoSettings, disallowed?: readonly string[] | undefined): RepoSettings {
+    if (!disallowed?.length) return settings;
+    const blocked = new Set(disallowed);
+    return {
+      ...settings,
+      allowSquash: settings.allowSquash && !blocked.has("squash"),
+      allowMerge: settings.allowMerge && !blocked.has("merge"),
+      allowRebase: settings.allowRebase && !blocked.has("rebase"),
+    };
+  }
+
   function mergeActionLabel(settings: RepoSettings): string {
     if (settings.allowSquash && !settings.allowMerge && !settings.allowRebase) {
       return "Squash and merge";
@@ -1713,11 +1724,12 @@
     });
     // Send what the merge dialog sends unedited: the server merges directly
     // with this method if the queue was turned off since the last sync.
-    const method = repoSettings?.allowSquash
+    const allowedSettings = repoSettings ? effectiveMergeSettings(repoSettings, d.disallowed_merge_methods) : null;
+    const method = allowedSettings?.allowSquash
       ? "squash"
-      : repoSettings?.allowMerge
+      : allowedSettings?.allowMerge
         ? "merge"
-        : repoSettings?.allowRebase
+        : allowedSettings?.allowRebase
           ? "rebase"
           : "squash";
     detailStore.mergePull(
@@ -1850,7 +1862,9 @@
     return registerScopedActions("pull-merge", [
       {
         id: "pr.merge",
-        label: mergeButtonPresentation(repoSettings).label,
+        label: mergeButtonPresentation(
+          effectiveMergeSettings(repoSettings, detailStore.getDetail()?.disallowed_merge_methods),
+        ).label,
         scope: "detail-pr",
         binding: { key: "m" },
         priority: 0,
@@ -3642,7 +3656,10 @@
                   hasEnabledMergeMethod(repoSettings) &&
                   (mergeOp !== undefined || (capabilities.merge_mutation && repoSettings.viewerCanMerge))
                 }
-                  {@const mergeSettings = repoSettings}
+                  {@const mergeSettings = effectiveMergeSettings(
+                    repoSettings,
+                    detailStore.getDetail()?.disallowed_merge_methods,
+                  )}
                   {@const mergeButton = mergeButtonPresentation(mergeSettings)}
                   {@const mergeTitle = mergeQueueEntry
                     ? mergeQueueEntryDescription(mergeQueueEntry)
@@ -4053,7 +4070,9 @@
                       repoSettings &&
                       (mergeOp !== undefined || (capabilities.merge_mutation && repoSettings.viewerCanMerge))
                     }
-                      {@const measuredMergeButton = mergeButtonPresentation(repoSettings)}
+                      {@const measuredMergeButton = mergeButtonPresentation(
+                        effectiveMergeSettings(repoSettings, detailStore.getDetail()?.disallowed_merge_methods),
+                      )}
                       <Button
                         size="sm"
                         label={compactLabels ? measuredMergeButton.shortLabel : measuredMergeButton.label}

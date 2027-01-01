@@ -150,4 +150,15 @@ describe("defaultMergeCommit", () => {
       defaultMergeCommit({ ...base, body: "Summary.\n\nnot a trailer\nsigned-off-by: Alice <a@b.c>" }).message,
     ).toBe(`Summary.\n\nnot a trailer\nsigned-off-by: Alice <a@b.c>\n\n${coAuthor}`);
   });
+
+  it("handles undefined PR bodies from list rows", () => {
+    expect(defaultMergeCommit({ ...base, body: undefined })).toEqual({
+      title: "Fix trailers (#42)",
+      message: coAuthor,
+    });
+    expect(defaultMergeCommit({ ...base, provider: "gitlab", body: undefined })).toEqual({
+      title: "Fix trailers (#42)",
+      message: "",
+    });
+  });
 });

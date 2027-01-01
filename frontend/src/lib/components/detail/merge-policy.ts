@@ -193,14 +193,14 @@ export function defaultMergeCommit(pr: {
   provider: string;
   number: number;
   title: string;
-  body: string;
+  body?: string | undefined;
   author: string;
   authorDisplayName: string;
 }): { title: string; message: string } {
   const title = `${pr.title} (#${pr.number})`;
-  if (canonicalProvider(pr.provider) !== "github") return { title, message: pr.body };
+  if (canonicalProvider(pr.provider) !== "github") return { title, message: pr.body ?? "" };
   const coAuthor = `Co-authored-by: ${pr.authorDisplayName || pr.author} <${pr.author}@users.noreply.github.com>`;
-  const body = pr.body.replace(/\r\n/g, "\n").trimEnd();
+  const body = (pr.body ?? "").replace(/\r\n/g, "\n").trimEnd();
   if (!body) return { title, message: coAuthor };
   const separator = endsWithGitTrailerBlock(body) ? "\n" : "\n\n";
   return { title, message: `${body}${separator}${coAuthor}` };

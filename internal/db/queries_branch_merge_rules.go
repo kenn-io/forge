@@ -57,59 +57,6 @@ func (d *DB) UpsertBranchMergeRules(
 	return nil
 }
 
-// UpsertBranchRulesetMergeRules saves ruleset-sourced merge restrictions when
-// classic branch protection was refused: squash and rebase flags are
-// authoritative (only rulesets can forbid them), while forbid_merge_commit is
-// only ever raised so a previously observed classic linear-history rule is not
-// erased.
-func (d *DB) UpsertBranchRulesetMergeRules(
-	ctx context.Context, repoID int64, branch string, rules BranchMergeRules,
-) error {
-	if branch == "" {
-		return nil
-	}
-	_, err := d.rwExecContext(ctx, `
-		INSERT INTO forge_branch_merge_rules
-		    (repo_id, branch, forbid_merge_commit, forbid_squash_merge, forbid_rebase_merge, updated_at)
-		VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-		ON CONFLICT(repo_id, branch) DO UPDATE SET
-		    forbid_merge_commit = MAX(forbid_merge_commit, excluded.forbid_merge_commit),
-		    forbid_squash_merge = excluded.forbid_squash_merge,
-		    forbid_rebase_merge = excluded.forbid_rebase_merge,
-		    updated_at          = CURRENT_TIMESTAMP`,
-		repoID, branch,
-		rules.ForbidMergeCommit, rules.ForbidSquashMerge, rules.ForbidRebaseMerge,
-	)
-	if err != nil {
-		return fmt.Errorf("upsert branch ruleset merge rules: %w", err)
-	}
-	return nil
-}
-
-// RecordBranchLinearHistory marks merge commits forbidden on a branch without
-// clearing previously observed ruleset restrictions (used when classic branch
-// protection was readable but rulesets were refused).
-func (d *DB) RecordBranchLinearHistory(
-	ctx context.Context, repoID int64, branch string,
-) error {
-	if branch == "" {
-		return nil
-	}
-	_, err := d.rwExecContext(ctx, `
-		INSERT INTO forge_branch_merge_rules
-		    (repo_id, branch, forbid_merge_commit, forbid_squash_merge, forbid_rebase_merge, updated_at)
-		VALUES (?, ?, 1, 0, 0, CURRENT_TIMESTAMP)
-		ON CONFLICT(repo_id, branch) DO UPDATE SET
-		    forbid_merge_commit = 1,
-		    updated_at          = CURRENT_TIMESTAMP`,
-		repoID, branch,
-	)
-	if err != nil {
-		return fmt.Errorf("record branch linear history: %w", err)
-	}
-	return nil
-}
-
 // GetBranchMergeRules returns stored merge-method restrictions for a
 // repository's base branch, or the zero value when none have been observed.
 func (d *DB) GetBranchMergeRules(

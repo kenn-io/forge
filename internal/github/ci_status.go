@@ -199,12 +199,6 @@ const ciRefreshCalls = 5
 
 const ciRefreshWarning = "Could not refresh CI checks; showing last known status."
 
-type branchMergeRulesObservation struct {
-	rules              db.BranchMergeRules
-	rulesetsComplete   bool
-	protectionComplete bool
-}
-
 type ciStatusFetchResult struct {
 	Status     string
 	ChecksJSON string
@@ -214,41 +208,23 @@ type ciStatusFetchResult struct {
 	Refused bool
 	// RequestedAt is when the check-runs request was sent.
 	RequestedAt time.Time
-	// BranchMergeRules is set when GitHub branch rules were read for the PR's base branch.
-	BranchMergeRules *branchMergeRulesObservation
+	// BranchMergeRules is set when GitHub branch rulesets were readable for
+	// the PR's base branch, replacing previously stored rules for that branch.
+	BranchMergeRules *db.BranchMergeRules
 }
 
 func (s *Syncer) persistBranchMergeRules(
-	ctx context.Context, repoID int64, branch string, obs *branchMergeRulesObservation,
+	ctx context.Context, repoID int64, branch string, rules *db.BranchMergeRules,
 ) {
-	if obs == nil || branch == "" {
+	if rules == nil || branch == "" {
 		return
 	}
-	switch {
-	case obs.rulesetsComplete && obs.protectionComplete:
-		if err := s.db.UpsertBranchMergeRules(ctx, repoID, branch, obs.rules); err != nil {
-			slog.Warn("persist branch merge rules failed",
-				"repo_id", repoID,
-				"branch", branch,
-				"err", err,
-			)
-		}
-	case obs.rulesetsComplete:
-		if err := s.db.UpsertBranchRulesetMergeRules(ctx, repoID, branch, obs.rules); err != nil {
-			slog.Warn("persist branch ruleset merge rules failed",
-				"repo_id", repoID,
-				"branch", branch,
-				"err", err,
-			)
-		}
-	case obs.rules.ForbidMergeCommit:
-		if err := s.db.RecordBranchLinearHistory(ctx, repoID, branch); err != nil {
-			slog.Warn("record branch linear history failed",
-				"repo_id", repoID,
-				"branch", branch,
-				"err", err,
-			)
-		}
+	if err := s.db.UpsertBranchMergeRules(ctx, repoID, branch, *rules); err != nil {
+		slog.Warn("persist branch merge rules failed",
+			"repo_id", repoID,
+			"branch", branch,
+			"err", err,
+		)
 	}
 }
 
@@ -303,7 +279,7 @@ func (s *Syncer) fetchGitHubCIStatus(
 	}
 
 	var required platformgithub.RequiredChecks
-	var branchMergeRules *branchMergeRulesObservation
+	var branchMergeRules *db.BranchMergeRules
 	if baseBranch != "" {
 		required, err = client.GetRequiredChecks(ctx, repo.Owner, repo.Name, baseBranch)
 		if err != nil {
@@ -314,15 +290,11 @@ func (s *Syncer) fetchGitHubCIStatus(
 			)
 			return ciStatusFetchResult{Warning: ciRefreshWarning}, nil
 		}
-		if required.RulesetsComplete || required.ForbidMergeCommit {
-			branchMergeRules = &branchMergeRulesObservation{
-				rules: db.BranchMergeRules{
-					ForbidMergeCommit: required.ForbidMergeCommit,
-					ForbidSquashMerge: required.ForbidSquashMerge,
-					ForbidRebaseMerge: required.ForbidRebaseMerge,
-				},
-				rulesetsComplete:   required.RulesetsComplete,
-				protectionComplete: required.ProtectionComplete,
+		if required.RulesetsComplete {
+			branchMergeRules = &db.BranchMergeRules{
+				ForbidMergeCommit: required.ForbidMergeCommit,
+				ForbidSquashMerge: required.ForbidSquashMerge,
+				ForbidRebaseMerge: required.ForbidRebaseMerge,
 			}
 		}
 	}

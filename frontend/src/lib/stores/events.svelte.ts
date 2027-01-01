@@ -1,9 +1,9 @@
+import { whileVisible } from "@kenn-io/kit-ui";
 import { Deferred, Effect } from "effect";
 import { untrack } from "svelte";
 import type { AppRuntime, AppServices } from "../app/runtime.js";
 import { getStreamEventsUrl } from "../api/generated/system/system.js";
 import { configuredAPIPath } from "../api/runtime-base.js";
-import { DocumentVisibility } from "../browser/document-visibility.js";
 import type { SyncStatus } from "../api/types.js";
 import {
   providerEventsProgram,
@@ -148,9 +148,19 @@ export function createEventsStore(opts: EventsStoreOptions) {
   }
 
   const streamAttempt = Effect.gen(function* () {
-    const visibility = yield* DocumentVisibility;
-    const waitedForVisibility = !visibility.visible();
-    yield* visibility.untilVisible;
+    const visible = yield* Deferred.make<void>();
+    const hide = yield* Deferred.make<void>();
+    const waitedForVisibility = document.hidden;
+    yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        whileVisible(() => {
+          Deferred.doneUnsafe(visible, Effect.void);
+          return () => Deferred.doneUnsafe(hide, Effect.void);
+        }),
+      ),
+      (dispose) => Effect.sync(dispose),
+    );
+    yield* Deferred.await(visible);
     lastError = null;
     const restart = yield* Deferred.make<void>();
     yield* Effect.sync(() => {
@@ -173,7 +183,7 @@ export function createEventsStore(opts: EventsStoreOptions) {
         },
       }).pipe(Effect.as(false)),
       Effect.as(Deferred.await(restart), false),
-      Effect.as(visibility.untilHidden, true),
+      Effect.as(Deferred.await(hide), true),
     ]).pipe(
       Effect.ensuring(
         Effect.sync(() => {
@@ -197,6 +207,7 @@ export function createEventsStore(opts: EventsStoreOptions) {
 
   const streamEffect = Effect.forever(
     streamAttempt.pipe(
+      Effect.scoped,
       Effect.catch((failure) =>
         Effect.sync(() => {
           setConnectionState("disconnected");

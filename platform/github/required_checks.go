@@ -33,13 +33,22 @@ func (c *Client) GetRequiredChecks(ctx context.Context, owner, repo, branch stri
 		path         string
 	}
 	workflows := make(map[workflowFile]bool)
-	pages, err := collectPages(ctx, func(pageOpts *gh.ListOptions) ([]*gh.BranchRules, *gh.Response, error) {
-		page, resp, err := c.gh.Repositories.ListRulesForBranch(ctx, owner, repo, branch, pageOpts)
-		if err != nil {
-			return nil, resp, fmt.Errorf("listing rules for %s/%s branch %s: %w", owner, repo, branch, err)
-		}
-		return []*gh.BranchRules{page}, resp, nil
-	}, c.trackRate)
+	var (
+		pages              []*gh.BranchRules
+		protection         *gh.RequiredStatusChecks
+		err, protectionErr error
+	)
+	ReadTogether(ctx, func(ctx context.Context) {
+		pages, err = collectPages(ctx, func(pageOpts *gh.ListOptions) ([]*gh.BranchRules, *gh.Response, error) {
+			page, resp, err := c.gh.Repositories.ListRulesForBranch(ctx, owner, repo, branch, pageOpts)
+			if err != nil {
+				return nil, resp, fmt.Errorf("listing rules for %s/%s branch %s: %w", owner, repo, branch, err)
+			}
+			return []*gh.BranchRules{page}, resp, nil
+		}, c.trackRate)
+	}, func(ctx context.Context) {
+		protection, protectionErr = c.getBranchRequiredStatusChecks(ctx, owner, repo, branch)
+	})
 	if err != nil && !IsAccessRefusal(err) {
 		return RequiredChecks{}, err
 	}
@@ -59,9 +68,8 @@ func (c *Client) GetRequiredChecks(ctx context.Context, owner, repo, branch stri
 		required.WorkflowPaths = append(required.WorkflowPaths, workflow.path)
 	}
 
-	protection, err := c.getBranchRequiredStatusChecks(ctx, owner, repo, branch)
-	if err != nil && !IsAccessRefusal(err) {
-		return RequiredChecks{}, err
+	if protectionErr != nil && !IsAccessRefusal(protectionErr) {
+		return RequiredChecks{}, protectionErr
 	}
 	if protection != nil {
 		if protection.Contexts != nil {

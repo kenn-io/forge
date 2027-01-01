@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/platform"
+	platformgithub "go.kenn.io/forge/platform/github"
 )
 
 // SyncWatchedMRs runs one synchronous pass of the fast detail-refresh lane.
@@ -26,7 +27,7 @@ func (s *Syncer) syncWatchedMRs(ctx context.Context) {
 	s.watchSyncMu.Lock()
 	defer s.watchSyncMu.Unlock()
 
-	ctx = WithSyncSpendKind(WithSyncBudget(ctx), SyncSpendWatchedPRRefresh)
+	ctx = platformgithub.WithSequentialReads(WithSyncSpendKind(WithSyncBudget(ctx), SyncSpendWatchedPRRefresh))
 
 	mrs := s.watchedMRsForFastSync(ctx, time.Now().UTC())
 	if len(mrs) == 0 {

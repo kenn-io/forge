@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	gh "github.com/google/go-github/v93/github"
@@ -15,10 +16,23 @@ import (
 	"go.kenn.io/forge/platform"
 )
 
-type workflowRateObserver struct{ requests, remaining int }
+type workflowRateObserver struct {
+	mu                  sync.Mutex
+	requests, remaining int
+}
 
-func (o *workflowRateObserver) RecordRequest()                 { o.requests++ }
-func (o *workflowRateObserver) UpdateFromRate(r platform.Rate) { o.remaining = r.Remaining }
+func (o *workflowRateObserver) RecordRequest() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.requests++
+}
+
+func (o *workflowRateObserver) UpdateFromRate(r platform.Rate) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.remaining = r.Remaining
+}
+
 func TestWorkflowTransportShape(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

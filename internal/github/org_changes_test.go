@@ -177,14 +177,30 @@ func TestOrgChangesSearchWindows(t *testing.T) {
 	}
 }
 
-func TestOrgChangesQuietWithSpareRequests(t *testing.T) {
-	server := orgServer(t, func(orgRequest) string { return "" })
-	s := orgTestRepos(t, 101, server.URL, &mockClient{})
-	_, err := s.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_repos SET last_sync_started_at=?", time.Now().Add(-25*time.Hour))
-	require.NoError(t, err)
-	s.updateHosts(func(h *providerHostState) { h.budgets = testBudget(2500) })
-	require.Empty(t, orgRun(t, s))
-	require.Empty(t, s.Status().LastError)
+func TestOrgChangesDaily(t *testing.T) {
+	for _, tc := range []struct {
+		interval    time.Duration
+		first, next []string
+	}{
+		{5 * time.Minute, []string{"repo000"}, []string{"repo001"}},
+		{time.Hour, []string{"repo000", "repo001", "repo002", "repo003", "repo004"}, []string{"repo005", "repo006", "repo007", "repo008", "repo009"}},
+	} {
+		t.Run(tc.interval.String(), func(t *testing.T) {
+			server := orgServer(t, func(orgRequest) string { return "" })
+			s := orgTestRepos(t, 101, server.URL, &mockClient{})
+			s.interval = tc.interval
+			_, err := s.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_repos SET last_sync_started_at=?", time.Now().Add(-25*time.Hour))
+			require.NoError(t, err)
+			budget := NewSyncBudget(2500)
+			budget.now = func() time.Time { return budget.windowStart }
+			budget.Spend(budget.spare())
+			s.updateHosts(func(h *providerHostState) { h.budgets = map[string]*SyncBudget{"github.com": budget} })
+			require.Empty(t, orgRun(t, s))
+			s.updateHosts(func(h *providerHostState) { h.budgets = testBudget(2500) })
+			require.ElementsMatch(t, tc.first, orgRun(t, s))
+			require.ElementsMatch(t, tc.next, orgRun(t, s))
+		})
+	}
 }
 
 func TestOrgChangesRefreshAfterMatchingCheck(t *testing.T) {
@@ -398,6 +414,9 @@ func TestOrgChangesSameUserDifferentTokens(t *testing.T) {
 	})
 	client := &mockClient{}
 	s := orgTestRepos(t, 101, narrow.URL, client)
+	// Keep the daily sweep from finding the edit by accident.
+	_, err := s.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_repos SET last_sync_started_at = ?", now.Add(-4*time.Minute))
+	require.NoError(t, err)
 	identity := IdentityKey{Host: "github.com", Principal: "user:123"}
 	route := func(name, credential string, server *httptest.Server) *Route {
 		return &Route{

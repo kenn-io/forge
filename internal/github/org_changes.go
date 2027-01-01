@@ -287,7 +287,7 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 			share--
 			return true
 		})
-		var fallback []orgCandidate
+		var daily []orgCandidate
 		var ids []int64
 		for _, c := range unchanged {
 			if owed[c.row.ID] {
@@ -304,14 +304,16 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 			if c.ref.Archived {
 				continue
 			}
-			if share > 0 && queryErr != nil {
-				fallback = append(fallback, c)
+			// Spread repositories added together across the second half of a day.
+			due := dailyRefetchInterval - time.Duration(c.row.ID%720)*time.Minute
+			if share > 0 && (queryErr != nil || at.Sub(c.lastRead()) >= due) {
+				daily = append(daily, c)
 			} else {
 				quiet = append(quiet, c.ref)
 			}
 		}
-		slices.SortStableFunc(fallback, func(a, b orgCandidate) int { return a.lastRead().Compare(b.lastRead()) })
-		for i, c := range fallback {
+		slices.SortStableFunc(daily, func(a, b orgCandidate) int { return a.lastRead().Compare(b.lastRead()) })
+		for i, c := range daily {
 			if i < share {
 				first = append(first, c.ref)
 			} else {

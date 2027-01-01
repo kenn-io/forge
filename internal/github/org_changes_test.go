@@ -961,13 +961,13 @@ func TestOrgChangesCommentAfterPendingChecks(t *testing.T) {
 	require.Positive(t, comments.Load())
 }
 
-func TestOrgChangesPendingWithoutSpare(t *testing.T) {
+func TestOrgChangesPendingAtExactBudget(t *testing.T) {
 	h := newDrainFreshnessHarness(t)
 	ctx := t.Context()
 	_, err := h.syncer.db.WriteDB().ExecContext(ctx, "UPDATE forge_merge_requests SET updated_at = datetime('now', '-2 days')")
 	require.NoError(t, err)
 	require.NoError(t, h.syncer.db.UpdateMRDetailFetchedByRepoID(ctx, h.repoID, 7, true))
-	// A probe would consume the last request needed to admit the pending PR.
+	// Leave exactly enough requests for one PR read, including identity verification.
 	_, reads := h.meter(t, detailWorstCaseAttemptCost(platform.KindGitHub, QueueItemPR))
 	repos := h.syncer.TrackedRepos()
 	h.syncer.drainDetailQueue(WithSyncBudget(ctx), map[string]bool{h.bucket: true}, repos, repos...)

@@ -407,9 +407,19 @@ func (c *Client) MergeMergeRequest(
 		)
 		if squashCleared {
 			// Clearing squash on the MR already succeeded; preserve that side
-			// effect through problem mapping so callers see the setting changed.
+			// effect through problem mapping even on transport/timeout errors.
+			const squashClearedHint = "squash commits was already disabled on this merge request"
 			if platformErr, ok := errors.AsType[*platform.Error](mapped); ok {
-				platformErr.Hint = "squash commits was already disabled on this merge request"
+				platformErr.Hint = squashClearedHint
+			} else {
+				mapped = &platform.Error{
+					Code:         platform.ErrCodeTransient,
+					Provider:     platform.KindGitLab,
+					PlatformHost: c.host,
+					Capability:   "merge_merge_request",
+					Hint:         squashClearedHint,
+					Err:          mapped,
+				}
 			}
 			return platform.MergeResult{}, fmt.Errorf(
 				"squash commits was disabled on this merge request, then the merge request returned an error: %w",

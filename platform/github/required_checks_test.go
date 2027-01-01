@@ -51,7 +51,7 @@ func TestGetRequiredChecksCombinesRulesetsAndBranchProtection(t *testing.T) {
 	assert.Equal([]string{"build", "deploy-gate", "shared"}, required.Contexts)
 	assert.Equal([]string{".github/workflows/gate.yml"}, required.WorkflowPaths)
 	assert.True(required.RulesetsComplete)
-	assert.True(required.ProtectionComplete)
+	assert.False(required.ProtectionComplete, "protected branch summary without required_linear_history leaves linear history unknown")
 	assert.False(required.ForbidMergeCommit)
 	assert.False(required.ForbidSquashMerge)
 	assert.False(required.ForbidRebaseMerge)
@@ -151,6 +151,23 @@ func TestGetRequiredChecksReadsBranchMergeMethodRules(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(required.RulesetsComplete)
 		assert.False(required.ProtectionComplete, "refused branch protection must not claim complete linear-history observation")
+		assert.False(required.ForbidMergeCommit)
+	})
+
+	t.Run("protected branch summary omitting required_linear_history leaves protection incomplete", func(t *testing.T) {
+		assert := assert.New(t)
+		client := requiredChecksClient(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/v3/repos/acme/widgets/rules/branches/main" {
+				_, _ = w.Write([]byte(`[]`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"name":"main","protected":true,"protection":{"enabled":true}}`))
+		})
+
+		required, err := client.GetRequiredChecks(t.Context(), "acme", "widgets", "main")
+		require.NoError(t, err)
+		assert.True(required.RulesetsComplete)
+		assert.False(required.ProtectionComplete)
 		assert.False(required.ForbidMergeCommit)
 	})
 }

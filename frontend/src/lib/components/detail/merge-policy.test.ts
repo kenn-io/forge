@@ -145,5 +145,9 @@ describe("defaultMergeCommit", () => {
       defaultMergeCommit({ ...base, body: "Summary.\n\nProse line\n## Credits\nCo-authored-by: Alice <a@b.c>" })
         .message,
     ).toBe(`Summary.\n\nProse line\n## Credits\nCo-authored-by: Alice <a@b.c>\n\n${coAuthor}`);
+    // Git matches Signed-off-by case-sensitively when recognizing mixed trailer paragraphs.
+    expect(
+      defaultMergeCommit({ ...base, body: "Summary.\n\nnot a trailer\nsigned-off-by: Alice <a@b.c>" }).message,
+    ).toBe(`Summary.\n\nnot a trailer\nsigned-off-by: Alice <a@b.c>\n\n${coAuthor}`);
   });
 });

@@ -1,6 +1,7 @@
 package gitlab
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -535,6 +536,47 @@ func TestGitLabMergeCommitClearsMRSquashBeforeAccept(t *testing.T) {
 		assert.Equal(platform.ErrCodeStaleState, platformErr.Code)
 		assert.Contains(platformErr.Hint, "squash commits was already disabled")
 	})
+
+	t.Run("preserves squash-cleared side effect when accept fails with transport timeout", func(t *testing.T) {
+		assert := assert.New(t)
+		require := require.New(t)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodGet && r.URL.EscapedPath() == "/api/v4/projects/42/merge_requests/7":
+				writeJSON(w, `{"id": 7001, "iid": 7, "sha": "reviewed-head", "squash": true}`)
+			case r.Method == http.MethodPut && r.URL.EscapedPath() == "/api/v4/projects/42/merge_requests/7":
+				writeJSON(w, `{"id": 7001, "iid": 7, "sha": "reviewed-head", "squash": false, "squash_on_merge": false}`)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer server.Close()
+
+		baseTransport := server.Client().Transport
+		if baseTransport == nil {
+			baseTransport = http.DefaultTransport
+		}
+		client := newTestClient(t, server.URL, WithTransport(mergeTimeoutTransport{base: baseTransport}))
+
+		_, err := client.MergeMergeRequest(
+			t.Context(), projectRef(), 7, "Merge title", "Merge body", "merge", "reviewed-head", false,
+		)
+		var platformErr *platform.Error
+		require.ErrorAs(err, &platformErr)
+		assert.Equal(platform.ErrCodeTransient, platformErr.Code)
+		assert.Contains(platformErr.Hint, "squash commits was already disabled")
+	})
+}
+
+type mergeTimeoutTransport struct {
+	base http.RoundTripper
+}
+
+func (m mergeTimeoutTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Method == http.MethodPut && r.URL.EscapedPath() == "/api/v4/projects/42/merge_requests/7/merge" {
+		return nil, context.DeadlineExceeded
+	}
+	return m.base.RoundTrip(r)
 }
 
 func TestGitLabMergeMergeRequestClassifies409s(t *testing.T) {

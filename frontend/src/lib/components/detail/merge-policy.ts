@@ -129,8 +129,9 @@ export function reviewBlocksMerge(
 }
 
 const GIT_TRAILER_LINE = /^[A-Za-z0-9-]+[ \t]*:[ \t]*(?!\/\/)/;
-const GIT_SIGNED_OFF_BY = /^signed-off-by[ \t]*:/i;
-const GIT_CHERRY_PICK_LINE = /^\(cherry picked from commit [0-9a-f]+\)$/i;
+// Git's trailer.c matches git-generated prefixes case-sensitively.
+const GIT_SIGNED_OFF_BY = /^Signed-off-by: /;
+const GIT_CHERRY_PICK_LINE = /^\(cherry picked from commit /;
 
 /**
  * Whether the final paragraph of a commit message is a Git trailer block, so

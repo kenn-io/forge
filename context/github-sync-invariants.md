@@ -36,9 +36,9 @@ live in [`notifications-in-activity.md`](./notifications-in-activity.md).
   further to retry behind older checks.
   Mark archived reads complete only after listing and revisiting open items.
   If the change search fails, treat every live repository as due and read the
-  least recently read first with spare requests. Without spare requests, refresh
-  pending checks on at most one pull request per credential each sync among
-  those with no edits for a day in quiet repositories.
+  least recently read first with spare requests. In quiet repositories, use
+  only spare requests to refresh checks on pull requests with no edits for a
+  day, least recently read first. Opening a pull request refreshes it immediately.
 
 - **Detail-fetched honesty:** marking an item detail-fetched requires comments,
   reviews, review threads, commits, and system timeline events to match that

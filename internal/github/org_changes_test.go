@@ -738,7 +738,7 @@ func TestOrgChangesQuietDetails(t *testing.T) {
 			repos := h.syncer.TrackedRepos()
 			h.syncer.drainDetailQueue(WithSyncBudget(t.Context()), map[string]bool{h.bucket: true}, repos, repos...)
 			require.Zero(t, h.gql.probedPRs.Load())
-			require.Equal(t, mode == "pending", h.client.conditionalCalls.Load() > 0)
+			require.Zero(t, h.client.conditionalCalls.Load())
 			require.Equal(t, mode == "comment", h.client.issue.conditionalCalls.Load() > 0)
 			require.Equal(t, mode == "truncated" || mode == "recent fetch", unconditional.Load())
 			if mode == "recent fetch" {
@@ -962,45 +962,35 @@ func TestOrgChangesCommentAfterPendingChecks(t *testing.T) {
 }
 
 func TestOrgChangesRotatePendingChecks(t *testing.T) {
-	ctx := t.Context()
-	budget := NewSyncBudget(1000)
-	budget.now = func() time.Time { return budget.windowStart.Add(30 * time.Minute) }
-	budget.Spend(500)
-	var reads []int
-	now := time.Now().UTC()
-	updated := func(n int) time.Time { return now.Add(-48*time.Hour - time.Duration(n)*time.Hour) }
-	client := &mockClient{budget: budget, getPullRequestFn: func(_ context.Context, _, _ string, n int) (*gh.PullRequest, error) {
-		reads = append(reads, n)
-		return buildOpenPR(n, updated(n)), nil
-	}}
-	s := orgTestRepos(t, 1, "", client)
-	s.updateHosts(func(h *providerHostState) { h.budgets = map[string]*SyncBudget{"github.com": budget} })
-	repos := s.TrackedRepos()
-	for _, n := range []int{1, 2} {
-		pr, err := NormalizePR(repos[0].RepoID, buildOpenPR(n, updated(n)))
-		require.NoError(t, err)
-		fetched := now.Add(-time.Duration(n) * time.Hour)
-		pr.DetailFetchedAt, pr.CIHadPending = &fetched, true
-		_, err = s.db.UpsertMergeRequest(ctx, pr)
-		require.NoError(t, err)
+	for _, fail := range []bool{false, true} {
+		t.Run(fmt.Sprintf("first read fails=%t", fail), func(t *testing.T) {
+			ctx := t.Context()
+			budget := NewSyncBudget(1000)
+			budget.now = func() time.Time { return budget.windowStart.Add(30 * time.Minute) }
+			var reads []int
+			now := time.Now().UTC()
+			updated := func(n int) time.Time { return now.Add(-48*time.Hour - time.Duration(n)*time.Hour) }
+			client := &mockClient{budget: budget, getPullRequestFn: func(_ context.Context, _, _ string, n int) (*gh.PullRequest, error) {
+				reads = append(reads, n)
+				if fail && n == 2 {
+					return nil, errors.New("read failed")
+				}
+				return buildOpenPR(n, updated(n)), nil
+			}}
+			s := orgTestRepos(t, 1, "", client)
+			s.updateHosts(func(h *providerHostState) { h.budgets = map[string]*SyncBudget{"github.com": budget} })
+			repos := s.TrackedRepos()
+			for _, n := range []int{1, 2} {
+				pr, err := NormalizePR(repos[0].RepoID, buildOpenPR(n, updated(n)))
+				require.NoError(t, err)
+				fetched := now.Add(-time.Duration(n) * time.Hour)
+				pr.DetailFetchedAt, pr.CIHadPending = &fetched, true
+				_, err = s.db.UpsertMergeRequest(ctx, pr)
+				require.NoError(t, err)
+			}
+			// PR 1 has the newer edit, but PR 2 has waited longer for a check.
+			s.drainDetailQueue(WithSyncBudget(ctx), map[string]bool{"github.com": true}, repos, repos...)
+			require.Equal(t, []int{2, 1}, reads)
+		})
 	}
-	// PR 1 has the newer edit, but PR 2 has waited longer for a check.
-	for _, want := range []int{2, 1} {
-		reads = nil
-		s.drainDetailQueue(WithSyncBudget(ctx), map[string]bool{"github.com": true}, repos, repos...)
-		require.Equal(t, []int{want}, reads)
-	}
-}
-
-func TestOrgChangesPendingAtExactBudget(t *testing.T) {
-	h := newDrainFreshnessHarness(t)
-	ctx := t.Context()
-	_, err := h.syncer.db.WriteDB().ExecContext(ctx, "UPDATE forge_merge_requests SET updated_at = datetime('now', '-2 days')")
-	require.NoError(t, err)
-	require.NoError(t, h.syncer.db.UpdateMRDetailFetchedByRepoID(ctx, h.repoID, 7, true))
-	// Leave exactly enough requests for one PR read, including identity verification.
-	_, reads := h.meter(t, detailWorstCaseAttemptCost(platform.KindGitHub, QueueItemPR))
-	repos := h.syncer.TrackedRepos()
-	h.syncer.drainDetailQueue(WithSyncBudget(ctx), map[string]bool{h.bucket: true}, repos, repos...)
-	require.Positive(t, reads.Load())
 }

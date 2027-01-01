@@ -90,33 +90,17 @@ func (s *Syncer) drainDetailQueue(
 		unchanged[detailRepoKey(repoPlatform(r), repoHost(r), r.Owner, r.Name)] = true
 	}
 	probedAt := s.nowUTC()
-	isQuiet := func(qi *QueueItem) bool {
-		return unchanged[detailRepoKey(qi.Platform, qi.PlatformHost, qi.RepoOwner, qi.RepoName)]
-	}
-	old := func(qi *QueueItem) bool {
-		return isQuiet(qi) && !updatedSinceLastFetch(qi) && probedAt.Sub(qi.UpdatedAt) >= dailyRefetchInterval
-	}
 	for i := range items {
 		item := &items[i]
-		if isQuiet(item) {
+		if unchanged[detailRepoKey(item.Platform, item.PlatformHost, item.RepoOwner, item.RepoName)] {
 			item.LargeRepo, item.Starred, item.Watched = true, false, false
+			item.spareOnly = !updatedSinceLastFetch(item) && probedAt.Sub(item.UpdatedAt) >= dailyRefetchInterval
 		}
 	}
 	queue := BuildQueue(items, time.Now())
 	if len(queue) == 0 {
 		return nil
 	}
-	if len(quiet) > 0 {
-		// Rotate the single pending read behind active work, even when
-		// GitHub keeps reporting the same update time and CI state.
-		for i := range queue {
-			if qi := &queue[i]; !qi.dailyDue && old(qi) {
-				qi.Score = -float64(qi.DetailFetchedAt.Unix())
-			}
-		}
-		slices.SortFunc(queue, QueueItem.Compare)
-	}
-
 	var targets []freshnessTarget
 	var pacing freshnessProbePacing
 	for _, qi := range queue {
@@ -132,7 +116,7 @@ func (s *Syncer) drainDetailQueue(
 			continue
 		}
 		budget := s.hosts().budgets[bucket]
-		if budget == nil || qi.dailyDue || old(&qi) && budget.spare() < qi.WorstCaseCost() || s.featureCooldowns.inCooldown(repo, qi.feature(), probedAt) {
+		if budget == nil || qi.dailyDue || qi.spareOnly && budget.spare() < qi.WorstCaseCost() || s.featureCooldowns.inCooldown(repo, qi.feature(), probedAt) {
 			continue
 		}
 		target := detailFreshnessTarget(qi)
@@ -177,7 +161,7 @@ func (s *Syncer) drainDetailQueue(
 	}()
 
 	// Track which hosts are exhausted so we skip quickly.
-	exhausted, pendingRead := make(map[string]bool), make(map[string]bool) // Without spare, read one pending item.
+	exhausted := make(map[string]bool)
 	repoResolutions := make(repoResolutionCache)
 
 	failed, batched := make(map[string]bool), make(map[string]bool)
@@ -222,7 +206,7 @@ func (s *Syncer) drainDetailQueue(
 			continue
 		}
 		budget := s.hosts().budgets[bucket]
-		if budget == nil || old(qi) && budget.spare() < qi.WorstCaseCost() && (pendingRead[bucket] || !qi.CIHadPending && !qi.MergeabilityPending) {
+		if budget == nil || qi.spareOnly && budget.spare() < qi.WorstCaseCost() {
 			probe.abandon()
 			continue
 		}
@@ -302,7 +286,6 @@ func (s *Syncer) drainDetailQueue(
 		itemCtx := withCloneRepositoryIdentity(ctx, repo)
 		itemCtx, degraded := withDegradedSyncTracking(itemCtx)
 		readStarted := time.Now()
-		pendingRead[bucket] = pendingRead[bucket] || qi.CIHadPending || qi.MergeabilityPending
 
 		var providerCalls int
 		if qi.Type == QueueItemPR {

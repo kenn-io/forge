@@ -1192,7 +1192,7 @@
   const suggestionSubmissionBusy = $derived(applyingSuggestionKey !== null || savingSuggestionBatch);
   const currentReviewThreadsByID = $derived.by(() => {
     const map = new Map<string, ReviewThread>();
-    for (const event of events) {
+    for (const event of orderingEvents) {
       const thread = eventDiffThread(event);
       if (thread && !map.has(thread.id)) map.set(thread.id, thread);
     }

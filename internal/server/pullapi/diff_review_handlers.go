@@ -308,8 +308,8 @@ func validateReviewSuggestionThread(thread db.MRReviewThread, expectedHeadSHA st
 	if reviewThreadMetadataOutdated(thread.MetadataJSON) {
 		return httpapi.Conflict(
 			httpapi.CodeConflict,
-			"target changed since it was reviewed; refresh and retry",
-			map[string]any{"reason": "stale_state"},
+			"review suggestion is outdated",
+			map[string]any{"reason": "conflict"},
 		)
 	}
 	lineRange := thread.Range

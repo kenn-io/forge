@@ -3411,7 +3411,7 @@ func TestAPIApplyReviewSuggestionRejectsOutdatedGitHubSuggestionAndCrossSideRang
 		require.Equal(http.StatusConflict, rrOutdated.Code, nodeID+": "+rrOutdated.Body.String())
 		var outdatedProblem serverfake.RawProblemDetail
 		require.NoError(json.NewDecoder(rrOutdated.Body).Decode(&outdatedProblem))
-		assert.Equal("stale_state", outdatedProblem.Details["reason"])
+		assert.Equal("conflict", outdatedProblem.Details["reason"])
 		assert.Empty(provider.AppliedSuggestions)
 	}
 

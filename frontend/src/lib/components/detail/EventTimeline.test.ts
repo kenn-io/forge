@@ -1570,7 +1570,12 @@ describe("EventTimeline", () => {
         metadata_json: JSON.stringify({ provider_outdated: true }),
       },
     });
-    await rerender({ ...props, events: [outdatedEvent] });
+    await rerender({ ...props, events: [outdatedEvent], orderingEvents: [outdatedEvent] });
+    expect(screen.queryByText("1 suggestion in batch")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Commit batch" })).toBeNull();
+
+    // Hiding the outdated thread behind a timeline filter must not restore it to the batch.
+    await rerender({ ...props, events: [], orderingEvents: [outdatedEvent] });
     expect(screen.queryByText("1 suggestion in batch")).toBeNull();
     expect(screen.queryByRole("button", { name: "Commit batch" })).toBeNull();
     expect(applySuggestion).not.toHaveBeenCalled();

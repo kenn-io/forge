@@ -979,7 +979,9 @@ func TestApplyReviewSuggestionsVerifiesLiveThreadIsNotOutdated(t *testing.T) {
 	require.Error(err)
 	var platformErr *platform.Error
 	require.ErrorAs(err, &platformErr)
-	assert.Equal(platform.ErrCodeStaleState, platformErr.Code)
+	assert.Equal(platform.ErrCodeConflict, platformErr.Code)
+	assert.Equal("conflict", platformErr.Details["reason"])
+	assert.Contains(platformErr.Hint, "outdated")
 	assert.Equal(1, threadCheckCalls)
 	assert.Zero(contentCalls)
 	assert.Zero(commitCalls)

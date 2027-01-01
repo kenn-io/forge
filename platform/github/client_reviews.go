@@ -267,7 +267,7 @@ func (c *Client) ensureReviewSuggestionThreadsCurrent(
 		}
 		node := byID[id]
 		if node == nil || node.IsOutdated || node.Line == nil || *node.Line <= 0 {
-			return c.githubSuggestionStaleState("review suggestion is outdated; refresh and retry")
+			return c.githubSuggestionConflict("conflict", "this suggestion is outdated; refresh the pull request")
 		}
 		if strings.ToLower(strings.TrimSpace(node.DiffSide)) != "right" ||
 			(node.StartLine != nil && strings.ToLower(strings.TrimSpace(node.StartDiffSide)) == "left") {
@@ -279,7 +279,7 @@ func (c *Client) ensureReviewSuggestionThreadsCurrent(
 		}
 		if node.Path != suggestion.Range.Path || *node.Line != suggestion.Range.Line ||
 			!sameOptionalInt(node.StartLine, suggestion.Range.StartLine) {
-			return c.githubSuggestionStaleState("review suggestion lines changed since they were reviewed; refresh and retry")
+			return c.githubSuggestionConflict("conflict", "this suggestion's diff lines changed; refresh the pull request")
 		}
 	}
 	return nil
@@ -312,13 +312,17 @@ func (c *Client) ensureReviewSuggestionHeadRepoReachable(
 }
 
 func (c *Client) githubSuggestionConflict(reason string, message string) error {
-	return &platform.Error{
+	pe := &platform.Error{
 		Code:         platform.ErrCodeConflict,
 		Provider:     platform.KindGitHub,
 		PlatformHost: c.platformHost,
 		Details:      map[string]string{"reason": reason},
 		Err:          fmt.Errorf("%s", message),
 	}
+	if reason == "conflict" {
+		pe.Hint = message
+	}
+	return pe
 }
 
 func (c *Client) githubSuggestionStaleState(message string) error {

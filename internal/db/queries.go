@@ -1434,6 +1434,59 @@ func (d *DB) EmptyUnreadRepos(ctx context.Context) (map[int64]bool, error) {
 	return empty, rows.Err()
 }
 
+type RepoCheck struct {
+	ID                   int64
+	Issues, PullRequests int
+	LatestRelease        *string
+}
+
+func (d *DB) DueRepoChecks(ctx context.Context, ids []int64, before time.Time, limit int) ([]RepoCheck, error) {
+	payload, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := d.roQueryContext(ctx, `SELECT r.id,
+        (SELECT count(*) FROM forge_issues i WHERE i.repo_id = r.id AND i.state = 'open'
+          AND NOT EXISTS (SELECT 1 FROM forge_archive_items ai
+            WHERE ai.repo_id = r.id AND ai.item_type = 'issue'
+              AND ai.item_number = i.number AND ai.lifecycle_state = 'removed_upstream')),
+        (SELECT count(*) FROM forge_merge_requests mr WHERE mr.repo_id = r.id AND mr.state = 'open'
+          AND NOT EXISTS (SELECT 1 FROM forge_archive_items ai
+            WHERE ai.repo_id = r.id AND ai.item_type = 'merge_request'
+              AND ai.item_number = mr.number AND ai.lifecycle_state = 'removed_upstream')),
+        CASE WHEN o.repo_id IS NULL THEN NULL WHEN o.latest_release_published_at IS NOT NULL AND NOT o.latest_release_prerelease THEN o.latest_release_tag ELSE '' END
+        FROM forge_repos r LEFT JOIN forge_repo_overviews o ON o.repo_id = r.id
+        WHERE r.id IN (SELECT value FROM json_each(?)) AND (issues_full_read_at IS NULL OR issues_full_read_at <= ?)
+        ORDER BY issues_full_read_at, r.id LIMIT ?`, string(payload), canonicalUTCTime(before), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []RepoCheck
+	for rows.Next() {
+		var row RepoCheck
+		if err := rows.Scan(&row.ID, &row.Issues, &row.PullRequests, &row.LatestRelease); err != nil {
+			return nil, err
+		}
+		result = append(result, row)
+	}
+	return result, rows.Err()
+}
+
+// MarkReposChecked also records an unfinished read when a difference needs reconciliation.
+func (d *DB) MarkReposChecked(ctx context.Context, ids []int64, at time.Time, owed *time.Time) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	payload, err := json.Marshal(ids)
+	if err != nil {
+		return err
+	}
+	_, err = d.execContext(ctx, `UPDATE forge_repos SET issues_full_read_at = ?, last_sync_started_at = coalesce(?, last_sync_started_at)
+        WHERE id IN (SELECT value FROM json_each(?))`, canonicalUTCTime(at), owed, string(payload))
+	return err
+}
+
 // MarkReposCurrent advances successful reads confirmed by an organization query.
 // A concurrent failed or unfinished read must still be retried.
 func (d *DB) MarkReposCurrent(ctx context.Context, ids []int64, at time.Time) error {

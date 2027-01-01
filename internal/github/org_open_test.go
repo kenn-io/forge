@@ -15,7 +15,9 @@ import (
 	"github.com/shurcooL/githubv4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/archive"
 	"go.kenn.io/forge/internal/db"
+	"go.kenn.io/forge/platform"
 )
 
 func newOrgRepos(t *testing.T, n int, url string, client Client) *Syncer {
@@ -39,7 +41,7 @@ func TestOrgOpenFirstPass(t *testing.T) {
 			return ""
 		}
 		searches.Add(1)
-		assert.Equal(t, 50, strings.Count(req.Variables.Query, "repo:acme/"))
+		assert.LessOrEqual(t, strings.Count(req.Variables.Query, "repo:acme/"), 50)
 		if !strings.Contains(req.Variables.Query, "repo:acme/repo090 ") {
 			return ""
 		}
@@ -156,7 +158,7 @@ func TestOrgOpenFailures(t *testing.T) {
 			})
 			s := newOrgRepos(t, 102, server.URL, &mockClient{})
 			repos := s.TrackedRepos()
-			require.Len(t, orgRun(t, s), 1)
+			require.Equal(t, []string{"repo000"}, orgRun(t, s))
 			require.EqualValues(t, 3, calls.Load())
 			require.Contains(t, s.Status().LastError, "1 of 2")
 			row, err := s.db.GetRepoByID(ctx, repos[90].RepoID)
@@ -166,13 +168,15 @@ func TestOrgOpenFailures(t *testing.T) {
 			require.NoError(t, err)
 			require.Nil(t, issue)
 			if all {
-				require.Len(t, orgRun(t, s), 1)
+				require.Equal(t, []string{"repo001"}, orgRun(t, s))
 				return
 			}
 			row, err = s.db.GetRepoByID(ctx, repos[101].RepoID)
 			require.NoError(t, err)
 			require.NotNil(t, row.LastSyncCompletedAt)
-			require.Contains(t, orgRun(t, s), "repo090")
+			require.Equal(t, []string{"repo051"}, orgRun(t, s))
+			require.Equal(t, []string{"repo052"}, orgRun(t, s))
+			require.EqualValues(t, 5, calls.Load())
 		})
 	}
 }
@@ -185,7 +189,7 @@ func TestOrgOpenRefreshDuringFullSync(t *testing.T) {
 			s := newOrgRepos(t, 103, server.URL, &mockClient{})
 			s.updateHosts(func(state *providerHostState) {
 				state.budgets = testBudget(2500)
-				state.budgets["github.com"].Spend(1000)
+				state.budgets["github.com"].Spend(2300)
 			})
 			target := s.TrackedRepos()[90]
 			queue := sync.OnceFunc(func() {
@@ -210,8 +214,15 @@ func TestOrgOpenRefreshDuringFullSync(t *testing.T) {
 func TestOrgOpenChanges(t *testing.T) {
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Second)
-	var failed, indexed atomic.Bool
+	var indexed atomic.Bool
 	server := orgServer(t, func(req orgRequest) string {
+		if strings.Contains(req.Query, "fragment summary") {
+			return repoAnswers(req, func(i int, row map[string]any) {
+				if i == 90 {
+					row["issues"] = map[string]int{"totalCount": 1}
+				}
+			})
+		}
 		if req.Variables.Query == "" {
 			return ""
 		}
@@ -220,9 +231,6 @@ func TestOrgOpenChanges(t *testing.T) {
 				return fmt.Sprintf(`{"search":{"issueCount":1,"nodes":[%s]}}`, openNode("Issue", "repo090", 2, now.Add(-24*time.Hour)))
 			}
 			return ""
-		}
-		if failed.Load() {
-			return `null,"errors":[{"message":"offline"}]`
 		}
 		if !indexed.Load() {
 			return ""
@@ -234,10 +242,10 @@ func TestOrgOpenChanges(t *testing.T) {
 	s.interval = 20 * time.Minute
 	s.updateHosts(func(state *providerHostState) {
 		state.budgets = testBudget(2500)
-		state.budgets["github.com"].Spend(1000)
+		state.budgets["github.com"].Spend(2300)
 	})
 	added := now.Add(500 * time.Millisecond)
-	_, err := s.db.WriteDB().ExecContext(ctx, "UPDATE forge_repos SET created_at = ?", added)
+	_, err := s.db.WriteDB().ExecContext(ctx, "UPDATE forge_repos SET created_at = ?, is_private = NULL", added)
 	require.NoError(t, err)
 	s.SetClock(func() time.Time { return added.Add(10 * time.Minute) })
 	var results []RepoSyncResult
@@ -248,16 +256,10 @@ func TestOrgOpenChanges(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, row.LastSyncCompletedAt)
 	require.True(t, added.Equal(*row.LastSyncCompletedAt))
-	failed.Store(true)
-	require.Empty(t, orgRun(t, s))
-	require.Contains(t, s.Status().LastError, "offline")
-	row, err = s.db.GetRepoByID(ctx, repos[90].RepoID)
-	require.NoError(t, err)
-	require.True(t, added.Equal(*row.LastSyncCompletedAt))
-	failed.Store(false)
 	// A quiet pass advances completion before GitHub indexes the comment.
 	require.Empty(t, orgRun(t, s))
 	indexed.Store(true)
+	s.updateHosts(func(state *providerHostState) { state.budgets = testBudget(2500) })
 	s.SetClock(func() time.Time { return now.Add(72 * time.Hour) })
 	s.SetParallelism(1)
 	require.Equal(t, []string{"repo090", "repo000", "repo001"}, orgRun(t, s))
@@ -321,7 +323,12 @@ func TestOrgOpenConfigReload(t *testing.T) {
 		case <-ctx.Done():
 		}
 	})
-	client := &mockClient{listOpenPRsFn: func(context.Context, string, string) ([]*gh.PullRequest, error) { block(); return nil, nil }}
+	client := &mockClient{listOpenPRsFn: func(_ context.Context, _, name string) ([]*gh.PullRequest, error) {
+		if name == "repo000" {
+			block()
+		}
+		return nil, nil
+	}}
 	var searches atomic.Int32
 	server := orgServer(t, func(req orgRequest) string {
 		if strings.Contains(req.Variables.Query, "is:open") {
@@ -346,57 +353,98 @@ func TestOrgOpenConfigReload(t *testing.T) {
 }
 
 func TestOrgOpenCredentialQuota(t *testing.T) {
-	client := &mockClient{}
-	var searches atomic.Int32
-	server := orgServer(t, func(req orgRequest) string {
-		if strings.Contains(req.Variables.Query, "is:open") {
-			searches.Add(1)
-		}
-		return ""
-	})
-	s := newOrgRepos(t, 202, server.URL, client)
-	repos := s.TrackedRepos()
-	exhausted := NewRateTracker(s.db, "github.com", "user:2", "graphql")
-	exhausted.UpdateFromRate(Rate{Limit: 5000, Remaining: 0, Reset: time.Now().Add(time.Hour)})
-	var routes []*Route
-	for i, r := range repos {
-		credential := "user:1"
-		var tracker *RateTracker
-		if i >= 101 {
-			credential = "user:2"
-			tracker = exhausted
-		}
-		routes = append(routes, &Route{Key: RouteKey{Host: "github.com", Owner: r.Owner, Name: r.Name}, CredentialKey: credential, ReadIdentity: IdentityKey{Host: "github.com", Principal: credential}, Client: client, Fetcher: NewGraphQLFetcherWithClient(githubv4.NewEnterpriseClient(server.URL, server.Client()), tracker)})
-	}
-	router, err := NewHostRouter("github.com", routes...)
-	require.NoError(t, err)
-	s.SetGitHubRouters(map[string]*HostRouter{"github.com": router})
-	orgRun(t, s)
-	require.EqualValues(t, 2, searches.Load())
-	require.Contains(t, s.Status().LastError, "acme/repo102")
-	for _, i := range []int{90, 190} {
-		row, err := s.db.GetRepoByID(t.Context(), repos[i].RepoID)
-		require.NoError(t, err)
-		require.Equal(t, i == 90, row.LastSyncCompletedAt != nil)
+	for _, shared := range []bool{false, true} {
+		t.Run(fmt.Sprintf("shared=%t", shared), func(t *testing.T) {
+			client := &mockClient{}
+			var searches atomic.Int32
+			server := orgServer(t, func(req orgRequest) string {
+				if strings.Contains(req.Variables.Query, "is:open") {
+					searches.Add(1)
+				}
+				return ""
+			})
+			s := newOrgRepos(t, 202, server.URL, client)
+			repos := s.TrackedRepos()
+			exhausted := NewRateTracker(s.db, "github.com", "user:2", "graphql")
+			exhausted.UpdateFromRate(Rate{Limit: 5000, Remaining: 0, Reset: time.Now().Add(time.Hour)})
+			httpClient := server.Client()
+			if shared {
+				s.SetParallelism(1)
+				httpClient = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+					searches.Add(1)
+					return nil, platform.ErrRateLimited
+				})}
+			}
+			var routes []*Route
+			for i, r := range repos {
+				credential := "user:1"
+				var tracker *RateTracker
+				if i >= 101 {
+					credential = "user:2"
+					tracker = exhausted
+				}
+				principal := credential
+				if shared {
+					principal = "user:123"
+					tracker = nil
+				}
+				routes = append(routes, &Route{Key: RouteKey{Host: "github.com", Owner: r.Owner, Name: r.Name}, CredentialKey: credential, ReadIdentity: IdentityKey{Host: "github.com", Principal: principal}, Client: client, Fetcher: NewGraphQLFetcherWithClient(githubv4.NewEnterpriseClient(server.URL, httpClient), tracker)})
+			}
+			router, err := NewHostRouter("github.com", routes...)
+			require.NoError(t, err)
+			s.SetGitHubRouters(map[string]*HostRouter{"github.com": router})
+			if shared {
+				bucket, err := s.bucketKeyForRepo(repos[0], false)
+				require.NoError(t, err)
+				s.updateHosts(func(state *providerHostState) {
+					state.budgets = map[string]*SyncBudget{bucket: testBudget(16)["github.com"]}
+				})
+				require.Len(t, orgRun(t, s), 1)
+				require.EqualValues(t, 1, searches.Load())
+				return
+			}
+			orgRun(t, s)
+			require.EqualValues(t, 2, searches.Load())
+			require.Contains(t, s.Status().LastError, "rate_limited")
+			for _, i := range []int{90, 190} {
+				row, err := s.db.GetRepoByID(t.Context(), repos[i].RepoID)
+				require.NoError(t, err)
+				require.Equal(t, i == 90, row.LastSyncCompletedAt != nil)
+			}
+		})
 	}
 }
 
 func TestOrgOpenReusedName(t *testing.T) {
 	server := orgServer(t, func(req orgRequest) string {
-		if strings.Contains(req.Variables.Query, "repo:acme/repo090 ") {
+		if strings.Contains(req.Variables.Query, "repo:acme/repo051 ") {
 			return fmt.Sprintf(`{"search":{"issueCount":2,"nodes":[%s,%s]}}`, openNode("Issue", "replacement", 1, time.Now()), openNode("Issue", "repo091", 2, time.Now()))
 		}
 		return ""
 	})
-	s := newOrgRepos(t, 101, server.URL, &mockClient{})
+	client := &mockClient{getRepositoryFn: func(_ context.Context, owner, name string) (*gh.Repository, error) {
+		id := testRepoID(owner, name)
+		if name == "repo051" {
+			name = "renamed"
+		}
+		return &gh.Repository{ID: &id, Owner: &gh.User{Login: &owner}, Name: &name}, nil
+	}, getIssueFn: func(_ context.Context, _, _ string, number int) (*gh.Issue, error) {
+		return buildOpenIssue(number, time.Now()), nil
+	}}
+	s := newOrgRepos(t, 101, server.URL, client)
 	orgRun(t, s)
 	repos := s.TrackedRepos()
 	issue, err := s.db.GetIssueByRepoIDAndNumber(t.Context(), repos[91].RepoID, 2)
 	require.NoError(t, err)
 	require.NotNil(t, issue)
-	row, err := s.db.GetRepoByID(t.Context(), repos[90].RepoID)
+	row, err := s.db.GetRepoByID(t.Context(), repos[51].RepoID)
 	require.NoError(t, err)
 	require.Nil(t, row.LastSyncCompletedAt)
+	require.ElementsMatch(t, []string{"repo051", "repo091"}, orgRun(t, s))
+	row, err = s.db.GetRepoByID(t.Context(), repos[51].RepoID)
+	require.NoError(t, err)
+	require.Equal(t, "renamed", row.Name)
+	require.NotNil(t, row.LastSyncCompletedAt)
 }
 
 func TestOrgOpenYieldsAfterInterval(t *testing.T) {
@@ -409,7 +457,95 @@ func TestOrgOpenYieldsAfterInterval(t *testing.T) {
 		return ""
 	})
 	s := newOrgRepos(t, 101, server.URL, &mockClient{})
+	s.SetParallelism(1)
 	s.SetClock(func() time.Time { return now.Add(time.Duration(searches.Load()) * s.interval) })
 	orgRun(t, s)
 	require.EqualValues(t, 1, searches.Load())
+}
+
+func TestOrgOpenArchiveSeed(t *testing.T) {
+	for _, n := range []int{100, 101} {
+		t.Run(strconv.Itoa(n), func(t *testing.T) {
+			d := openTestDB(t)
+			provider := &syncTestRepositoryReadProvider{syncTestReadProvider: &syncTestReadProvider{kind: platform.KindGitHub, host: "github.com"}, getRepositoryFn: func(_ context.Context, ref platform.RepoRef) (platform.Repository, error) {
+				return platform.Repository{Ref: ref}, nil
+			}}
+			registry, err := platform.NewRegistry(provider)
+			require.NoError(t, err)
+			s := NewSyncerWithRegistry(registry, d, nil, nil, time.Hour, nil, nil)
+			t.Cleanup(s.Stop)
+			service, err := archive.NewService(d, registry, nil, s, nil, nil)
+			require.NoError(t, err)
+			s.SetArchiveService(service)
+			var repos []RepoRef
+			for i := range n {
+				name := fmt.Sprintf("repo%03d", i)
+				repos = append(repos, RepoRef{Platform: platform.KindGitHub, PlatformHost: "github.com", Owner: "acme", Name: name, RepoPath: "acme/" + name, Key: platform.RepositoryIDKey(int64(i + 1))})
+			}
+			repos[0].ConfiguredRepoPath = repos[0].RepoPath
+			require.NoError(t, s.SetReposWithContext(t.Context(), repos, false))
+			if n == 100 {
+				require.EqualValues(t, 100, provider.getRepositoryCalls.Load())
+			} else {
+				require.EqualValues(t, 1, provider.getRepositoryCalls.Load())
+				_, err = d.WriteDB().ExecContext(t.Context(), `INSERT INTO forge_repos (platform,platform_host,platform_repo_id,github_node_id,owner,name,repo_path,owner_key,name_key,repo_path_key,lifecycle_state)
+ VALUES ('github','github.com',0,'R_example','acme','legacy','acme/legacy','acme','legacy','acme/legacy','inactive')`)
+				require.NoError(t, err)
+				legacy := RepoRef{Platform: platform.KindGitHub, PlatformHost: "github.com", Owner: "acme", Name: "legacy", RepoPath: "acme/legacy", Key: platform.RepositoryIDKey(999)}
+				require.NoError(t, s.SetReposWithContext(t.Context(), append(repos, legacy), false))
+				require.Contains(t, s.TrackedRepos(), legacy)
+			}
+		})
+	}
+}
+
+func TestOrgOpenArchiveBeforeDeadline(t *testing.T) {
+	var lists, lookups atomic.Int32
+	server := orgServer(t, func(req orgRequest) string {
+		if strings.Contains(req.Query, "fragment summary") {
+			return repoAnswers(req, func(i int, row map[string]any) { row["isArchived"] = i == 100 })
+		}
+		if strings.Contains(req.Variables.Query, "is:open") {
+			lists.Add(1)
+		}
+		return ""
+	})
+	client := &mockClient{getRepositoryFn: func(_ context.Context, o, n string) (*gh.Repository, error) {
+		if n == "repo100" {
+			lookups.Add(1)
+		}
+		return &gh.Repository{ID: new(testRepoID(o, n)), Owner: &gh.User{Login: &o}, Name: &n, Archived: new(n == "repo100")}, nil
+	}}
+	s := newOrgRepos(t, 101, server.URL, client)
+	repos := s.TrackedRepos()
+	repos[100].Archived = true
+	s.SetRepos(repos)
+	s.SetParallelism(1)
+	now := time.Now().UTC()
+	s.SetClock(func() time.Time { return now.Add(time.Duration(lists.Load()) * s.interval) })
+	for range 3 {
+		orgRun(t, s)
+	}
+	require.EqualValues(t, 1, lookups.Load())
+}
+
+func TestOrgOpenIdleAdditionWithoutSpare(t *testing.T) {
+	ctx := t.Context()
+	var read atomic.Bool
+	server := orgServer(t, func(orgRequest) string { return "" })
+	s := orgTestRepos(t, 102, server.URL, &mockClient{listOpenPRsFn: func(_ context.Context, _, name string) ([]*gh.PullRequest, error) {
+		if name == "repo101" {
+			read.Store(true)
+		}
+		return nil, nil
+	}})
+	repos := s.TrackedRepos()
+	_, err := s.db.WriteDB().ExecContext(ctx, "UPDATE forge_repos SET last_sync_started_at=NULL,last_sync_completed_at=NULL WHERE id=?", repos[101].RepoID)
+	require.NoError(t, err)
+	budget := NewSyncBudget(2500)
+	budget.Spend(budget.spare())
+	s.updateHosts(func(h *providerHostState) { h.budgets = map[string]*SyncBudget{"github.com": budget} })
+	s.TriggerRunForAdded(ctx, repos[101:])
+	require.Eventually(t, func() bool { return !s.Syncing() }, 5*time.Second, 10*time.Millisecond)
+	require.True(t, read.Load())
 }

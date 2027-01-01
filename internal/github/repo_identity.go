@@ -92,12 +92,15 @@ func (s *Syncer) reconcileArchivedRepos(
 	return live, archived
 }
 
-func (s *Syncer) finishArchivedRepo(ctx context.Context, repo repoObservation, state *runState) {
+func (s *Syncer) finishArchivedRepo(ctx context.Context, repo repoObservation, state *runState, listed bool) {
 	if ctx.Err() != nil || s.backgroundReserveExhausted(repo.resolved, QuotaResourceREST, false) {
 		return
 	}
 	repoCtx := withDrainRepoTimeout(withUserRefreshForRepo(ctx, repo.tracked), repo.resolved)
 	readPRs, err := s.readArchivedItems(repoCtx, repo.resolved, repo.id)
+	if listed && err == nil {
+		err = s.db.UpdateRepoSyncCompleted(ctx, repo.id, s.nowUTC(), "")
+	}
 	s.recordArchivedResult(ctx, state, repo, readPRs, err)
 }
 

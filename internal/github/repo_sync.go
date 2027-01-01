@@ -503,21 +503,29 @@ type archivedItems struct {
 	mrs, issues []int
 }
 
+func (s *Syncer) archivedWorklist(ctx context.Context, repoID int64) (archivedItems, error) {
+	if cached, ok := s.archivedItems.Load(repoID); ok {
+		return cached.(archivedItems), nil
+	}
+	mrs, err := s.db.GetPreviouslyOpenMRNumbers(ctx, repoID, nil)
+	if err != nil {
+		return archivedItems{}, err
+	}
+	issues, err := s.db.GetPreviouslyOpenIssueNumbers(ctx, repoID, nil)
+	if err != nil {
+		return archivedItems{}, err
+	}
+	pending := archivedItems{mrs: mrs, issues: issues}
+	s.archivedItems.Store(repoID, pending)
+	return pending, nil
+}
+
 // Keep an empty worklist after success: genuinely open items must not
 // become polling targets while another item is failing.
 func (s *Syncer) readArchivedItems(ctx context.Context, repo RepoRef, repoID int64) (bool, error) {
-	cached, ok := s.archivedItems.Load(repoID)
-	pending, _ := cached.(archivedItems)
-	if !ok {
-		var err error
-		pending.mrs, err = s.db.GetPreviouslyOpenMRNumbers(ctx, repoID, nil)
-		if err != nil {
-			return false, err
-		}
-		pending.issues, err = s.db.GetPreviouslyOpenIssueNumbers(ctx, repoID, nil)
-		if err != nil {
-			return false, err
-		}
+	pending, err := s.archivedWorklist(ctx, repoID)
+	if err != nil {
+		return false, err
 	}
 	ctx = WithSyncSpendKind(ctx, SyncSpendDetail)
 	var retry archivedItems

@@ -28,12 +28,18 @@ live in [`notifications-in-activity.md`](./notifications-in-activity.md).
 
 - Above 100 tracked GitHub repositories per host and owner, query changed issues,
   pull requests, and pushes per credential. Advance quiet repositories only on a
-  complete answer. Keep pending checks in the detail queue, and rotate full reads
-  daily for deletions and releases. Defer archive checks until after live reads
-  only for these owners and only during full passes.
-  List open items together for more than 100 new repositories per credential.
-  Record completion without a start until the first individual read. Load details
-  on open, on changes, or in the daily rotation while under budget pace.
+  complete answer. List new repositories' open items together. Check repositories
+  by name in batches for identity, archive state, and open counts. For live
+  repositories, check the latest release and releases published since the
+  last individual read. Use spare requests for daily reads of quiet repositories,
+  oldest first, to catch edits the batch misses. Even one spare request allows
+  one individual read. Backdate batch checks in `issues_full_read_at` so they
+  never suppress a full list. Backdate errors further to retry behind older checks.
+  Mark archived reads complete only after listing and revisiting open items.
+  If the change search fails, treat every live repository as due and read the
+  least recently read first with spare requests. In quiet repositories, use
+  only spare requests to refresh checks on pull requests with no edits for a
+  day, least recently read first. Opening a pull request refreshes it immediately.
 
 - **Detail-fetched honesty:** marking an item detail-fetched requires comments,
   reviews, review threads, commits, and system timeline events to match that

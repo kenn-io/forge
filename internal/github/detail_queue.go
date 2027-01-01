@@ -89,17 +89,18 @@ func (s *Syncer) drainDetailQueue(
 	for _, r := range quiet {
 		unchanged[detailRepoKey(repoPlatform(r), repoHost(r), r.Owner, r.Name)] = true
 	}
-	for i, item := range items {
+	probedAt := s.nowUTC()
+	for i := range items {
+		item := &items[i]
 		if unchanged[detailRepoKey(item.Platform, item.PlatformHost, item.RepoOwner, item.RepoName)] {
-			items[i].LargeRepo, items[i].Starred, items[i].Watched = true, false, false
+			item.LargeRepo, item.Starred, item.Watched = true, false, false
+			item.spareOnly = !updatedSinceLastFetch(item) && probedAt.Sub(item.UpdatedAt) >= dailyRefetchInterval
 		}
 	}
 	queue := BuildQueue(items, time.Now())
 	if len(queue) == 0 {
 		return nil
 	}
-
-	probedAt := s.nowUTC()
 	var targets []freshnessTarget
 	var pacing freshnessProbePacing
 	for _, qi := range queue {
@@ -115,13 +116,7 @@ func (s *Syncer) drainDetailQueue(
 			continue
 		}
 		budget := s.hosts().budgets[bucket]
-		if budget == nil {
-			continue
-		}
-		if s.featureCooldowns.inCooldown(repo, qi.feature(), probedAt) {
-			continue
-		}
-		if qi.dailyDue {
+		if budget == nil || qi.dailyDue || qi.spareOnly && budget.spare() < qi.WorstCaseCost() || s.featureCooldowns.inCooldown(repo, qi.feature(), probedAt) {
 			continue
 		}
 		target := detailFreshnessTarget(qi)
@@ -212,7 +207,7 @@ func (s *Syncer) drainDetailQueue(
 			continue
 		}
 		budget := s.hosts().budgets[bucket]
-		if budget == nil {
+		if budget == nil || qi.spareOnly && budget.spare() < qi.WorstCaseCost() {
 			probe.abandon()
 			continue
 		}

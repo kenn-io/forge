@@ -38,6 +38,7 @@ type QueueItem struct {
 	IsOpen              bool
 	LargeRepo           bool
 	dailyDue            bool
+	spareOnly           bool      // unedited for a day in a quiet repository
 	waitingSince        time.Time // orders daily reads oldest-first; zero orders by score
 	nodeID              string
 }
@@ -152,6 +153,9 @@ func isEligible(qi *QueueItem, now time.Time) bool {
 }
 
 func score(qi *QueueItem, now time.Time) float64 {
+	if qi.spareOnly && qi.DetailFetchedAt != nil {
+		return -float64(qi.DetailFetchedAt.Unix()) // behind active work, oldest read first
+	}
 	var s float64
 
 	if updatedSinceLastFetch(qi) {

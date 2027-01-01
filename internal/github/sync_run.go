@@ -43,6 +43,7 @@ func (s *Syncer) TriggerRunWithPriority(
 // TriggerRunForAdded is TriggerRunWithPriority for repositories that were just
 // added. A running sync can take minutes, so they are also synced beside it.
 func (s *Syncer) TriggerRunForAdded(ctx context.Context, added []RepoRef) {
+	added = individualAdditions(added)
 	busy := s.running.Load()
 	if _, accepted := s.TriggerRunWithPriority(ctx, added); !accepted || !busy {
 		return
@@ -66,26 +67,24 @@ func (s *Syncer) SyncConfigAdditions(ctx context.Context, previous, resolved []R
 		return known[gitAccessKey(repo)]
 	})
 	if s.AutomaticSyncEnabled() {
-		if skipped := s.startAddedReads(ctx, added); len(skipped) > 0 {
-			s.TriggerRunWithPriority(ctx, skipped)
+		individual := individualAdditions(added)
+		s.startAddedReads(ctx, individual)
+		if len(individual) < len(added) {
+			s.TriggerRun(ctx)
 		}
 	}
 }
 
-func (s *Syncer) startAddedReads(ctx context.Context, added []RepoRef) []RepoRef {
+func individualAdditions(added []RepoRef) []RepoRef {
+	counts := countGitHubRepos(added)
+	return slices.DeleteFunc(slices.Clone(added), counts.usesOrgChanges)
+}
+
+func (s *Syncer) startAddedReads(ctx context.Context, individual []RepoRef) {
 	s.lifecycleMu.Lock()
 	defer s.lifecycleMu.Unlock()
 	if s.stopped {
-		return nil
-	}
-	counts := countGitHubRepos(added)
-	var skipped, individual []RepoRef
-	for _, repo := range added {
-		if counts.usesOrgChanges(repo) {
-			skipped = append(skipped, repo)
-		} else {
-			individual = append(individual, repo)
-		}
+		return
 	}
 	ctx, cancel := s.mergeWithRunCtx(ctx)
 	s.wg.Go(func() {
@@ -102,7 +101,6 @@ func (s *Syncer) startAddedReads(ctx context.Context, added []RepoRef) []RepoRef
 		}
 		_ = reads.Wait()
 	})
-	return skipped
 }
 
 // TriggerRunForRepos kicks off a non-blocking ad-hoc sync restricted to the
@@ -863,7 +861,9 @@ func (s *Syncer) runOnceWithSlot(
 		archived = append(archived, observations...)
 		return live
 	}
-	repos = reconcileArchived(repos)
+	// List archives first so the deadline does not force repeated identity lookups.
+	repos = slices.Concat(deferredArchives, reconcileArchived(repos))
+	deferredArchives = nil
 	repos = prioritizeRepos(repos, priorityRepos)
 
 	if rateLimitSnapshotCtx.Err() == nil {
@@ -885,6 +885,12 @@ func (s *Syncer) runOnceWithSlot(
 	var picked int
 	if onlyRepos == nil {
 		repos, activeRepos, lists, picked, orgErr = s.splitUnchanged(ctx, counts, repos, priorityRepos, bypassRepos, admitted)
+		repos = slices.DeleteFunc(repos, func(r RepoRef) bool {
+			if r.Archived {
+				deferredArchives = append(deferredArchives, r)
+			}
+			return r.Archived
+		})
 	}
 	quiet := activeRepos
 	total := len(repos)
@@ -939,8 +945,9 @@ func (s *Syncer) runOnceWithSlot(
 		lastErr = orgErr.Error()
 		lastErrorCode = syncErrorCodeFor(orgErr)
 	}
+	var covered map[int64]bool
 	if len(lists) > 0 {
-		wg.Go(func() { s.listOpenItems(ctx, state, lists) })
+		wg.Go(func() { covered = s.listOpenItems(ctx, state, lists) })
 	}
 	for range workers {
 		wg.Go(func() {
@@ -1088,7 +1095,7 @@ dispatch:
 		reconcileArchived(deferredArchives)
 		s.recordDrainTimeouts(ctx, state, results)
 		for _, repo := range append(archived, state.archived...) {
-			s.finishArchivedRepo(ctx, repo, state)
+			s.finishArchivedRepo(ctx, repo, state, covered[repo.id])
 		}
 		results = state.results
 		s.finishSyncPass(pass)
@@ -1124,7 +1131,7 @@ dispatch:
 				cadenceEligibleBuckets[bucket] = false
 			}
 		}
-		// Archived-only buckets are absent from eligibleBuckets — their
+		// Small archived-only buckets are absent from eligibleBuckets — their
 		// refs dropped out before it was computed — but an attempted
 		// archived refresh must advance the bucket's cadence gate too,
 		// or the refresh would rerun every base interval regardless of

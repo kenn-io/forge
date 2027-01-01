@@ -183,14 +183,14 @@ func (b *SyncBudget) Spare() int {
 	return b.spare(false)
 }
 
-// Give pending checks an initial allowance, then count all spending
+// Give pending checks and daily reads an initial allowance, then count all spending
 // against the elapsed share to leave room for the next pass's comments.
-func (b *SyncBudget) spare(pending bool) int {
+func (b *SyncBudget) spare(initialAllowance bool) int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.rollLocked()
 	elapsed := b.now().UTC().Sub(b.windowStart) - b.paceLead
-	if pending {
+	if initialAllowance {
 		elapsed = max(elapsed, b.paceLead)
 	}
 	return max(0, int(float64(b.optionalLimitLocked())*elapsed.Hours())-b.spent)

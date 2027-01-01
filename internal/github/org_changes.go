@@ -207,7 +207,7 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 	for _, group := range groups {
 		at := s.nowUTC()
 		since := at
-		var candidates, fresh []orgCandidate
+		var candidates, fresh, unchanged []orgCandidate
 		listArchive := func(c orgCandidate) {
 			if err := s.db.UpdateRepoSyncStarted(ctx, c.row.ID, at); err != nil {
 				runErr = err
@@ -256,14 +256,16 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 				runErr = fmt.Errorf("check changes for %s: %w", repo.Owner, queryErr)
 			}
 		}
-		var unchanged []orgCandidate
 		for _, c := range candidates {
+			if queryErr != nil {
+				continue
+			}
 			id, _ := c.ref.Key.ID()
 			cutoff := c.row.CreatedAt
 			if c.row.LastSyncStartedAt != nil {
 				cutoff = *c.row.LastSyncStartedAt
 			}
-			if queryErr == nil && !changes[id].Before(cutoff.Add(-s.interval).Truncate(time.Second)) {
+			if !changes[id].Before(cutoff.Add(-s.interval).Truncate(time.Second)) {
 				if c.ref.Archived {
 					s.archivedItems.Delete(c.row.ID)
 					listArchive(c)
@@ -275,14 +277,14 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 		share := int((time.Duration(len(group))*s.interval + dailyRefetchInterval - 1) / dailyRefetchInterval)
 		budget, _ := s.BudgetForRepo(group[0])
 		var owed map[int64]bool
-		if fetcher != nil && len(unchanged) > 0 {
+		if len(unchanged) > 0 {
 			owed, err = s.checkRepos(queryCtx, fetcher, unchanged, at)
 			if err != nil {
 				runErr = err
 			}
 		}
 		if budget != nil {
-			share = min(share, budget.Spare()/14-len(owed))
+			share = min(share, budget.spare(true)/14-len(owed))
 		}
 		var daily []orgCandidate
 		var ids []int64
@@ -295,9 +297,7 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 				continue
 			}
 			skip[c.ref] = true
-			if queryErr == nil {
-				ids = append(ids, c.row.ID)
-			}
+			ids = append(ids, c.row.ID)
 			if c.ref.Archived {
 				continue
 			}

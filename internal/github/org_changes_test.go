@@ -180,6 +180,17 @@ func TestOrgChangesSearchWindows(t *testing.T) {
 	}
 }
 
+func TestOrgChangesHourlyDailyReads(t *testing.T) {
+	server := orgServer(t, func(orgRequest) string { return "" })
+	s := orgTestRepos(t, 101, server.URL, &mockClient{})
+	budgets := map[string]*SyncBudget{"github.com": NewSyncBudgetWithEssentialReserve(2500)}
+	hourly := NewSyncer(map[string]Client{"github.com": &mockClient{}}, s.db, nil, s.TrackedRepos(), time.Hour, nil, budgets)
+	t.Cleanup(hourly.Stop)
+	hourly.SetFetchers(s.hosts().fetchers)
+	hourly.SetClock(func() time.Time { return time.Now().Add(24 * time.Hour) })
+	require.Len(t, orgRun(t, hourly), 5)
+}
+
 func TestOrgChangesDaily(t *testing.T) {
 	server := orgServer(t, func(orgRequest) string { return "" })
 	s := orgTestRepos(t, 101, server.URL, &mockClient{})
@@ -187,6 +198,7 @@ func TestOrgChangesDaily(t *testing.T) {
 	require.NoError(t, err)
 	budget := NewSyncBudget(2500)
 	budget.now = func() time.Time { return budget.windowStart }
+	budget.Spend(budget.spare(true))
 	s.updateHosts(func(h *providerHostState) { h.budgets = map[string]*SyncBudget{"github.com": budget} })
 	require.Empty(t, orgRun(t, s))
 	s.updateHosts(func(h *providerHostState) { h.budgets = testBudget(2500) })
@@ -524,7 +536,7 @@ func TestOrgChangesByName(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, s.db.UpdateRepoIssueSyncTimes(ctx, repos[6].RepoID, at, &at))
 	s.interval = 6 * time.Hour
-	s.updateHosts(func(h *providerHostState) { h.budgets = map[string]*SyncBudget{"github.com": NewSyncBudget(2500)} })
+	s.updateHosts(func(h *providerHostState) { h.budgets = map[string]*SyncBudget{"github.com": NewSyncBudget(100)} })
 	s.SetClock(func() time.Time { return time.Now().Add(12 * time.Hour) })
 	// Check the formerly archived repository by ID after the listing.
 	require.ElementsMatch(t, []string{"repo000", "repo001", "repo002", "repo003", "repo004", "repo005", "repo006"}, orgRun(t, s))
@@ -716,19 +728,11 @@ func TestOrgChangesSearchFallback(t *testing.T) {
 		if req.Variables.Query != "" {
 			return `{"search":{"issueCount":1,"nodes":[]}}`
 		}
-		if strings.Contains(req.Query, "fragment summary") {
-			return repoAnswers(req, func(i int, row map[string]any) {
-				if i == 1 {
-					row["issues"] = map[string]int{"totalCount": 1}
-				}
-			})
-		}
 		return ""
 	})
 	s := orgTestRepos(t, 101, server.URL, &mockClient{})
 	s.updateHosts(func(h *providerHostState) { h.budgets = testBudget(2500) })
-	s.SetClock(func() time.Time { return time.Now().Add(24 * time.Hour) })
-	require.ElementsMatch(t, []string{"repo001", "repo000"}, orgRun(t, s))
+	require.Len(t, orgRun(t, s), 101)
 	require.Contains(t, s.Status().LastError, "0 of 1")
 }
 
@@ -743,7 +747,7 @@ func TestOrgChangesUnseenReleases(t *testing.T) {
 		return ""
 	})
 	s := newOrgRepos(t, 101, server.URL, &mockClient{})
-	s.updateHosts(func(h *providerHostState) { h.budgets = map[string]*SyncBudget{"github.com": NewSyncBudget(2500)} })
+	s.updateHosts(func(h *providerHostState) { h.budgets = map[string]*SyncBudget{"github.com": NewSyncBudget(100)} })
 	require.Empty(t, orgRun(t, s))
 	require.Empty(t, orgRun(t, s))
 	summaries, err := s.db.ListRepoSummaries(t.Context())

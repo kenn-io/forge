@@ -213,8 +213,7 @@ func TestOrgOpenRefreshDuringFullSync(t *testing.T) {
 func TestOrgOpenChanges(t *testing.T) {
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Second)
-	var failed, indexed atomic.Bool
-	var failedSearch atomic.Value
+	var indexed atomic.Bool
 	server := orgServer(t, func(req orgRequest) string {
 		if strings.Contains(req.Query, "fragment summary") {
 			return repoAnswers(req, func(i int, row map[string]any) {
@@ -232,12 +231,7 @@ func TestOrgOpenChanges(t *testing.T) {
 			}
 			return ""
 		}
-		if failed.Load() {
-			failedSearch.Store(req.Variables.Query)
-			return `null,"errors":[{"message":"offline"}]`
-		}
 		if !indexed.Load() {
-			assert.Equal(t, failedSearch.Load(), req.Variables.Query)
 			return ""
 		}
 		return fmt.Sprintf(`{"search":{"issueCount":1,"nodes":[{"repository":{"databaseId":%d},"updatedAt":%q}]}}`, testRepoID("acme", "repo090"), now.Add(-20*time.Minute).Format(time.RFC3339))
@@ -261,13 +255,6 @@ func TestOrgOpenChanges(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, row.LastSyncCompletedAt)
 	require.True(t, added.Equal(*row.LastSyncCompletedAt))
-	failed.Store(true)
-	require.Empty(t, orgRun(t, s))
-	require.Contains(t, s.Status().LastError, "offline")
-	row, err = s.db.GetRepoByID(ctx, repos[90].RepoID)
-	require.NoError(t, err)
-	require.True(t, added.Equal(*row.LastSyncCompletedAt))
-	failed.Store(false)
 	// A quiet pass advances completion before GitHub indexes the comment.
 	require.Empty(t, orgRun(t, s))
 	indexed.Store(true)

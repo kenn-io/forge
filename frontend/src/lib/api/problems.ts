@@ -108,6 +108,14 @@ export function problemRetryAfter(problem: ProblemBody): Date | undefined {
   return Number.isNaN(parsed.getTime()) ? undefined : parsed;
 }
 
+export function problemLocalCommitCount(problem: ProblemBody): number | undefined {
+  if (problem.code !== ProblemCodes.workspaceHasLocalCommits) {
+    return undefined;
+  }
+  const count = problem.details?.["commitCount"];
+  return typeof count === "number" && Number.isInteger(count) && count > 0 ? count : undefined;
+}
+
 // untrackedRepositoryMessage is the user-facing text for a repoNotFound
 // problem on an item read, such as a link that opens a pull request or
 // issue in a repository Forge does not track.

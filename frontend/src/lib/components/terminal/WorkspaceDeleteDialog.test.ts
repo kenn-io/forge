@@ -19,7 +19,14 @@ function stubCount(respond: () => Promise<Response>) {
   return fetchCount;
 }
 
-function renderDialog(overrides: { workspaceIds?: string[]; bulk?: boolean; uncheckedRemote?: boolean } = {}) {
+function renderDialog(
+  overrides: {
+    workspaceIds?: string[];
+    bulk?: boolean;
+    uncheckedRemote?: boolean;
+    serverCommitCount?: number;
+  } = {},
+) {
   const props = {
     workspaceIds: ["ws-1"],
     open: true,
@@ -55,7 +62,9 @@ describe("WorkspaceDeleteDialog", () => {
     expect(screen.getByText("This removes its managed worktree.")).toBeTruthy();
     await fireEvent.click(button("Delete workspace"));
 
-    await waitFor(() => expect(props.onConfirm).toHaveBeenCalledOnce());
+    await waitFor(() =>
+      expect(props.onConfirm).toHaveBeenCalledWith(expect.any(MouseEvent), { discardCommits: false }),
+    );
   });
 
   it.each([
@@ -131,7 +140,10 @@ describe("WorkspaceDeleteDialog", () => {
     expect(props.onConfirm).not.toHaveBeenCalled();
 
     await fireEvent.click(button(tt.secondLabel), { detail: 1 });
-    expect(props.onConfirm).toHaveBeenCalledOnce();
+    expect(props.onConfirm).toHaveBeenCalledWith(expect.any(MouseEvent), {
+      discardCommits: true,
+      discardCommitIds: tt.props.workspaceIds ?? ["ws-1"],
+    });
   });
 
   it("moves focus to Cancel for the second ask", async () => {
@@ -168,7 +180,9 @@ describe("WorkspaceDeleteDialog", () => {
     expect(await screen.findByText(`${note} This removes its managed worktree.`)).toBeTruthy();
     await fireEvent.click(button("Delete workspace"));
 
-    await waitFor(() => expect(props.onConfirm).toHaveBeenCalledOnce());
+    await waitFor(() =>
+      expect(props.onConfirm).toHaveBeenCalledWith(expect.any(MouseEvent), { discardCommits: false }),
+    );
   });
 
   it("asks twice when the check fails", async () => {
@@ -182,6 +196,37 @@ describe("WorkspaceDeleteDialog", () => {
     expect(props.onConfirm).not.toHaveBeenCalled();
     expect(screen.getByRole("dialog", { name: "Delete without checking?" })).toBeTruthy();
     await fireEvent.click(button("Delete workspace and commits"));
-    expect(props.onConfirm).toHaveBeenCalledOnce();
+    expect(props.onConfirm).toHaveBeenCalledWith(expect.any(MouseEvent), {
+      discardCommits: true,
+      discardCommitIds: ["ws-1"],
+    });
+  });
+
+  it("limits discardCommitIds to checked_ids returned by the server", async () => {
+    stubCount(async () => Response.json({ count: 1, checked_ids: ["ws-1"] }));
+    const { props } = renderDialog({ workspaceIds: ["ws-1", "ws-2"], bulk: true });
+
+    await waitFor(() => expect(button("Delete workspace").disabled).toBe(false));
+    await fireEvent.click(button("Delete workspace"), { detail: 1 });
+    await fireEvent.click(button("Delete workspaces and commits"), { detail: 1 });
+
+    expect(props.onConfirm).toHaveBeenCalledWith(expect.any(MouseEvent), {
+      discardCommits: true,
+      discardCommitIds: ["ws-1"],
+    });
+  });
+
+  it("opens straight on the commit warning when serverCommitCount is provided", async () => {
+    const fetchCount = stubCount(async () => Response.json({ count: 0 }));
+    const { props } = renderDialog({ workspaceIds: [], serverCommitCount: 3 });
+
+    expect(await screen.findByRole("dialog", { name: "Delete 3 commits?" })).toBeTruthy();
+    expect(fetchCount).not.toHaveBeenCalled();
+
+    await fireEvent.click(button("Delete workspace and commits"), { detail: 1 });
+    expect(props.onConfirm).toHaveBeenCalledWith(expect.any(MouseEvent), {
+      discardCommits: true,
+      discardCommitIds: [],
+    });
   });
 });

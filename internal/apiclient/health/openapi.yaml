@@ -87,6 +87,7 @@ components:
             - workspaceAlreadyExists
             - workspaceDeletionInProgress
             - workspaceDirectoryNotReusable
+            - workspaceHasLocalCommits
             - workspaceNotFound
             - workspaceSetupInProgress
             - worktreeDirty

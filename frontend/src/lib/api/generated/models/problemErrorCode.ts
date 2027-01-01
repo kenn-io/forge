@@ -46,6 +46,7 @@ export const ProblemErrorCode = {
   workspaceAlreadyExists: "workspaceAlreadyExists",
   workspaceDeletionInProgress: "workspaceDeletionInProgress",
   workspaceDirectoryNotReusable: "workspaceDirectoryNotReusable",
+  workspaceHasLocalCommits: "workspaceHasLocalCommits",
   workspaceNotFound: "workspaceNotFound",
   workspaceSetupInProgress: "workspaceSetupInProgress",
   worktreeDirty: "worktreeDirty",

@@ -62,14 +62,16 @@ func nestedPath(root, path string) (string, bool) {
 }
 
 // nestedWorktreeBlockers lists the uncommitted files in worktrees inside root,
-// and the checks for them that failed.
+// the checks for them that failed, and the exact nested worktree paths checked.
 // The status of root leaves out those in a folder that Git ignores.
-func nestedWorktreeBlockers(ctx context.Context, root string) (blockers, failures []string) {
+func nestedWorktreeBlockers(ctx context.Context, root string) (blockers, failures, paths []string) {
 	nested, err := nestedWorktrees(ctx, root, root)
 	if err != nil {
-		return nil, []string{fmt.Sprintf("(check for worktrees inside the workspace failed: %v)", err)}
+		return nil, []string{fmt.Sprintf("(check for worktrees inside the workspace failed: %v)", err)}, nil
 	}
+	paths = make([]string, 0, len(nested))
 	for _, wt := range nested {
+		paths = append(paths, wt.Path)
 		// Without this file, Git run in the folder answers for root.
 		if _, err := os.Lstat(filepath.Join(wt.Path, ".git")); errors.Is(err, os.ErrNotExist) {
 			failures = append(failures, fmt.Sprintf("(%s is a worktree without its .git file, so its changes cannot be checked)", wt.name))
@@ -83,5 +85,5 @@ func nestedWorktreeBlockers(ctx context.Context, root string) (blockers, failure
 			blockers = append(blockers, wt.name+"/"+file)
 		}
 	}
-	return blockers, failures
+	return blockers, failures, paths
 }

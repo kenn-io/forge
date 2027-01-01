@@ -55,17 +55,27 @@ func TestWorkspaceLocalOnlyCommitsDecodesRepeatedIDsAndSkipDirty(t *testing.T) {
 	require.NoError(os.WriteFile(filepath.Join(paths["dirty"], "uncommitted"), nil, 0o644))
 	client := setupTestClient(t, srv)
 
-	count := func(skipDirty bool) int64 {
+	query := func(queryIDs []string, skipDirty bool) *generated.LocalOnlyCommitsResponse {
 		response, err := client.HTTP.GetWorkspaceLocalOnlyCommitsWithResponse(ctx,
 			&generated.GetWorkspaceLocalOnlyCommitsRequestOptions{
-				Query: &generated.GetWorkspaceLocalOnlyCommitsQuery{ID: ids, SkipDirty: &skipDirty},
+				Query: &generated.GetWorkspaceLocalOnlyCommitsQuery{ID: queryIDs, SkipDirty: &skipDirty},
 			})
 		require.NoError(err)
 		require.Equal(http.StatusOK, response.StatusCode)
 		require.NotNil(response.JSON200)
-		return response.JSON200.Count
+		return response.JSON200
 	}
 
-	assert.Equal(int64(2), count(false))
-	assert.Equal(int64(1), count(true))
+	both := query(ids, false)
+	assert.Equal(int64(2), both.Count)
+	assert.Equal([]string{"clean", "dirty"}, both.CheckedIds)
+
+	cleanOnly := query(ids, true)
+	assert.Equal(int64(1), cleanOnly.Count)
+	assert.Equal([]string{"clean"}, cleanOnly.CheckedIds)
+
+	allDirty := query([]string{"dirty"}, true)
+	assert.Equal(int64(0), allDirty.Count)
+	assert.Empty(allDirty.CheckedIds)
+	assert.NotNil(allDirty.CheckedIds)
 }

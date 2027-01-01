@@ -1124,11 +1124,112 @@ describe("MobileWorkspaceTerminal", () => {
 
     await waitFor(() => expect(window.location.pathname).toBe("/m/workspaces"));
     expect(mocks.runtimeClient.deleteWorkspace).toHaveBeenNthCalledWith(
+      1,
+      { id: "ws-a" },
+      { discard_commits: true },
+      { signal: expect.any(AbortSignal) },
+    );
+    expect(mocks.runtimeClient.deleteWorkspace).toHaveBeenNthCalledWith(
       2,
       { id: "ws-a" },
       { force: true },
       { signal: expect.any(AbortSignal) },
     );
+  });
+
+  it("prompts to discard commits when the server refuses with workspaceHasLocalCommits", async () => {
+    mocks.runtimeClient.getWorkspaceLocalOnlyCommits.mockResolvedValue({ count: 0 });
+    mocks.runtimeClient.deleteWorkspace
+      .mockRejectedValueOnce(
+        new GeneratedProblemResponse(
+          {
+            type: "about:blank",
+            title: "Conflict",
+            status: 409,
+            detail: "workspace has 2 commits that exist nowhere else",
+            code: "workspaceHasLocalCommits",
+            details: { commitCount: 2 },
+          },
+          new Response(null, { status: 409 }),
+        ),
+      )
+      .mockResolvedValueOnce(undefined);
+    navigate(buildMobileWorkspaceRoute("ws-a"));
+    render(MobileWorkspaceTerminal, { props });
+
+    await fireEvent.click(await screen.findByRole("button", { name: "Terminal options" }));
+    await fireEvent.click(
+      within(await screen.findByRole("dialog", { name: "Terminal options" })).getByRole("button", {
+        name: "Delete workspace…",
+      }),
+    );
+    await confirmDeleteFromOptions("Delete workspace?", "Delete workspace");
+    await confirmDeleteFromOptions("Delete 2 commits?", "Delete workspace and commits");
+
+    await waitFor(() => expect(window.location.pathname).toBe("/m/workspaces"));
+    expect(mocks.runtimeClient.deleteWorkspace).toHaveBeenNthCalledWith(1, { id: "ws-a" }, undefined, {
+      signal: expect.any(AbortSignal),
+    });
+    expect(mocks.runtimeClient.deleteWorkspace).toHaveBeenNthCalledWith(
+      2,
+      { id: "ws-a" },
+      { discard_commits: true },
+      { signal: expect.any(AbortSignal) },
+    );
+  });
+
+  it.each([
+    {
+      name: "worktreeDirty",
+      problem: {
+        type: "about:blank",
+        title: "Conflict",
+        status: 409,
+        detail: "worktree has uncommitted changes; retry with force",
+        code: "worktreeDirty" as const,
+      },
+    },
+    {
+      name: "workspaceHasLocalCommits",
+      problem: {
+        type: "about:blank",
+        title: "Conflict",
+        status: 409,
+        detail: "workspace has 2 commits that exist nowhere else",
+        code: "workspaceHasLocalCommits" as const,
+        details: { commitCount: 2 },
+      },
+    },
+  ])("ignores a delayed $name refusal after switching to another workspace", async ({ problem }) => {
+    mocks.runtimeClient.getWorkspaceLocalOnlyCommits.mockResolvedValue({ count: 0 });
+    let rejectDelete!: (error: unknown) => void;
+    mocks.runtimeClient.deleteWorkspace.mockImplementationOnce(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectDelete = reject;
+        }),
+    );
+    navigate(buildMobileWorkspaceRoute("ws-a"));
+    const view = render(MobileWorkspaceTerminal, { props });
+
+    await fireEvent.click(await screen.findByRole("button", { name: "Terminal options" }));
+    await fireEvent.click(
+      within(await screen.findByRole("dialog", { name: "Terminal options" })).getByRole("button", {
+        name: "Delete workspace…",
+      }),
+    );
+    await confirmDeleteFromOptions("Delete workspace?", "Delete workspace");
+    await waitFor(() => expect(mocks.runtimeClient.deleteWorkspace).toHaveBeenCalledOnce());
+
+    navigate(buildMobileWorkspaceRoute("ws-b"));
+    await view.rerender({ workspaceId: "ws-b", onBack: props.onBack, onOpenItem: props.onOpenItem });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    rejectDelete(new GeneratedProblemResponse(problem, new Response(null, { status: 409 })));
+    await new Promise((resolve) => setTimeout(resolve));
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(mocks.runtimeClient.deleteWorkspace).toHaveBeenCalledOnce();
   });
 
   it("returns to the workspace list without treating a lookup miss as deletion", async () => {

@@ -8,19 +8,26 @@
 
   // Delete-workspace confirmation that warns about commits the delete would
   // lose, and asks a second time before losing them.
-  type Props = ComponentProps<typeof ConfirmDialog> & {
+  type Props = Omit<ComponentProps<typeof ConfirmDialog>, "onConfirm"> & {
     /** Workspaces on this computer that confirming deletes. */
     workspaceIds: string[];
     /** A delete of several workspaces, which keeps any with uncommitted changes. */
     bulk?: boolean;
     /** Confirming also deletes remote workspaces, which are not checked. */
     uncheckedRemote?: boolean;
+    /** Local-only commit count already reported by a refused delete response. */
+    serverCommitCount?: number | undefined;
+    onConfirm: (
+      event: MouseEvent,
+      confirmation: { discardCommits: boolean; discardCommitIds?: readonly string[] },
+    ) => void;
   };
 
   let {
     workspaceIds,
     bulk = false,
     uncheckedRemote = false,
+    serverCommitCount = undefined,
     open,
     title,
     message,
@@ -33,7 +40,7 @@
   const runtime = getAppRuntime();
   // A string, so a rebuilt array of the same IDs does not start a new check.
   const idsKey = $derived(JSON.stringify(workspaceIds));
-  type Check = { count: number } | "checking" | "failed";
+  type Check = { count: number; checkedIds: string[] } | "checking" | "failed";
   let check = $state.raw<Check>("checking");
   // Stops the running check, so a closed dialog ignores its answer.
   let interruptCheck: (() => void) | undefined;
@@ -42,10 +49,16 @@
   $effect(() => {
     if (!open) return;
     const ids = JSON.parse(idsKey) as string[];
+    const reportedCount = serverCommitCount;
     return untrack(() => {
+      if (reportedCount !== undefined && reportedCount > 0) {
+        check = { count: reportedCount, checkedIds: ids };
+        secondAsk = true;
+        return;
+      }
       secondAsk = false;
       if (ids.length === 0) {
-        check = { count: 0 };
+        check = { count: 0, checkedIds: [] };
         return;
       }
       startCheck(ids, (result) => {
@@ -62,7 +75,9 @@
         client.WorkspacesService.getWorkspaceLocalOnlyCommits(bulk ? { id: ids, skip_dirty: true } : { id: ids }, {
           signal,
         }),
-      ).pipe(Effect.tap(({ count }) => Effect.sync(() => settle({ count })))),
+      ).pipe(
+        Effect.tap(({ count, checked_ids }) => Effect.sync(() => settle({ count, checkedIds: checked_ids ?? ids }))),
+      ),
       {
         operation: "count local-only commits",
         safeContext: { workspaces: ids.length },
@@ -107,15 +122,20 @@
     }
     // A double-click on the first button lands here and must not answer the second ask.
     if (secondAsk && event.detail > 1) return;
-    if (secondAsk || workspaceIds.length === 0) {
-      onConfirm(event);
+    if (secondAsk) {
+      const discardCommitIds = typeof check === "object" ? check.checkedIds : workspaceIds;
+      onConfirm(event, { discardCommits: true, discardCommitIds });
+      return;
+    }
+    if (workspaceIds.length === 0) {
+      onConfirm(event, { discardCommits: false });
       return;
     }
     // An agent may have committed since the dialog opened.
     startCheck(workspaceIds, (result) => {
       check = result;
       if (atRisk) askAgain();
-      else onConfirm(event);
+      else onConfirm(event, { discardCommits: false });
     });
   }
 </script>

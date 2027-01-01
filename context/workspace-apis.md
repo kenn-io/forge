@@ -55,8 +55,11 @@ for hub launch specs.
   the repo lock; claim only clean owned spares at the freshly fetched revision.
 - **Deletion admission (`DELETE /workspaces/{id}`):** CAS from `ready`,
   `error`, or `deletion_failed` (`BeginWorkspaceDeletion`); stable conflict
-  codes (`worktreeDirty`, `workspaceSetupInProgress`,
-  `workspaceDeletionInProgress`). Offer force-delete only for dirty worktrees.
+  codes (`worktreeDirty`, `workspaceHasLocalCommits`,
+  `workspaceSetupInProgress`, `workspaceDeletionInProgress`). Offer
+  force-delete only for dirty worktrees; pass `discard_commits=true` only after
+  confirming local-only commit loss (uncommitted changes and late commits
+  during shutdown still refuse).
   Setup rollback requires a matching workspace-ID marker (preserve unmarked or
   mismatched roots); only explicit deletion may accept a live non-symlink
   same-repo Git registration without a marker (preserve unrelated paths and

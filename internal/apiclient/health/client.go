@@ -273,6 +273,7 @@ const (
 	WorkspaceAlreadyExists        ProblemErrorCode = "workspaceAlreadyExists"
 	WorkspaceDeletionInProgress   ProblemErrorCode = "workspaceDeletionInProgress"
 	WorkspaceDirectoryNotReusable ProblemErrorCode = "workspaceDirectoryNotReusable"
+	WorkspaceHasLocalCommits      ProblemErrorCode = "workspaceHasLocalCommits"
 	WorkspaceNotFound             ProblemErrorCode = "workspaceNotFound"
 	WorkspaceSetupInProgress      ProblemErrorCode = "workspaceSetupInProgress"
 	WorktreeDirty                 ProblemErrorCode = "worktreeDirty"

@@ -26,7 +26,7 @@
   import type { QuickAction, RuntimeSession, TerminalSettings as TerminalSettingsType } from "../../api/types.js";
   import { apiErrorMessage } from "../../api/runtime.js";
   import { ApiProblemError } from "../../api/effect-errors.js";
-  import { ProblemCodes } from "../../api/problems.js";
+  import { ProblemCodes, problemLocalCommitCount } from "../../api/problems.js";
   import {
     workspaceSessionWebSocketPath,
     workspaceTmuxWebSocketPath,
@@ -174,10 +174,11 @@
   let stoppingSession = $state<string | null>(null);
   let retryingSetup = $state(false);
   let stopSession = $state.raw<RuntimeSession | null>(null);
-  let deleteConfirmOpen = $state(false);
-  let deleteForce = $state(false);
-  // Why the last delete was refused, which the force prompt repeats.
-  let deleteDetail = $state("");
+  type MobileTerminalDeletePrompt =
+    | { kind: "delete" }
+    | { kind: "force"; detail: string }
+    | { kind: "commits"; commitCount: number; detail: string };
+  let deletePrompt = $state<MobileTerminalDeletePrompt | null>(null);
   let deletingWorkspace = $state(false);
   let launchSheetOpen = $state(false);
   let quickActionsSheetOpen = $state(false);
@@ -893,30 +894,30 @@
   function promptDeleteWorkspace(): void {
     if (!usableWorkspace || deletingWorkspace) return;
     terminalOptionsOpen = false;
-    deleteForce = false;
-    deleteConfirmOpen = true;
+    deletePrompt = { kind: "delete" };
   }
 
   function closeDeleteConfirmation(): void {
     if (deletingWorkspace) return;
-    deleteConfirmOpen = false;
-    deleteForce = false;
+    deletePrompt = null;
   }
 
   // A successful delete publishes the deletion, which replaces this route
   // with the workspace list.
-  function confirmDeleteWorkspace(): void {
-    const force = deleteForce;
+  function confirmDeleteWorkspace(_event: MouseEvent, { discardCommits }: { discardCommits: boolean }): void {
+    const prompt = deletePrompt;
+    if (!prompt || deletingWorkspace) return;
+    const force = prompt.kind === "force";
     // A late refusal marks the workspace failed, which usableWorkspace leaves out.
-    const current = force ? workspace : usableWorkspace;
-    if (!current || deletingWorkspace) return;
+    const current = prompt.kind !== "delete" ? workspace : usableWorkspace;
+    if (!current) return;
+    const targetHostKey = hostKey;
     deletingWorkspace = true;
     appRuntime.runCommand(
-      deleteMobileWorkspace(current, force).pipe(
+      deleteMobileWorkspace(current, force, discardCommits).pipe(
         Effect.tap(() =>
           Effect.sync(() => {
-            deleteConfirmOpen = false;
-            deleteForce = false;
+            if (deletePrompt === prompt) deletePrompt = null;
           }),
         ),
         Effect.ensuring(
@@ -927,16 +928,25 @@
       ),
       {
         operation: "delete mobile workspace",
-        safeContext: { workspaceId: current.id, remote: Boolean(hostKey) },
+        safeContext: { workspaceId: current.id, remote: Boolean(targetHostKey) },
         onFailure: (failure) => {
-          const problem = failure instanceof ApiProblemError ? failure.problem : undefined;
-          if (!force && problem?.code === ProblemCodes.worktreeDirty) {
-            deleteForce = true;
-            deleteDetail = failureMessage(failure, "Delete failed.");
+          if (deletePrompt !== prompt || workspaceId !== current.id || hostKey !== targetHostKey) {
             return;
           }
-          deleteConfirmOpen = false;
-          deleteForce = false;
+          const problem = failure instanceof ApiProblemError ? failure.problem : undefined;
+          if (!force && problem?.code === ProblemCodes.worktreeDirty) {
+            deletePrompt = { kind: "force", detail: failureMessage(failure, "Delete failed.") };
+            return;
+          }
+          if (!force && !discardCommits && problem?.code === ProblemCodes.workspaceHasLocalCommits) {
+            deletePrompt = {
+              kind: "commits",
+              commitCount: problemLocalCommitCount(problem) ?? 1,
+              detail: failureMessage(failure, "Delete failed."),
+            };
+            return;
+          }
+          deletePrompt = null;
           showFlash(failureMessage(failure, "Delete failed."), { tone: "danger" });
         },
       },
@@ -1042,8 +1052,7 @@
     terminalOptionsSaving = false;
     terminalSettingsDialogOpen = false;
     retryingSetup = false;
-    deleteConfirmOpen = false;
-    deleteForce = false;
+    deletePrompt = null;
     releaseOwnedSessions();
 
     const execution = untrack(() =>
@@ -1665,23 +1674,28 @@
   onConfirm={stopSelectedSession}
 />
 
-<!-- A dirty refusal turns the open dialog into force delete, which asks from the start. -->
-{#key deleteForce}
+<!-- A dirty or local-commit refusal turns the open dialog into the matching retry prompt. -->
+{#key deletePrompt?.kind}
   <WorkspaceDeleteDialog
     workspaceIds={workspace && hostKey === undefined ? [workspace.id] : []}
-    open={deleteConfirmOpen}
-    title={deleteForce ? "Force delete workspace?" : "Delete workspace?"}
+    serverCommitCount={deletePrompt?.kind === "commits" ? deletePrompt.commitCount : undefined}
+    open={deletePrompt !== null}
+    title={deletePrompt?.kind === "force" ? "Force delete workspace?" : "Delete workspace?"}
     message={
       workspace
-        ? `Delete workspace "${mobileWorkspaceDisplayName(workspace)}"?${deleteForce && deleteDetail ? ` ${deleteDetail}` : ""}`
+        ? `Delete workspace "${mobileWorkspaceDisplayName(workspace)}"?${deletePrompt?.kind === "force" && deletePrompt.detail ? ` ${deletePrompt.detail}` : ""}`
         : ""
     }
     hint={
-      deleteForce
-        ? "This discards uncommitted changes and removes the managed worktree and runtime sessions."
-        : "This removes its managed worktree and runtime sessions."
+      deletePrompt?.kind === "force"
+        ? hostKey !== undefined
+          ? "This discards uncommitted changes and any commits that exist only in this remote workspace, and removes the managed worktree and runtime sessions."
+          : "This discards uncommitted changes and removes the managed worktree and runtime sessions."
+        : hostKey !== undefined
+          ? "This removes its managed worktree and runtime sessions. Remote hosts running an older Forge may discard unpushed commits."
+          : "This removes its managed worktree and runtime sessions."
     }
-    confirmLabel={deleteForce ? "Force delete workspace" : "Delete workspace"}
+    confirmLabel={deletePrompt?.kind === "force" ? "Force delete workspace" : "Delete workspace"}
     pendingLabel="Deleting…"
     busy={deletingWorkspace}
     tone="danger"

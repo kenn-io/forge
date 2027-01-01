@@ -233,7 +233,7 @@ func TestDeleteProtectsSubmodulesOfNestedWorktrees(t *testing.T) {
 	require.ErrorContains(err, "submodule "+agentWorktrees+"/inner/lib has 1 unpushed commit")
 	require.DirExists(sub)
 
-	blockers, err := f.manager.Delete(t.Context(), ws.ID, false, func(context.Context) error {
+	blockers, err := f.manager.DeleteWithOptions(t.Context(), ws.ID, workspace.DeleteOptions{DiscardCommits: true}, func(context.Context) error {
 		gitfixture.Run(t, sub, "switch", "wip")
 		commitFiles(t, sub, "late")
 		gitfixture.Run(t, inner, "submodule", "update")

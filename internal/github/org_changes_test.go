@@ -1030,3 +1030,67 @@ func TestOrgChangesRotatePendingChecks(t *testing.T) {
 		})
 	}
 }
+
+func TestOrgChangesBackport(t *testing.T) {
+	published := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	server := orgServer(t, func(req orgRequest) string {
+		if !strings.Contains(req.Query, "fragment summary") {
+			return ""
+		}
+		return repoAnswers(req, func(i int, row map[string]any) {
+			if i != 0 {
+				return
+			}
+			row["latestRelease"] = map[string]string{"tagName": "v2", "publishedAt": published.Format(time.RFC3339)}
+			if strings.Contains(req.Query, "releases(") {
+				row["releases"] = map[string]any{"nodes": []map[string]string{{"tagName": "v1.1"}, {"tagName": "v2"}}}
+			}
+		})
+	})
+	client := &mockClient{
+		latestRelease: &gh.RepositoryRelease{TagName: "v2", PublishedAt: makeTimestamp(published)},
+		listReleases:  []*gh.RepositoryRelease{{TagName: "v1.1"}, {TagName: "v2"}},
+	}
+	s := orgTestRepos(t, 101, server.URL, client)
+	repo := s.TrackedRepos()[0]
+	latest := db.RepoRelease{TagName: "v2", PublishedAt: &published}
+	require.NoError(t, s.db.UpsertRepoOverview(t.Context(), repo.RepoID, db.RepoOverview{LatestRelease: &latest, Releases: []db.RepoRelease{latest}}))
+	orgRun(t, s)
+	summaries, err := s.db.ListRepoSummaries(t.Context())
+	require.NoError(t, err)
+	for _, summary := range summaries {
+		if summary.Repo.ID == repo.RepoID {
+			require.Equal(t, "v2", summary.Overview.LatestRelease.TagName)
+			require.Equal(t, []string{"v1.1", "v2"}, overviewVersions(summary.Overview))
+			return
+		}
+	}
+	require.FailNow(t, "repository missing")
+}
+
+func TestOrgChangesIndependentFallback(t *testing.T) {
+	s := orgTestRepos(t, 101, "", &mockClient{})
+	repos := s.TrackedRepos()
+	for _, repo := range repos {
+		identity := verifiedGitHubRepoIdentity("gh.example.org", repo.Owner, repo.Name)
+		id, err := reposeed.Seed(t.Context(), s.db, identity)
+		require.NoError(t, err)
+		require.NoError(t, s.db.UpdateRepoSyncCompleted(t.Context(), id, time.Now().UTC().Add(-time.Minute), ""))
+		repo.PlatformHost, repo.RepoID = identity.PlatformHost, id
+		repos = append(repos, repo)
+	}
+	budgets := testBudget(2500)
+	budgets["gh.example.org"] = NewSyncBudget(2500)
+	for _, budget := range budgets {
+		budget.now = func() time.Time { return budget.windowStart }
+		budget.Spend(budget.spare() - 14)
+	}
+	s.updateHosts(func(h *providerHostState) { h.budgets = budgets })
+	read, _, _, _, err := s.splitUnchanged(t.Context(), countGitHubRepos(repos), repos, nil, nil, func(string, RepoRef) bool { return true })
+	require.ErrorContains(t, err, "GitHub GraphQL unavailable")
+	var hosts []string
+	for _, repo := range read {
+		hosts = append(hosts, repo.PlatformHost)
+	}
+	require.ElementsMatch(t, []string{"github.com", "gh.example.org"}, hosts)
+}

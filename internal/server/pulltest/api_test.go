@@ -48,6 +48,7 @@ import (
 	"go.kenn.io/forge/internal/testutil/tokenauthtest"
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
+	"go.kenn.io/forge/platform/bitbucket"
 	"go.kenn.io/forge/platform/bitbucketdc"
 	"go.kenn.io/forge/platform/gitealike"
 
@@ -4208,4 +4209,129 @@ func TestMCPDiffSHAsFromClone(t *testing.T) {
 			assert.Empty(t, got.Files[0].Patch)
 		}
 	}
+}
+
+func TestAPIMergeBitbucketCloudRejectsUnknownHeadFromUnavailableFork(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	ctx := t.Context()
+
+	var mergeWrites, approveWrites atomic.Int32
+	transport := platform.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		status := http.StatusOK
+		body := `{"values":[]}`
+		route := strings.TrimSuffix(r.URL.Path, "/")
+		switch {
+		case r.Method == http.MethodPost && strings.HasSuffix(route, "/merge"):
+			mergeWrites.Add(1)
+			body = `{"id":79,"state":"MERGED","merge_commit":{"hash":"dddddddddddddddddddddddddddddddddddddddd"}}`
+		case r.Method == http.MethodPost && strings.HasSuffix(route, "/approve"):
+			approveWrites.Add(1)
+			body = `{"user":{"uuid":"{22222222-2222-4222-8222-222222222222}"},"approved":true,"participated_on":"2026-09-01T12:00:00Z"}`
+		case strings.Contains(route, "/permissions/repositories"):
+			body = `{"values":[{"permission":"write","repository":{"uuid":"{11111111-1111-4111-8111-111111111111}"}}]}`
+		case strings.HasSuffix(route, "/pullrequests"):
+			body = `{"values":[
+				{"id":78,"state":"OPEN","title":"Fork PR","created_on":"2026-09-01T00:00:00Z","updated_on":"2026-09-01T00:00:00Z",
+					"source":{"branch":{"name":"patch"},"commit":{"hash":"aaaaaaaaaaaa"},"repository":{"uuid":"{33333333-3333-4333-8333-333333333333}","full_name":"contributor/widgets"}},
+					"destination":{"branch":{"name":"main"},"commit":{"hash":"bbbbbbbbbbbb"},"repository":{"uuid":"{11111111-1111-4111-8111-111111111111}","full_name":"team/widgets"}}},
+				{"id":79,"state":"OPEN","title":"Local PR","created_on":"2026-09-01T01:00:00Z","updated_on":"2026-09-01T01:00:00Z",
+					"source":{"branch":{"name":"feature"},"commit":{"hash":"cccccccccccc"},"repository":{"uuid":"{11111111-1111-4111-8111-111111111111}","full_name":"team/widgets"}},
+					"destination":{"branch":{"name":"main"},"commit":{"hash":"bbbbbbbbbbbb"},"repository":{"uuid":"{11111111-1111-4111-8111-111111111111}","full_name":"team/widgets"}}}
+			]}`
+		case strings.HasSuffix(route, "/pullrequests/78"):
+			body = `{"id":78,"state":"OPEN","title":"Fork PR","created_on":"2026-09-01T00:00:00Z","updated_on":"2026-09-01T00:00:00Z",
+				"source":{"branch":{"name":"patch"},"commit":{"hash":"aaaaaaaaaaaa"},"repository":{"uuid":"{33333333-3333-4333-8333-333333333333}","full_name":"contributor/widgets"}},
+				"destination":{"branch":{"name":"main"},"commit":{"hash":"bbbbbbbbbbbb"},"repository":{"uuid":"{11111111-1111-4111-8111-111111111111}","full_name":"team/widgets"}}}`
+		case strings.HasSuffix(route, "/pullrequests/79"):
+			body = `{"id":79,"state":"OPEN","title":"Local PR","created_on":"2026-09-01T01:00:00Z","updated_on":"2026-09-01T01:00:00Z",
+				"source":{"branch":{"name":"feature"},"commit":{"hash":"cccccccccccccccccccccccccccccccccccccccc"},"repository":{"uuid":"{11111111-1111-4111-8111-111111111111}","full_name":"team/widgets"}},
+				"destination":{"branch":{"name":"main"},"commit":{"hash":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"repository":{"uuid":"{11111111-1111-4111-8111-111111111111}","full_name":"team/widgets"}}}`
+		case strings.Contains(route, "/repositories/contributor/") && strings.Contains(route, "/commit/"):
+			status = http.StatusGone
+			body = `{"type":"error","error":{"message":"That content is unavailable"}}`
+		case strings.HasSuffix(route, "/commit/bbbbbbbbbbbb"):
+			body = `{"hash":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}`
+		case strings.HasSuffix(route, "/commit/cccccccccccc"):
+			body = `{"hash":"cccccccccccccccccccccccccccccccccccccccc"}`
+		case strings.HasSuffix(route, "/issues"):
+			status = http.StatusGone
+			body = `{"type":"error","error":{"message":"CHANGE-3071 - Functionality has been deprecated"}}`
+		case strings.HasSuffix(route, "/widgets") || strings.HasSuffix(route, "/{11111111-1111-4111-8111-111111111111}"):
+			body = `{"uuid":"{11111111-1111-4111-8111-111111111111}","full_name":"team/widgets","has_issues":true,"mainbranch":{"name":"main"}}`
+		}
+		return &http.Response{
+			StatusCode: status, Status: http.StatusText(status), Header: make(http.Header),
+			Body: io.NopCloser(strings.NewReader(body)), Request: r,
+		}, nil
+	})
+	client, err := bitbucket.NewClient(platform.DefaultBitbucketHost, tokenauthtest.Source("user@example.com:token"), transport, nil)
+	require.NoError(err)
+	registry, err := platform.NewRegistry(client)
+	require.NoError(err)
+
+	database := dbtest.Open(t)
+	syncer := ghclient.NewSyncerWithRegistry(registry, database, nil, []ghclient.RepoRef{{
+		Platform: platform.KindBitbucket, PlatformHost: platform.DefaultBitbucketHost,
+		Owner: "team", Name: "widgets",
+	}}, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+	srv := server.New(database, syncer, nil, "/", nil, server.ServerOptions{})
+	t.Cleanup(func() { serverfake.GracefulShutdown(t, srv) })
+
+	syncer.RunOnce(ctx)
+
+	forkMR, err := database.GetMergeRequest(ctx, "bitbucket", platform.DefaultBitbucketHost, "team", "widgets", 78)
+	require.NoError(err)
+	require.NotNil(forkMR)
+	require.Empty(forkMR.PlatformHeadSHA)
+
+	// Immediate and deferred merges must fail closed with 409 head_unknown
+	// whether the caller omits or supplies expected_head_sha.
+	for _, endpoint := range []string{
+		"/api/v1/pulls/bitbucket/team/widgets/78/merge",
+		"/api/v1/pulls/bitbucket/team/widgets/78/merge/deferred",
+	} {
+		for _, payload := range []map[string]string{
+			{"method": "merge", "commit_title": "Merge PR #78", "commit_message": ""},
+			{"method": "merge", "commit_title": "Merge PR #78", "commit_message": "", "expected_head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+		} {
+			rr := testutil.DoJSON(t, srv, http.MethodPost, endpoint, payload)
+			require.Equal(http.StatusConflict, rr.Code, "%s: %s", endpoint, rr.Body.String())
+			assert.Equal("head_unknown", serverfake.DecodeProblem(t, rr.Result()).Details["reason"])
+		}
+	}
+	assert.Zero(mergeWrites.Load(), "merge must never reach Bitbucket when head commit is unknown")
+
+	// Direct approval must also fail closed when the head commit is unknown.
+	approveOmitted := testutil.DoJSON(t, srv, http.MethodPost,
+		"/api/v1/pulls/bitbucket/team/widgets/78/approve",
+		map[string]string{"body": ""})
+	require.Equal(http.StatusConflict, approveOmitted.Code, approveOmitted.Body.String())
+	assert.Equal("head_unknown", serverfake.DecodeProblem(t, approveOmitted.Result()).Details["reason"])
+
+	approveSupplied := testutil.DoJSON(t, srv, http.MethodPost,
+		"/api/v1/pulls/bitbucket/team/widgets/78/approve",
+		map[string]string{"body": "", "expected_head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"})
+	require.Equal(http.StatusConflict, approveSupplied.Code, approveSupplied.Body.String())
+	assert.Equal("stale_state", serverfake.DecodeProblem(t, approveSupplied.Result()).Details["reason"])
+	assert.Zero(approveWrites.Load(), "approval must never reach Bitbucket when head commit is unknown")
+
+	// A pull request with a known head commit still approves and merges normally.
+	rr := testutil.DoJSON(t, srv, http.MethodPost,
+		"/api/v1/pulls/bitbucket/team/widgets/79/approve",
+		map[string]string{"body": ""})
+	require.Equal(http.StatusOK, rr.Code, rr.Body.String())
+	assert.Equal(int32(1), approveWrites.Load())
+
+	rr = testutil.DoJSON(t, srv, http.MethodPost,
+		"/api/v1/pulls/bitbucket/team/widgets/79/merge",
+		map[string]string{
+			"method":            "merge",
+			"commit_title":      "Merge PR #79",
+			"commit_message":    "",
+			"expected_head_sha": "cccccccccccccccccccccccccccccccccccccccc",
+		})
+	require.Equal(http.StatusOK, rr.Code, rr.Body.String())
+	assert.Equal(int32(1), mergeWrites.Load())
 }

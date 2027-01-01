@@ -1608,6 +1608,13 @@ func (s *Handler) approvePR(ctx context.Context, input *approvePRInput) (*action
 	}
 
 	expectedHeadSHA := approvalReviewHeadSHA(mr, input.Body.ExpectedHeadSHA)
+	if strings.TrimSpace(expectedHeadSHA) == "" {
+		return nil, httpapi.Conflict(
+			httpapi.CodeConflict,
+			"merge request head commit has not been synced; refresh and re-review it once the head commit is available",
+			map[string]any{"reason": "head_unknown"},
+		)
+	}
 
 	platformEvent, err := mutator.ApproveMergeRequest(
 		ctx, platformRepoRefFromDB(repo.Repo), input.Number, input.Body.Body,
@@ -1701,17 +1708,17 @@ func (s *Handler) requestChangesPR(ctx context.Context, input *requestChangesPRI
 }
 
 // approvalReviewHeadSHA resolves the provider commit to attach a direct
-// review to. Direct /approve and /request-changes are provider-head
-// mutations sharing this resolution on purpose: both come from the same
-// review form, and a change request must not be pinned more strictly (or
-// more loosely) than an approval. Clients should send the head captured
-// when the review UI opened, normally platform_head_sha. Omitting the pin
-// is a compatibility path for older clients; in that case kenn-forge binds
-// the review to the best stored provider head rather than rejecting the
-// request. Stale supplied pins are delegated to provider head-binding where
-// available and mapped through the normal stale_state path. Merge and
-// draft-review publish use reviewedHeadSHA instead because those paths
-// require a verified diff snapshot.
+// review to. Direct /approve and /request-changes share this resolution;
+// /approve additionally rejects an empty resolved head so an unverified
+// pull request (for example from an unreadable fork) cannot be approved.
+// Clients should send the head captured when the review UI opened, normally
+// platform_head_sha. Omitting the pin is a compatibility path for older
+// clients; in that case kenn-forge binds the review to the best stored
+// provider head rather than rejecting the request. Stale supplied pins are
+// delegated to provider head-binding where available and mapped through the
+// normal stale_state path. Merge and draft-review publish use
+// reviewedHeadSHA instead because those paths require a verified diff
+// snapshot.
 func approvalReviewHeadSHA(mr *db.MergeRequest, clientSHA string) string {
 	if sha := strings.TrimSpace(clientSHA); sha != "" {
 		return sha
@@ -2271,6 +2278,13 @@ func (s *Handler) preflightMergePR(
 	expectedHeadSHA, err := s.reviewedHeadSHA(repo, mr)
 	if err != nil {
 		return "", err
+	}
+	if strings.TrimSpace(expectedHeadSHA) == "" {
+		return "", httpapi.Conflict(
+			httpapi.CodeConflict,
+			"merge request head commit has not been synced; refresh and re-review it once the head commit is available",
+			map[string]any{"reason": "head_unknown"},
+		)
 	}
 	// Head-binding providers require the client to pin the head it
 	// rendered: an omitted pin would silently bind to whatever the cache

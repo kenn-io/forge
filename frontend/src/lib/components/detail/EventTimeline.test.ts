@@ -1518,6 +1518,64 @@ describe("EventTimeline", () => {
     expect(screen.queryByRole("button", { name: "Remove from batch" })).toBeNull();
   });
 
+  it("drops a batched suggestion when a same-head refresh marks its thread outdated", async () => {
+    const applySuggestion = suggestionResult(true);
+    const baseThread = makeReviewThreadEvent().diff_thread!;
+    const currentEvent = makeReviewThreadEvent({
+      ID: 1,
+      CreatedAt: "2024-06-01T12:01:00Z",
+      Body: ["First suggestion.", "", "```suggestion", "return firstSuggestion();", "```"].join("\n"),
+      diff_thread: {
+        ...baseThread,
+        id: "thread-1",
+        diff_head_sha: "abc123",
+      },
+    });
+    const props = {
+      events: [currentEvent],
+      provider: "github",
+      platformHost: "github.com",
+      repoOwner: "acme",
+      repoName: "widget",
+      repoPath: "acme/widget",
+      number: 7,
+      currentHeadSHA: "abc123",
+      onApplySuggestion: applySuggestion,
+    };
+    const context = new Map([
+      [
+        STORES_KEY,
+        {
+          diff: makeDiffStore(),
+          diffReviewDraft: {
+            setRouteContext: vi.fn(),
+            isSubmitting: () => false,
+          },
+        },
+      ],
+    ]);
+    const { rerender } = renderTimeline({ props, context });
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Add suggestion to batch" })).toBeTruthy();
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Add suggestion to batch" }));
+    expect(screen.getByText("1 suggestion in batch")).toBeTruthy();
+
+    // A same-head refresh marks the thread outdated (for example after the base branch moved).
+    const outdatedEvent = makeReviewThreadEvent({
+      ...currentEvent,
+      diff_thread: {
+        ...currentEvent.diff_thread!,
+        metadata_json: JSON.stringify({ provider_outdated: true }),
+      },
+    });
+    await rerender({ ...props, events: [outdatedEvent] });
+    expect(screen.queryByText("1 suggestion in batch")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Commit batch" })).toBeNull();
+    expect(applySuggestion).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["reloads", false],
     ["leaves the diff of an open review alone", true],

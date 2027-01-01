@@ -190,8 +190,14 @@ export function buildSuggestionDiffFile(
   const replacementDelta = replacementLines.length - targets.length;
   const firstTargetIndex = context.lines.findIndex((line) => line.target);
   const lastTargetIndex = context.lines.findLastIndex((line) => line.target);
-  const before = firstTargetIndex > 0 ? context.lines.slice(0, firstTargetIndex).filter((line) => !line.target) : [];
-  const after = lastTargetIndex >= 0 ? context.lines.slice(lastTargetIndex + 1).filter((line) => !line.target) : [];
+  const before =
+    firstTargetIndex > 0
+      ? context.lines.slice(0, firstTargetIndex).filter((line) => !line.target && line.type !== "delete")
+      : [];
+  const after =
+    lastTargetIndex >= 0
+      ? context.lines.slice(lastTargetIndex + 1).filter((line) => !line.target && line.type !== "delete")
+      : [];
   const oldStart = before[0]
     ? (originalLineNumber(before[0]) ?? reviewThreadStartLine(thread))
     : reviewThreadStartLine(thread);

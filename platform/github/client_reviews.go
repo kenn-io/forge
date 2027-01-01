@@ -93,6 +93,9 @@ func (c *Client) ApplyReviewSuggestions(
 	if err := c.ensureReviewSuggestionPullMutable(ctx, owner, repo, number, headFullName, headBranch, expectedHeadSHA); err != nil {
 		return nil, err
 	}
+	if err := c.ensureReviewSuggestionThreadsCurrent(ctx, owner, repo, number, input.Suggestions); err != nil {
+		return nil, err
+	}
 
 	paths := make([]string, 0, len(byPath))
 	for path := range byPath {
@@ -167,6 +170,129 @@ func (c *Client) ensureReviewSuggestionPullMutable(
 		return err
 	}
 	return nil
+}
+
+const reviewSuggestionThreadsQuery = `
+query($ids: [ID!]!) {
+  nodes(ids: $ids) {
+    ... on PullRequestReviewThread {
+      id isOutdated path line startLine diffSide startDiffSide
+    }
+  }
+}`
+
+func (c *Client) ensureReviewSuggestionThreadsCurrent(
+	ctx context.Context,
+	owner string,
+	repo string,
+	number int,
+	suggestions []platform.ReviewSuggestion,
+) error {
+	var ids []string
+	seen := make(map[string]struct{}, len(suggestions))
+	for _, s := range suggestions {
+		id := strings.TrimSpace(s.ProviderThreadID)
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	if c.graphQLEndpoint == "" {
+		return c.githubSuggestionStaleState("unable to verify live review thread state")
+	}
+
+	payload, err := json.Marshal(graphQLRequest{
+		Query:     reviewSuggestionThreadsQuery,
+		Variables: map[string]any{"ids": ids},
+	})
+	if err != nil {
+		return fmt.Errorf("marshal review thread check request: %w", err)
+	}
+	reqCtx := c.authContext(c.graphQLContext(ctx), owner, true)
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, c.graphQLEndpoint, bytes.NewReader(payload))
+	if err != nil {
+		return fmt.Errorf("build review thread check request: %w", err)
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := c.writeHTTPClient().Do(req)
+	if err != nil {
+		return fmt.Errorf("verifying review threads on %s/%s#%d: %w", owner, repo, number, err)
+	}
+	c.trackWriteGraphQLRateHeaders(resp)
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("verifying review threads on %s/%s#%d: %w", owner, repo, number, graphQLStatusError(resp))
+	}
+	type liveThreadNode struct {
+		ID            string `json:"id"`
+		IsOutdated    bool   `json:"isOutdated"`
+		Path          string `json:"path"`
+		Line          *int   `json:"line"`
+		StartLine     *int   `json:"startLine"`
+		DiffSide      string `json:"diffSide"`
+		StartDiffSide string `json:"startDiffSide"`
+	}
+	var decoded struct {
+		Errors []graphQLError `json:"errors"`
+		Data   struct {
+			Nodes []*liveThreadNode `json:"nodes"`
+		} `json:"data"`
+	}
+	if err := json.UnmarshalRead(resp.Body, &decoded); err != nil {
+		return fmt.Errorf("decode review thread check response for %s/%s#%d: %w", owner, repo, number, err)
+	}
+	if len(decoded.Errors) > 0 {
+		return githubCreateCommitGraphQLError(owner, repo, number, decoded.Errors)
+	}
+
+	byID := make(map[string]*liveThreadNode, len(decoded.Data.Nodes))
+	for _, node := range decoded.Data.Nodes {
+		if node != nil && node.ID != "" {
+			byID[node.ID] = node
+		}
+	}
+	for _, suggestion := range suggestions {
+		id := strings.TrimSpace(suggestion.ProviderThreadID)
+		if id == "" {
+			continue
+		}
+		node := byID[id]
+		if node == nil || node.IsOutdated || node.Line == nil || *node.Line <= 0 {
+			return c.githubSuggestionStaleState("review suggestion is outdated; refresh and retry")
+		}
+		if strings.ToLower(strings.TrimSpace(node.DiffSide)) != "right" ||
+			(node.StartLine != nil && strings.ToLower(strings.TrimSpace(node.StartDiffSide)) == "left") {
+			return githubSuggestionPlatformError(
+				platform.ErrCodeInvalidArgument,
+				"suggestions on removed lines cannot be applied",
+				nil,
+			)
+		}
+		if node.Path != suggestion.Range.Path || *node.Line != suggestion.Range.Line ||
+			!sameOptionalInt(node.StartLine, suggestion.Range.StartLine) {
+			return c.githubSuggestionStaleState("review suggestion lines changed since they were reviewed; refresh and retry")
+		}
+	}
+	return nil
+}
+
+func sameOptionalInt(a, b *int) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return *a == *b
 }
 
 func (c *Client) ensureReviewSuggestionHeadRepoReachable(

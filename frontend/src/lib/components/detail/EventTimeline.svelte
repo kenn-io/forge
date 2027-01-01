@@ -72,7 +72,12 @@
   import { kbdGlyph } from "../keyboard/useKbdLabel.js";
   import DiffReviewThreadSnippet from "../diff/DiffReviewThreadSnippet.svelte";
   import ReviewSuggestionBlock from "./ReviewSuggestionBlock.svelte";
-  import { reviewThreadContext, reviewThreadLineLabel, type ReviewThread } from "../diff/review-thread-context.js";
+  import {
+    reviewThreadContext,
+    reviewThreadLineLabel,
+    reviewThreadProviderOutdated,
+    type ReviewThread,
+  } from "../diff/review-thread-context.js";
   import { authorName } from "../../utils/author-name.js";
   import {
     compareEventsAscending,
@@ -1185,14 +1190,34 @@
   let savingSuggestionBatch = $state(false);
   const batchedSuggestionKeys = $derived(batchedSuggestions.map((item) => item.key));
   const suggestionSubmissionBusy = $derived(applyingSuggestionKey !== null || savingSuggestionBatch);
+  const currentReviewThreadsByID = $derived.by(() => {
+    const map = new Map<string, ReviewThread>();
+    for (const event of events) {
+      const thread = eventDiffThread(event);
+      if (thread && !map.has(thread.id)) map.set(thread.id, thread);
+    }
+    return map;
+  });
+  function isLiveSuggestionEligible(thread: ReviewThread): boolean {
+    if (currentHeadSHA === "" || (thread.diff_head_sha ?? "") !== currentHeadSHA) return false;
+    if (thread.line_type.toLowerCase() === "file") return false;
+    if (thread.side.toLowerCase() === "left") return false;
+    if (thread.start_line != null && thread.start_side?.toLowerCase() === "left") return false;
+    if (reviewThreadProviderOutdated(thread)) return false;
+    return !reviewThreadContext(suggestionDiff, thread).outdated;
+  }
   // Suggestions batched before the PR head moved (or while it is unknown)
-  // must not reach batch submit; the server would reject the whole batch.
-  // A stale cached diff context also withholds the batch, matching the
-  // per-row apply gating.
+  // or whose thread became outdated on a same-head refresh must not reach
+  // batch submit; the server would reject the whole batch. A stale cached
+  // diff context also withholds the batch, matching the per-row apply gating.
   const eligibleBatchedSuggestions = $derived(
     diffContextStale
       ? []
-      : batchedSuggestions.filter((item) => currentHeadSHA !== "" && item.reviewedHeadSHA === currentHeadSHA),
+      : batchedSuggestions.filter((item) => {
+          if (currentHeadSHA === "" || item.reviewedHeadSHA !== currentHeadSHA) return false;
+          const liveThread = currentReviewThreadsByID.get(item.request.threadID);
+          return liveThread === undefined || isLiveSuggestionEligible(liveThread);
+        }),
   );
   $effect(() => {
     if (deleteTarget === null) return;

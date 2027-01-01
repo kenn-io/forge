@@ -279,4 +279,32 @@ describe("buildSuggestionDiffFile", () => {
     const contextContents = file.hunks[0]?.lines.filter((line) => line.type === "context").map((line) => line.content);
     expect(contextContents).toEqual(["before()", "after()"]);
   });
+
+  test("excludes preceding deleted lines from unchanged context on added-line suggestions", () => {
+    const addedThread: ReviewThread = {
+      ...thread,
+      side: "right",
+      start_side: "right",
+      start_line: 10,
+      line: 10,
+      new_line: 10,
+    };
+    const contextWithDeletion: ReviewThreadContext = {
+      path: "src/review.ts",
+      lineLabel: "src/review.ts:10",
+      outdated: false,
+      lines: [
+        { key: "0", type: "delete", oldNum: 10, content: "removedLine()", target: false },
+        { key: "1", type: "add", newNum: 10, content: "addedLine()", target: true },
+        { key: "2", type: "context", oldNum: 11, newNum: 11, content: "after()", target: false },
+      ],
+    };
+
+    const file = buildSuggestionDiffFile(addedThread, contextWithDeletion, "replacement()");
+    expect(file.hunks[0]?.lines).toEqual([
+      { type: "delete", old_num: 10, content: "addedLine()" },
+      { type: "add", new_num: 10, content: "replacement()" },
+      { type: "context", old_num: 11, new_num: 11, content: "after()" },
+    ]);
+  });
 });

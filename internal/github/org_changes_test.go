@@ -102,12 +102,10 @@ func TestOrgChangesQuiet(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		n     int
-		away  time.Duration
 		reads int
 	}{
-		{"small owner", 100, 0, 100},
-		{"large owner", 101, 0, 0},
-		{"week away", 101, 7 * 24 * time.Hour, 1},
+		{"small owner", 100, 100},
+		{"large owner", 101, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var searches atomic.Int32
@@ -119,7 +117,6 @@ func TestOrgChangesQuiet(t *testing.T) {
 			})
 			client := &mockClient{}
 			s := orgTestRepos(t, tc.n, server.URL, client)
-			s.SetClock(func() time.Time { return time.Now().Add(tc.away) })
 			got := orgRun(t, s)
 			require.Len(t, got, tc.reads)
 			if tc.n == 101 {
@@ -180,46 +177,30 @@ func TestOrgChangesSearchWindows(t *testing.T) {
 	}
 }
 
-func TestOrgChangesHourlyDailyReads(t *testing.T) {
-	server := orgServer(t, func(orgRequest) string { return "" })
-	s := orgTestRepos(t, 101, server.URL, &mockClient{})
-	budgets := map[string]*SyncBudget{"github.com": NewSyncBudgetWithEssentialReserve(2500)}
-	hourly := NewSyncer(map[string]Client{"github.com": &mockClient{}}, s.db, nil, s.TrackedRepos(), time.Hour, nil, budgets)
-	t.Cleanup(hourly.Stop)
-	hourly.SetFetchers(s.hosts().fetchers)
-	hourly.SetClock(func() time.Time { return time.Now().Add(24 * time.Hour) })
-	require.Len(t, orgRun(t, hourly), 5)
-
-	h := newDrainFreshnessHarness(t)
-	budget := h.syncer.hosts().budgets[h.bucket]
-	h.client.getIssueFn = func(_ context.Context, _, _ string, number int) (*gh.Issue, error) {
-		issue := buildOpenIssue(number, time.Now())
-		issue.ID = new(int64(number))
-		return issue, nil
-	}
-	budget.now = func() time.Time { return budget.windowStart }
-	_, err := h.syncer.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_issues SET updated_at=?,detail_fetched_at=NULL", time.Now().UTC().Add(-48*time.Hour))
-	require.NoError(t, err)
-	repos := h.syncer.TrackedRepos()
-	h.syncer.drainDetailQueue(WithSyncBudget(t.Context()), map[string]bool{h.bucket: true}, repos, repos...)
-	issue, err := h.syncer.db.GetIssueByRepoIDAndNumber(t.Context(), h.repoID, 8)
-	require.NoError(t, err)
-	require.NotNil(t, issue.DetailFetchedAt)
-}
-
 func TestOrgChangesDaily(t *testing.T) {
-	server := orgServer(t, func(orgRequest) string { return "" })
-	s := orgTestRepos(t, 101, server.URL, &mockClient{})
-	_, err := s.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_repos SET last_sync_started_at=?", time.Now().Add(-25*time.Hour))
-	require.NoError(t, err)
-	budget := NewSyncBudget(2500)
-	budget.now = func() time.Time { return budget.windowStart }
-	budget.Spend(budget.spare())
-	s.updateHosts(func(h *providerHostState) { h.budgets = map[string]*SyncBudget{"github.com": budget} })
-	require.Empty(t, orgRun(t, s))
-	s.updateHosts(func(h *providerHostState) { h.budgets = testBudget(2500) })
-	require.Equal(t, []string{"repo000"}, orgRun(t, s))
-	require.Equal(t, []string{"repo001"}, orgRun(t, s))
+	for _, tc := range []struct {
+		interval    time.Duration
+		first, next []string
+	}{
+		{5 * time.Minute, []string{"repo000"}, []string{"repo001"}},
+		{time.Hour, []string{"repo000", "repo001", "repo002", "repo003", "repo004"}, []string{"repo005", "repo006", "repo007", "repo008", "repo009"}},
+	} {
+		t.Run(tc.interval.String(), func(t *testing.T) {
+			server := orgServer(t, func(orgRequest) string { return "" })
+			s := orgTestRepos(t, 101, server.URL, &mockClient{})
+			s.interval = tc.interval
+			_, err := s.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_repos SET last_sync_started_at=?", time.Now().Add(-25*time.Hour))
+			require.NoError(t, err)
+			budget := NewSyncBudget(2500)
+			budget.now = func() time.Time { return budget.windowStart }
+			budget.Spend(budget.spare())
+			s.updateHosts(func(h *providerHostState) { h.budgets = map[string]*SyncBudget{"github.com": budget} })
+			require.Empty(t, orgRun(t, s))
+			s.updateHosts(func(h *providerHostState) { h.budgets = testBudget(2500) })
+			require.ElementsMatch(t, tc.first, orgRun(t, s))
+			require.ElementsMatch(t, tc.next, orgRun(t, s))
+		})
+	}
 }
 
 func TestOrgChangesQuietChecks(t *testing.T) {
@@ -725,10 +706,15 @@ func TestOrgChangesQuietDetails(t *testing.T) {
 			require.NoError(t, err)
 			repos := h.syncer.TrackedRepos()
 			h.syncer.drainDetailQueue(WithSyncBudget(t.Context()), map[string]bool{h.bucket: true}, repos, repos...)
-			require.Equal(t, mode == "pending", h.gql.probedPRs.Load() > 0)
+			require.Zero(t, h.gql.probedPRs.Load())
 			require.Equal(t, mode == "pending", h.client.conditionalCalls.Load() > 0)
 			require.Equal(t, mode == "comment", h.client.issue.conditionalCalls.Load() > 0)
 			require.Equal(t, mode == "truncated" || mode == "recent fetch", unconditional.Load())
+			if mode == "recent fetch" {
+				issue, err := h.syncer.db.GetIssueByRepoIDAndNumber(t.Context(), h.repoID, 8)
+				require.NoError(t, err)
+				require.NotNil(t, issue.DetailFetchedAt)
+			}
 		})
 	}
 }

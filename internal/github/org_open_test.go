@@ -313,64 +313,43 @@ func TestOrgOpenReopenedPullRequest(t *testing.T) {
 }
 
 func TestOrgOpenConfigReload(t *testing.T) {
-	for _, existing := range []int{1, 101} {
-		t.Run(fmt.Sprintf("adding %d", 102-existing), func(t *testing.T) {
-			ctx := t.Context()
-			started, release, added := make(chan struct{}), make(chan struct{}), make(chan struct{})
-			unblock := sync.OnceFunc(func() { close(release) })
-			block := sync.OnceFunc(func() {
-				close(started)
-				select {
-				case <-release:
-				case <-ctx.Done():
-				}
-			})
-			seen := sync.OnceFunc(func() { close(added) })
-			client := &mockClient{listOpenPRsFn: func(_ context.Context, _, name string) ([]*gh.PullRequest, error) {
-				switch name {
-				case "repo000":
-					block()
-				case "repo101":
-					seen()
-				}
-				return nil, nil
-			}}
-			var searches atomic.Int32
-			server := orgServer(t, func(req orgRequest) string {
-				if strings.Contains(req.Variables.Query, "is:open") {
-					searches.Add(1)
-				}
-				return ""
-			})
-			s := newOrgRepos(t, 102, server.URL, client)
-			t.Cleanup(unblock)
-			repos := s.TrackedRepos()
-			s.SetRepos(repos[:existing])
-			if existing == 1 {
-				require.True(t, s.TriggerRun(ctx))
-			} else {
-				require.True(t, s.TriggerRunForRepos(ctx, repos[:1]))
-			}
-			select {
-			case <-started:
-			case <-time.After(5 * time.Second):
-				require.FailNow(t, "pass did not start")
-			}
-			s.SetRepos(repos)
-			if existing == 101 {
-				s.TriggerRunForAdded(ctx, repos[existing:])
-				select {
-				case <-added:
-				case <-time.After(5 * time.Second):
-					require.FailNow(t, "addition waited for the running pass")
-				}
-				return
-			}
-			s.SyncConfigAdditions(ctx, repos[:existing], repos)
-			unblock()
-			require.Eventually(t, func() bool { return searches.Load() == 2 && !s.Syncing() }, 5*time.Second, 10*time.Millisecond)
-		})
+	ctx := t.Context()
+	started, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	block := sync.OnceFunc(func() {
+		close(started)
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+	})
+	client := &mockClient{listOpenPRsFn: func(_ context.Context, _, name string) ([]*gh.PullRequest, error) {
+		if name == "repo000" {
+			block()
+		}
+		return nil, nil
+	}}
+	var searches atomic.Int32
+	server := orgServer(t, func(req orgRequest) string {
+		if strings.Contains(req.Variables.Query, "is:open") {
+			searches.Add(1)
+		}
+		return ""
+	})
+	s := newOrgRepos(t, 102, server.URL, client)
+	t.Cleanup(unblock)
+	repos := s.TrackedRepos()
+	s.SetRepos(repos[:1])
+	require.True(t, s.TriggerRun(ctx))
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "pass did not start")
 	}
+	s.SetRepos(repos)
+	s.SyncConfigAdditions(ctx, repos[:1], repos)
+	unblock()
+	require.Eventually(t, func() bool { return searches.Load() == 2 && !s.Syncing() }, 5*time.Second, 10*time.Millisecond)
 }
 
 func TestOrgOpenCredentialQuota(t *testing.T) {

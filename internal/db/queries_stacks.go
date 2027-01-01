@@ -9,6 +9,15 @@ import (
 	"strings"
 )
 
+// stackMemberCIStatusSQL reports pending for an open GitHub member whose checks
+// were never read, as right after a push, because merging a stack lands its
+// members too and an empty status means the commit has no checks. The pull
+// request's own response applies the same rule from its observation time.
+const stackMemberCIStatusSQL = `CASE
+		           WHEN p.state = 'open' AND p.ci_status = '' AND p.ci_observed_at IS NULL
+		            AND EXISTS (SELECT 1 FROM forge_repos ci_repo WHERE ci_repo.id = p.repo_id AND ci_repo.platform = 'github')
+		           THEN 'pending' ELSE p.ci_status END`
+
 const stackDetectionSQL = `
 		SELECT id, number, title, head_branch, base_branch, state, ci_status, review_decision,
 		       head_repo_clone_url
@@ -231,7 +240,7 @@ func (d *DB) ListStacksWithMembers(ctx context.Context, repoFilters []RepoFilter
 	}
 	memberQuery := `
 		SELECT sm.stack_id, sm.merge_request_id, sm.position,
-		       p.number, p.title, p.state, p.ci_status, p.review_decision,
+		       p.number, p.title, p.state, ` + stackMemberCIStatusSQL + `, p.review_decision,
 		       p.is_draft, p.base_branch, p.mergeable_state,
 		       p.platform_head_sha, p.platform_base_sha, p.diff_head_sha, p.diff_base_sha
 		FROM forge_stack_members sm
@@ -359,7 +368,7 @@ func (d *DB) getStackForPRWhere(ctx context.Context, where string, args ...any) 
 
 	rows, err := d.roQueryContext(ctx, `
 		SELECT sm.stack_id, sm.merge_request_id, sm.position,
-		       p.number, p.title, p.state, p.ci_status, p.review_decision,
+		       p.number, p.title, p.state, `+stackMemberCIStatusSQL+`, p.review_decision,
 		       p.is_draft, p.base_branch, p.mergeable_state,
 		       p.platform_head_sha, p.platform_base_sha, p.diff_head_sha, p.diff_base_sha
 		FROM forge_stack_members sm

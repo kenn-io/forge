@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
-import { mergeActionState, mergeRules, type MergeActionState, type MergeCI, type MergeRules } from "./merge-policy.js";
+import {
+  mergeActionState,
+  mergeCI,
+  mergeRules,
+  type MergeActionState,
+  type MergeCI,
+  type MergeRules,
+} from "./merge-policy.js";
 
 const RULES_BLOCK = "Blocked by branch protection or repository rules";
 const NEEDS_BYPASS = "Needs a bypass of branch protection or repository rules; merge it from the pull request page";
@@ -56,6 +63,21 @@ const table: Array<[MergeCI, MergeRules, boolean, MergeActionState]> = [
 describe("mergeActionState", () => {
   it.each(table)("ci %s, rules %s, queue target %s", (ci, rules, queueTarget, expected) => {
     expect(mergeActionState(ci, rules, queueTarget)).toEqual(expected);
+  });
+});
+
+describe("mergeCI", () => {
+  const newCommit = { State: "open", CIStatus: "", CIChecksJSON: "" };
+  const readAt = "2026-05-20T14:15:04Z";
+
+  it.each([
+    ["a new commit whose checks were never read", newCommit, "github", "pending"],
+    ["a commit read and found to have no checks", { ...newCommit, ci_observed_at: readAt }, "github", "passed"],
+    ["a closed pull request that was never read", { ...newCommit, State: "closed" }, "github", "passed"],
+    ["a provider that does not record check reads", newCommit, "gitlab", "passed"],
+    ["failed checks", { ...newCommit, CIStatus: "failure" }, "github", "failed"],
+  ] as const)("%s", (_name, pr, provider, expected) => {
+    expect(mergeCI(pr, provider)).toBe(expected);
   });
 });
 

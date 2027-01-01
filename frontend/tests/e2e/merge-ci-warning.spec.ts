@@ -71,6 +71,58 @@ test("the queued merge button cancels auto-merge while branch rules block mergin
   expect(cancellations).toEqual(["DELETE", "POST"]);
 });
 
+test("a refused merge after CI shows the checks the server found", async ({ page }) => {
+  await mockApi(page);
+  const api = createMockApiHandler();
+  let checksRead = false;
+  let detailReads = 0;
+  const mergeRequests: string[] = [];
+  await page.route("**/api/v1/pulls/github/acme/widgets/42", async (route) => {
+    const response = api.handle({ method: "GET", url: new URL(route.request().url()), bodyText: "" });
+    const detail = (await response.json()) as PullDetail;
+    detail.merge_request.CIStatus = checksRead ? "success" : "";
+    detail.merge_request.CIChecksJSON = "";
+    // The second read shows the sync that opening the page started as finished.
+    // Until then the page keeps reading, which would hide a missing refresh.
+    detail.detail_fetched_at = `2026-04-28T12:00:0${Math.min(++detailReads, 2)}Z`;
+    if (checksRead) detail.merge_request.ci_observed_at = "2026-04-28T12:00:00Z";
+    else delete detail.merge_request.ci_observed_at;
+    await route.fulfill({ json: detail });
+  });
+  await page.route("**/api/v1/pulls/github/acme/widgets/42/merge**", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    mergeRequests.push(new URL(route.request().url()).pathname);
+    checksRead = true;
+    await route.fulfill({
+      status: 409,
+      contentType: "application/problem+json",
+      json: {
+        type: "about:blank",
+        title: "Conflict",
+        status: 409,
+        code: "conflict",
+        detail: "no checks are pending; check the CI status, then merge again",
+        details: { reason: "no_pending_checks" },
+      },
+    });
+  });
+
+  await page.goto("/pulls/github/acme/widgets/42");
+  const button = page.locator(".btn--merge").first();
+  await expect.poll(() => detailReads).toBe(2);
+  await button.click();
+  const dialog = page.getByRole("dialog", { name: "Merge Pull Request" });
+  const mergeAfterCI = dialog.getByRole("button", { name: "Merge after CI", exact: true });
+  await expect(dialog).toContainText("Checks are pending or not read yet.");
+  await mergeAfterCI.click();
+  await expect(page.getByText("no checks are pending; check the CI status, then merge again")).toBeVisible();
+
+  await button.click();
+  await expect(dialog).toBeVisible();
+  await expect(mergeAfterCI).toHaveCount(0);
+  expect(mergeRequests).toEqual(["/api/v1/pulls/github/acme/widgets/42/merge/deferred"]);
+});
+
 test("provider auto-merge shows Auto-merge enabled instead of Merging after CI once CI has passed", async ({
   page,
 }) => {

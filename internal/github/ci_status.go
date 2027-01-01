@@ -136,7 +136,7 @@ func (s *Syncer) refreshCIStatus(
 // refreshCIStatusSnapshot is the detail-sync variant of refreshCIStatus for mr,
 // the parent stored at expectedRevision. It reports false, so the detail stays
 // due, when another parent snapshot won while CI was in flight or when the read
-// failed while the base branch's rules are outstanding.
+// failed and no earlier one has observed this head.
 func (s *Syncer) refreshCIStatusSnapshot(
 	ctx context.Context,
 	repo RepoRef,
@@ -150,13 +150,13 @@ func (s *Syncer) refreshCIStatusSnapshot(
 	}
 	settle := s.applyCI(result.read())
 	if !result.Updated {
-		if !cistate.RulesUnread(mr) {
+		if !cistate.Unread(mr) {
 			return true, nil
 		}
 		if !result.Refused {
 			return false, nil
 		}
-		// This credential may not read the checks, so stop waiting for the rules.
+		// This credential may not read the checks, so stop waiting for them.
 		// The observation time ends the wait even if the stored checks are pending.
 		settle = func(stored db.CIState) (db.CIState, error) {
 			if stored.ObservedAt == nil {

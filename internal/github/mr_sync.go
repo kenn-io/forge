@@ -708,8 +708,11 @@ func (s *Syncer) syncMRForRepoResolved(
 		if errors.Is(err, errParentSnapshotAdvanced) {
 			return supersededDetailSync(ctx)
 		}
-		if err != nil || !applied {
+		if err != nil {
 			return err
+		}
+		if !applied {
+			return diffErr
 		}
 	} else {
 		// Record the reviewed diff snapshot for non-GitHub providers

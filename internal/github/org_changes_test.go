@@ -501,6 +501,7 @@ func repoAnswers(req orgRequest, edit func(int, map[string]any)) string {
 
 func TestOrgChangesByName(t *testing.T) {
 	ctx := t.Context()
+	at := time.Now().UTC().Add(-time.Hour)
 	server := orgServer(t, func(req orgRequest) string {
 		if !strings.Contains(req.Query, "fragment summary") {
 			return ""
@@ -514,7 +515,7 @@ func TestOrgChangesByName(t *testing.T) {
 			case 2:
 				row["isArchived"] = true
 			case 3:
-				row["latestRelease"] = map[string]string{"tagName": "v2"}
+				row["latestRelease"] = map[string]string{"tagName": "v2", "publishedAt": at.Format(time.RFC3339)}
 			case 4:
 				row["pullRequests"] = map[string]int{"totalCount": 1}
 			}
@@ -525,7 +526,6 @@ func TestOrgChangesByName(t *testing.T) {
 	repos := s.TrackedRepos()
 	repos[7].Archived = true
 	s.SetRepos(repos)
-	at := time.Now().UTC().Add(-time.Hour)
 	require.NoError(t, s.db.UpsertRepoOverview(ctx, repos[3].RepoID, db.RepoOverview{}))
 	require.NoError(t, s.db.UpsertRepoOverview(ctx, repos[5].RepoID, db.RepoOverview{LatestRelease: &db.RepoRelease{TagName: "gone", PublishedAt: &at}}))
 	issue, err := NormalizeIssue(repos[6].RepoID, buildOpenIssue(1, at))
@@ -784,7 +784,7 @@ func TestOrgChangesSharedBudget(t *testing.T) {
 		name, host, owner string
 		want              []string
 	}{
-		{"new repositories sharing a quota", "github.com", "other", []string{"github.com"}},
+		{"two owners sharing a quota", "github.com", "other", []string{"github.com"}},
 		{"search unavailable on separate hosts", "gh.example.org", "acme", []string{"github.com", "gh.example.org"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -863,14 +863,15 @@ func TestOrgChangesSearchFallback(t *testing.T) {
 
 func TestOrgChangesKeepsRefreshedOverview(t *testing.T) {
 	ctx := t.Context()
+	published := time.Now().UTC().Add(-24 * time.Hour).Truncate(time.Second)
 	server := orgServer(t, func(req orgRequest) string {
 		return repoAnswers(req, func(_ int, row map[string]any) {
-			row["latestRelease"] = map[string]string{"tagName": "v2"}
+			row["latestRelease"] = map[string]string{"tagName": "v2", "publishedAt": published.Format(time.RFC3339)}
 		})
 	})
 	client := &mockClient{listReleases: []*gh.RepositoryRelease{
-		{TagName: "v2", TargetCommitish: "main"},
-		{TagName: "v1"},
+		{TagName: "v2", TargetCommitish: "main", PublishedAt: makeTimestamp(published)},
+		{TagName: "v1", PublishedAt: makeTimestamp(published.Add(-24 * time.Hour))},
 	}}
 	s := orgTestRepos(t, 1, server.URL, client)
 	repo := s.TrackedRepos()[0]

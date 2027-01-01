@@ -253,4 +253,58 @@ describe("buildSuggestionDiffFile", () => {
       { type: "add", new_num: 11, content: "" },
     ]);
   });
+
+  test("does not duplicate trailing context for cross-side ranges where start line exceeds end line", () => {
+    const crossThread: ReviewThread = {
+      ...thread,
+      side: "right",
+      start_side: "left",
+      start_line: 15,
+      line: 11,
+      new_line: 11,
+    };
+    const crossContext: ReviewThreadContext = {
+      path: "src/review.ts",
+      lineLabel: "src/review.ts:15-11",
+      outdated: false,
+      lines: [
+        { key: "0", type: "context", oldNum: 14, newNum: 10, content: "before()", target: false },
+        { key: "1", type: "delete", oldNum: 15, content: "oldLine()", target: true },
+        { key: "2", type: "add", newNum: 11, content: "newLine()", target: true },
+        { key: "3", type: "context", oldNum: 16, newNum: 12, content: "after()", target: false },
+      ],
+    };
+
+    const file = buildSuggestionDiffFile(crossThread, crossContext, "replacement()");
+    const contextContents = file.hunks[0]?.lines.filter((line) => line.type === "context").map((line) => line.content);
+    expect(contextContents).toEqual(["before()", "after()"]);
+  });
+
+  test("excludes preceding deleted lines from unchanged context on added-line suggestions", () => {
+    const addedThread: ReviewThread = {
+      ...thread,
+      side: "right",
+      start_side: "right",
+      start_line: 10,
+      line: 10,
+      new_line: 10,
+    };
+    const contextWithDeletion: ReviewThreadContext = {
+      path: "src/review.ts",
+      lineLabel: "src/review.ts:10",
+      outdated: false,
+      lines: [
+        { key: "0", type: "delete", oldNum: 10, content: "removedLine()", target: false },
+        { key: "1", type: "add", newNum: 10, content: "addedLine()", target: true },
+        { key: "2", type: "context", oldNum: 11, newNum: 11, content: "after()", target: false },
+      ],
+    };
+
+    const file = buildSuggestionDiffFile(addedThread, contextWithDeletion, "replacement()");
+    expect(file.hunks[0]?.lines).toEqual([
+      { type: "delete", old_num: 10, content: "addedLine()" },
+      { type: "add", new_num: 10, content: "replacement()" },
+      { type: "context", old_num: 11, new_num: 11, content: "after()" },
+    ]);
+  });
 });

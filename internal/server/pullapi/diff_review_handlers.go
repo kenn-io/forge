@@ -3,6 +3,7 @@ package pullapi
 import (
 	"context"
 	"database/sql"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -290,12 +291,36 @@ func (s *Handler) applyReviewSuggestions(
 	return &applyReviewSuggestionOutput{Body: response}, nil
 }
 
+func reviewThreadMetadataOutdated(metadataJSON string) bool {
+	if strings.TrimSpace(metadataJSON) == "" {
+		return false
+	}
+	var metadata struct {
+		ProviderOutdated bool `json:"provider_outdated"`
+	}
+	if err := json.Unmarshal([]byte(metadataJSON), &metadata); err != nil {
+		return false
+	}
+	return metadata.ProviderOutdated
+}
+
 func validateReviewSuggestionThread(thread db.MRReviewThread, expectedHeadSHA string) error {
+	if reviewThreadMetadataOutdated(thread.MetadataJSON) {
+		return httpapi.Conflict(
+			httpapi.CodeConflict,
+			"review suggestion is outdated",
+			map[string]any{"reason": "conflict"},
+		)
+	}
 	lineRange := thread.Range
 	if strings.TrimSpace(lineRange.Path) == "" {
 		return huma.Error400BadRequest("review thread path is missing")
 	}
-	if strings.ToLower(strings.TrimSpace(lineRange.Side)) != "right" {
+	if strings.EqualFold(strings.TrimSpace(lineRange.LineType), "file") {
+		return huma.Error400BadRequest("suggestions on file comments cannot be applied")
+	}
+	if strings.ToLower(strings.TrimSpace(lineRange.Side)) != "right" ||
+		(lineRange.StartLine != nil && strings.ToLower(strings.TrimSpace(lineRange.StartSide)) == "left") {
 		return huma.Error400BadRequest("suggestions on removed lines cannot be applied")
 	}
 	if lineRange.Line <= 0 {

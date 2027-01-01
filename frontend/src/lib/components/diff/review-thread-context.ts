@@ -11,9 +11,10 @@ export type ReviewThreadSnapshotState = "fresh" | "stale" | "head-unknown";
 export type ReviewThreadCardPlacement = "inline" | "file" | "outdated" | "another-version" | "unavailable";
 
 export function reviewThreadSnapshotState(
-  thread: Pick<ReviewThread, "diff_head_sha">,
+  thread: Pick<ReviewThread, "diff_head_sha"> & { metadata_json?: string | undefined },
   diffHeadSHA: string | undefined,
 ): ReviewThreadSnapshotState {
+  if (reviewThreadProviderOutdated(thread)) return "stale";
   if (!thread.diff_head_sha || !diffHeadSHA) return "head-unknown";
   return thread.diff_head_sha === diffHeadSHA ? "fresh" : "stale";
 }
@@ -37,6 +38,47 @@ export type ReviewThreadContext = {
 export type ReviewThreadProviderHiddenState = {
   reason: string | null;
 };
+
+export function reviewThreadProviderOutdated(thread: { metadata_json?: string | undefined }): boolean {
+  if (!thread.metadata_json) return false;
+  try {
+    const metadata = JSON.parse(thread.metadata_json) as unknown;
+    if (metadata === null || typeof metadata !== "object" || Array.isArray(metadata)) return false;
+    return (metadata as Record<string, unknown>).provider_outdated === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Explains why a review suggestion cannot be applied or batched against the
+ * current pull request head, or returns null when it is eligible.
+ */
+export function reviewSuggestionDisabledReason(
+  thread: ReviewThread,
+  context: Pick<ReviewThreadContext, "outdated">,
+  currentHeadSHA: string,
+): string | null {
+  if (thread.line_type.toLowerCase() === "file") {
+    return "Suggestions on file comments cannot be applied";
+  }
+  if (
+    thread.side.toLowerCase() === "left" ||
+    (thread.start_line != null && thread.start_side?.toLowerCase() === "left")
+  ) {
+    return "Suggestions on removed lines cannot be applied";
+  }
+  const reviewedHeadSHA = thread.diff_head_sha ?? "";
+  if (reviewedHeadSHA === "") return "The suggestion is missing a reviewed head commit";
+  if (currentHeadSHA === "") return "The current pull request head is not known yet";
+  if (reviewedHeadSHA !== currentHeadSHA) {
+    return "The suggestion was reviewed on an older head commit";
+  }
+  if (reviewThreadProviderOutdated(thread) || context.outdated) {
+    return "The original diff context is not available";
+  }
+  return null;
+}
 
 export function reviewThreadProviderHiddenState(thread: {
   metadata_json?: string | undefined;
@@ -89,7 +131,7 @@ export function reviewThreadTargetSide(thread: ReviewThread): "left" | "right" {
 }
 
 export function reviewThreadStartSide(thread: ReviewThread): "left" | "right" {
-  return thread.start_side?.toLowerCase() === "left" ? "left" : reviewThreadTargetSide(thread);
+  return thread.start_side ? reviewSideFromValue(thread.start_side) : reviewThreadTargetSide(thread);
 }
 
 export function reviewThreadVersionPlacement(
@@ -147,7 +189,8 @@ export function reviewThreadContext(diff: DiffResult | null | undefined, thread:
     diff.files.find((item) => oldPathMatches(thread, item.old_path));
   if (!file || file.is_binary) return fallback;
 
-  const side = reviewThreadTargetSide(thread);
+  const startSide = reviewThreadStartSide(thread);
+  const endSide = reviewThreadTargetSide(thread);
   const startLine = reviewThreadStartLine(thread);
   const endLine = reviewThreadTargetLine(thread);
   const minLine = Math.min(startLine, endLine);
@@ -155,31 +198,41 @@ export function reviewThreadContext(diff: DiffResult | null | undefined, thread:
 
   for (const hunk of file.hunks ?? []) {
     const targetIndexes: number[] = [];
-    for (let index = 0; index < hunk.lines.length; index++) {
-      const lineNumber = lineNumberForSide(hunk.lines[index]!, side);
-      if (lineNumber != null && lineNumber >= minLine && lineNumber <= maxLine) {
-        targetIndexes.push(index);
+    if (startSide === endSide) {
+      for (let index = 0; index < hunk.lines.length; index++) {
+        const lineNumber = lineNumberForSide(hunk.lines[index]!, endSide);
+        if (lineNumber != null && lineNumber >= minLine && lineNumber <= maxLine) {
+          targetIndexes.push(index);
+        }
+      }
+    } else {
+      const startIndex = hunk.lines.findIndex((line) => lineNumberForSide(line, startSide) === startLine);
+      const endIndex = hunk.lines.findIndex((line) => lineNumberForSide(line, endSide) === endLine);
+      if (startIndex !== -1 && endIndex !== -1) {
+        const lo = Math.min(startIndex, endIndex);
+        const hi = Math.max(startIndex, endIndex);
+        for (let index = lo; index <= hi; index++) {
+          targetIndexes.push(index);
+        }
       }
     }
     if (targetIndexes.length === 0) continue;
 
+    const targetSet = new Set(targetIndexes);
     const first = Math.max(0, targetIndexes[0]! - 1);
     const last = Math.min(hunk.lines.length - 1, targetIndexes.at(-1)! + 1);
     return {
       path: file.path,
       lineLabel: reviewThreadLineLabel(thread),
       outdated: false,
-      lines: hunk.lines.slice(first, last + 1).map((line, offset) => {
-        const lineNumber = lineNumberForSide(line, side);
-        return {
-          key: `${first + offset}:${line.old_num ?? ""}:${line.new_num ?? ""}`,
-          type: line.type,
-          oldNum: line.old_num,
-          newNum: line.new_num,
-          content: line.content,
-          target: lineNumber != null && lineNumber >= minLine && lineNumber <= maxLine,
-        };
-      }),
+      lines: hunk.lines.slice(first, last + 1).map((line, offset) => ({
+        key: `${first + offset}:${line.old_num ?? ""}:${line.new_num ?? ""}`,
+        type: line.type,
+        oldNum: line.old_num,
+        newNum: line.new_num,
+        content: line.content,
+        target: targetSet.has(first + offset),
+      })),
     };
   }
 

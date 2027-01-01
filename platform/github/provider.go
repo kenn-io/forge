@@ -1586,6 +1586,11 @@ func GithubReviewThreadComment(
 	if updatedAt.IsZero() {
 		updatedAt = createdAt
 	}
+	outdated := githubReviewThreadOutdated(thread, comment)
+	metadataJSON := WithActorAccountType(NormalizeCommentVisibilityMetadata(CommentVisibility{
+		Hidden: comment.IsMinimized, Reason: comment.MinimizedReason,
+	}), comment.AuthorAccountType)
+	metadataJSON = WithProviderOutdated(metadataJSON, outdated)
 	return platform.MergeRequestReviewThread{
 		ProviderThreadID:  thread.NodeID,
 		ProviderReviewID:  GithubInt64ID(comment.ReviewDatabaseID),
@@ -1596,12 +1601,26 @@ func GithubReviewThreadComment(
 		DirectURL:         comment.URL,
 		Range:             GithubReviewLineRange(thread, comment),
 		Resolved:          thread.IsResolved,
-		MetadataJSON: WithActorAccountType(NormalizeCommentVisibilityMetadata(CommentVisibility{
-			Hidden: comment.IsMinimized, Reason: comment.MinimizedReason,
-		}), comment.AuthorAccountType),
-		CreatedAt: createdAt,
-		UpdatedAt: updatedAt,
+		MetadataJSON:      metadataJSON,
+		CreatedAt:         createdAt,
+		UpdatedAt:         updatedAt,
 	}
+}
+
+func githubReviewThreadOutdated(
+	thread PullRequestReviewThread,
+	comment PullRequestReviewThreadComment,
+) bool {
+	if strings.EqualFold(comment.SubjectType, "FILE") {
+		return false
+	}
+	currentLine := FirstPositive(thread.Line, comment.Line)
+	if thread.IsOutdated || currentLine == 0 {
+		return true
+	}
+	// A multi-line thread whose current start line disappeared cannot be mixed
+	// with originalStartLine on the current revision.
+	return thread.StartLine == nil && thread.OriginalStartLine != nil
 }
 
 func GithubReviewLineRange(
@@ -1612,15 +1631,35 @@ func GithubReviewLineRange(
 	if side != "left" {
 		side = "right"
 	}
-	line := FirstPositive(thread.Line, thread.OriginalLine, comment.Line, comment.OriginalLine)
-	startLine := thread.StartLine
-	if startLine == nil {
-		startLine = thread.OriginalStartLine
+	isFile := strings.EqualFold(comment.SubjectType, "FILE")
+	currentLine := FirstPositive(thread.Line, comment.Line)
+	outdated := githubReviewThreadOutdated(thread, comment)
+
+	var line int
+	var startLine *int
+	var commitSHA string
+	if outdated {
+		// GitHub can leave comment.CommitID on the newest head even when a
+		// thread is outdated or has no current line; keep the original line
+		// bound to the original commit so outdated threads never attach or
+		// apply to unrelated lines on the current head.
+		if originalLine := FirstPositive(thread.OriginalLine, comment.OriginalLine); originalLine > 0 {
+			line = originalLine
+			startLine = thread.OriginalStartLine
+		} else {
+			line = currentLine
+			startLine = thread.StartLine
+		}
+		commitSHA = comment.OriginalCommitID
+	} else {
+		line = FirstPositive(currentLine, thread.OriginalLine, comment.OriginalLine)
+		startLine = thread.StartLine
+		commitSHA = FirstNonEmpty(comment.CommitID, comment.OriginalCommitID)
 	}
 	lineType := "add"
 	var oldLine *int
 	var newLine *int
-	if strings.EqualFold(comment.SubjectType, "FILE") {
+	if isFile {
 		lineType = "file"
 	} else if side == "left" {
 		lineType = "delete"
@@ -1628,11 +1667,10 @@ func GithubReviewLineRange(
 	} else {
 		newLine = &line
 	}
-	commitSHA := FirstNonEmpty(comment.CommitID, comment.OriginalCommitID)
 	return platform.DiffReviewLineRange{
 		Path:        FirstNonEmpty(thread.Path, comment.Path),
 		Side:        side,
-		StartSide:   GithubReviewStartSide(side, startLine),
+		StartSide:   GithubReviewStartSide(side, thread.StartSide, startLine),
 		StartLine:   startLine,
 		Line:        line,
 		OldLine:     oldLine,
@@ -1643,11 +1681,18 @@ func GithubReviewLineRange(
 	}
 }
 
-func GithubReviewStartSide(side string, startLine *int) string {
+func GithubReviewStartSide(side, startSide string, startLine *int) string {
 	if startLine == nil {
 		return ""
 	}
-	return side
+	switch strings.ToLower(startSide) {
+	case "left":
+		return "left"
+	case "right":
+		return "right"
+	default:
+		return side
+	}
 }
 
 func GithubInt64ID(id int64) string {

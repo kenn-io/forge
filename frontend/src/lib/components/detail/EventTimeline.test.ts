@@ -385,8 +385,10 @@ describe("EventTimeline", () => {
       props: { events, initialEntryLimit: 50, itemIdentity: "github:acme/widget#42" },
     });
 
-    expect(document.querySelectorAll(".event-timeline .kit-timeline-item")).toHaveLength(50);
+    const mounted = () => document.querySelectorAll(".event-timeline .kit-timeline-item").length;
+    expect(mounted()).toBe(10);
     const loadButton = screen.getByRole("button", { name: "Show 1 more" });
+    await waitFor(() => expect(mounted()).toBe(50));
 
     await fireEvent.click(loadButton);
 
@@ -477,8 +479,19 @@ describe("EventTimeline", () => {
       itemIdentity: "github:acme/widget#42",
     });
 
-    expect(document.querySelectorAll(".event-timeline .kit-timeline-item")).toHaveLength(50);
+    await waitFor(() => {
+      expect(document.querySelectorAll(".event-timeline .kit-timeline-item")).toHaveLength(50);
+    });
     expect(screen.getByRole("button", { name: "Show 1 more" })).toBeTruthy();
+  });
+
+  it("mounts every initial entry at once when the reader returns to a scrolled timeline", () => {
+    const events = Array.from({ length: 30 }, (_, index) =>
+      makeEvent({ ID: index + 1, EventType: "assigned", DedupeKey: `assigned-${index + 1}` }),
+    );
+    renderTimeline({ props: { events, mountInStages: false, itemIdentity: "github:acme/widget#42" } });
+
+    expect(document.querySelectorAll(".event-timeline .kit-timeline-item")).toHaveLength(30);
   });
 
   it("renders force-push label, actor, and SHA transition", () => {

@@ -106,6 +106,8 @@
     activityViewMode?: DetailActivityViewMode;
     timelineOrder?: DetailTimelineOrder;
     initialEntryLimit?: number;
+    /** False when the reader returns to a scrolled timeline, which needs its height at once. */
+    mountInStages?: boolean;
     itemIdentity?: string;
     onEditComment?: ((event: PREvent | IssueEvent, body: string, callbacks: MutationCallbacks) => void) | undefined;
     onDeleteComment?: ((event: PREvent | IssueEvent, callbacks: DeleteCommentCallbacks) => void) | undefined;
@@ -157,6 +159,7 @@
     activityViewMode = "normal",
     timelineOrder = "grouped",
     initialEntryLimit = Number.MAX_SAFE_INTEGER,
+    mountInStages = true,
     itemIdentity = "",
     onEditComment,
     onDeleteComment,
@@ -732,7 +735,10 @@
   const timelineEntries = $derived(buildTimelineEntries(displayEvents, displayOrderingEvents));
   const compactTimelineEntries = $derived(buildCompactTimelineEntries(displayEvents, displayOrderingEvents));
   const renderedTimelineEntries = $derived(activityViewMode === "compact" ? compactTimelineEntries : timelineEntries);
-  const progressiveMount = createProgressiveMountController({ batchSize: 25 });
+  // About a screen of comments. The page shows these first and adds the rest
+  // while the browser is idle, so a long timeline does not hold it back.
+  const FIRST_ENTRY_COUNT = 10;
+  const progressiveMount = createProgressiveMountController({ batchSize: 10 });
   let mountedEntryCount = $state(0);
   let fullTimelineRequested = $state(false);
   const targetEntryIndex = $derived(
@@ -742,7 +748,10 @@
   );
   const visibleEntryCount = $derived(Math.max(mountedEntryCount, targetEntryIndex + 1));
   const mountedTimelineEntries = $derived(renderedTimelineEntries.slice(0, visibleEntryCount));
-  const unmountedEntryCount = $derived(renderedTimelineEntries.length - visibleEntryCount);
+  const unmountedEntryCount = $derived(
+    renderedTimelineEntries.length -
+      (fullTimelineRequested ? visibleEntryCount : Math.max(visibleEntryCount, initialEntryLimit)),
+  );
   const timelineMountKey = $derived(
     `${itemIdentity}\u0000${activityViewMode}\u0000${timelineOrder}\u0000${filtered}\u0000${filterScope}\u0000${initialEntryLimit}`,
   );
@@ -752,17 +761,20 @@
     const mountKey = timelineMountKey;
     const entryCount = renderedTimelineEntries.length;
     untrack(() => {
-      if (mountKey === lastTimelineMountKey) {
-        progressiveMount.cancel();
-        mountedEntryCount = fullTimelineRequested ? entryCount : Math.min(initialEntryLimit, entryCount);
-        return;
+      if (mountKey !== lastTimelineMountKey) {
+        lastTimelineMountKey = mountKey;
+        fullTimelineRequested = false;
+        mountedEntryCount = mountInStages ? Math.min(FIRST_ENTRY_COUNT, initialEntryLimit) : initialEntryLimit;
       }
-      lastTimelineMountKey = mountKey;
-      progressiveMount.cancel();
-      fullTimelineRequested = false;
-      mountedEntryCount = Math.min(initialEntryLimit, entryCount);
+      mountEntriesUpTo(fullTimelineRequested ? entryCount : Math.min(initialEntryLimit, entryCount));
     });
   });
+
+  function mountEntriesUpTo(target: number): void {
+    progressiveMount.start(mountedEntryCount, target, (count) => {
+      mountedEntryCount = count;
+    });
+  }
 
   let timelineElement: HTMLDivElement | undefined = $state();
   let missingCommentElement: HTMLParagraphElement | undefined = $state();
@@ -816,9 +828,7 @@
 
   function loadFullTimeline(): void {
     fullTimelineRequested = true;
-    progressiveMount.start(mountedEntryCount, renderedTimelineEntries.length, (count) => {
-      mountedEntryCount = count;
-    });
+    mountEntriesUpTo(renderedTimelineEntries.length);
   }
 
   function buildCompactTimelineEntries(

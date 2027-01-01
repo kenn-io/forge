@@ -1107,7 +1107,7 @@ func (m *Manager) validateCloneOrigin(
 //   - pullRefspec makes refs/pull/<N>/head available, which is how we resolve
 //     PR heads that live on forks.
 //   - gitlabMergeRequestRefspec is intentionally not a default refspec. GitLab
-//     MR heads are fetched one at a time by explicit workspace operations.
+//     MR heads are fetched one at a time by explicit diff and workspace operations.
 const (
 	legacyBranchRefspec       = "+refs/heads/*:refs/heads/*"
 	remoteTrackingRefspec     = "+refs/heads/*:refs/remotes/origin/*"

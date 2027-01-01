@@ -87,6 +87,35 @@ func (s *Syncer) syncMRDiff(
 	return nil
 }
 
+// diffSnapshotCurrent reports whether existing already holds the diff snapshot
+// for normalized's head and base. For providers whose MR heads are fetched per
+// item outside the default refspec (GitLab, Bitbucket), it also verifies the
+// head commit is still present locally so a rebuilt clone restores per-MR refs
+// on the next sync without spawning extra git checks on GitHub/Forgejo/Gitea.
+func (s *Syncer) diffSnapshotCurrent(
+	ctx context.Context,
+	repo RepoRef,
+	existing *db.MergeRequest,
+	normalized *db.MergeRequest,
+) bool {
+	if existing == nil ||
+		existing.DiffHeadSHA != normalized.PlatformHeadSHA ||
+		existing.DiffBaseSHA != normalized.PlatformBaseSHA ||
+		existing.MergeBaseSHA == "" {
+		return false
+	}
+	kind := repoPlatform(repo)
+	if s.clones == nil || normalized.PlatformHeadSHA == "" ||
+		(kind != platform.KindGitLab && kind != platform.KindBitbucket) {
+		return true
+	}
+	return !s.cloneLacksCommit(
+		withCloneRepositoryIdentity(ctx, repo),
+		repo,
+		normalized.PlatformHeadSHA,
+	)
+}
+
 // syncProviderMRDiff records the reviewed diff snapshot for a
 // non-GitHub MR: the locally verified head/base SHAs plus merge-base.
 // Head-binding providers gate merge/approve on this snapshot matching
@@ -114,9 +143,14 @@ func (s *Syncer) syncProviderMRDiff(
 	// round-trips. Per-MR detail syncs have no prior fetch and pass
 	// ensureClone, which still fetches only when a commit is missing.
 	if ensureClone {
-		if err := s.ensureCloneHasCommits(
-			ctx, repo, normalized.PlatformHeadSHA, normalized.PlatformBaseSHA,
-		); err != nil {
+		shas := []string{normalized.PlatformHeadSHA, normalized.PlatformBaseSHA}
+		if repoPlatform(repo) == platform.KindGitLab {
+			// GitLab fork commits live on refs/merge-requests/<N>/head, which
+			// ordinary repo fetches omit. Ensure the clone and base commit first
+			// so a missing fork head does not trigger a redundant full fetch.
+			shas = []string{normalized.PlatformBaseSHA}
+		}
+		if err := s.ensureCloneHasCommits(ctx, repo, shas...); err != nil {
 			return &DiffSyncError{
 				Code: DiffSyncCodeCloneUnavailable,
 				Err:  fmt.Errorf("ensure bare clone for #%d: %w", number, err),
@@ -124,16 +158,40 @@ func (s *Syncer) syncProviderMRDiff(
 		}
 	}
 	mb, err := s.clones.MergeBase(ctx, string(repoPlatform(repo)), host, repo.Owner, repo.Name, normalized.PlatformBaseSHA, normalized.PlatformHeadSHA)
-	if err != nil && repoPlatform(repo) == platform.KindBitbucket {
-		sourceBranch := normalized.HeadBranch
-		if normalized.HeadRepoCloneURLUnknown || normalized.HeadRepoIdentityStale {
-			sourceBranch = ""
-		}
-		fetchErr := s.clones.FetchBitbucketMergeRequestHead(ctx, host, repo.Owner, repo.Name, number, normalized.HeadRepoCloneURL, sourceBranch, normalized.PlatformHeadSHA)
-		if fetchErr != nil {
-			err = fmt.Errorf("fetch source head: %w", fetchErr)
-		} else {
-			mb, err = s.clones.MergeBase(ctx, string(repoPlatform(repo)), host, repo.Owner, repo.Name, normalized.PlatformBaseSHA, normalized.PlatformHeadSHA)
+	if err != nil {
+		switch repoPlatform(repo) {
+		case platform.KindBitbucket:
+			sourceBranch := normalized.HeadBranch
+			if normalized.HeadRepoCloneURLUnknown || normalized.HeadRepoIdentityStale {
+				sourceBranch = ""
+			}
+			fetchErr := s.clones.FetchBitbucketMergeRequestHead(ctx, host, repo.Owner, repo.Name, number, normalized.HeadRepoCloneURL, sourceBranch, normalized.PlatformHeadSHA)
+			if fetchErr != nil {
+				err = fmt.Errorf("fetch source head: %w", fetchErr)
+			} else {
+				mb, err = s.clones.MergeBase(ctx, string(repoPlatform(repo)), host, repo.Owner, repo.Name, normalized.PlatformBaseSHA, normalized.PlatformHeadSHA)
+			}
+		case platform.KindGitLab:
+			fetchErr := s.recordGitAccess(repo, s.clones.FetchMergeRequestHead(ctx, string(platform.KindGitLab), host, repo.Owner, repo.Name, number))
+			if fetchErr == nil {
+				mb, err = s.clones.MergeBase(ctx, string(platform.KindGitLab), host, repo.Owner, repo.Name, normalized.PlatformBaseSHA, normalized.PlatformHeadSHA)
+			} else if isReportedGitAccessFailure(fetchErr) {
+				return &DiffSyncError{
+					Code: DiffSyncCodeCloneUnavailable,
+					Err:  fmt.Errorf("fetch merge request head for #%d: %w", number, fetchErr),
+				}
+			} else if ensureClone {
+				if fallbackErr := s.ensureCloneHasCommits(ctx, repo, normalized.PlatformHeadSHA, normalized.PlatformBaseSHA); fallbackErr != nil {
+					return &DiffSyncError{
+						Code: DiffSyncCodeCloneUnavailable,
+						Err:  fmt.Errorf("ensure bare clone for #%d: %w", number, fallbackErr),
+					}
+				}
+				mb, err = s.clones.MergeBase(ctx, string(platform.KindGitLab), host, repo.Owner, repo.Name, normalized.PlatformBaseSHA, normalized.PlatformHeadSHA)
+			} else {
+				err = fmt.Errorf("fetch merge request head: %w", fetchErr)
+			}
+		default:
 		}
 	}
 	if err != nil {

@@ -13,13 +13,21 @@ import (
 	"go.kenn.io/forge/platform"
 )
 
-// RequiredChecks lists what a branch's rules require before a merge.
+// RequiredChecks lists what a branch's rules require before a merge, along
+// with any merge-method restrictions enforced on that branch.
 type RequiredChecks struct {
 	// Contexts are check run names or commit status contexts.
 	Contexts []string
 	// WorkflowPaths are workflow files that must run on the pull request. A path
 	// appears once for each repository whose file of that path is required.
 	WorkflowPaths []string
+	// RulesetsComplete is true when GitHub branch rulesets were readable
+	// (not refused), making the ruleset merge-method restrictions below
+	// authoritative so they can replace previously stored rules.
+	RulesetsComplete  bool
+	ForbidMergeCommit bool
+	ForbidSquashMerge bool
+	ForbidRebaseMerge bool
 }
 
 // GetRequiredChecks reads both places GitHub can require checks: active
@@ -43,6 +51,9 @@ func (c *Client) GetRequiredChecks(ctx context.Context, owner, repo, branch stri
 	if err != nil && !IsAccessRefusal(err) {
 		return RequiredChecks{}, err
 	}
+	if err == nil {
+		required.RulesetsComplete = true
+	}
 	for _, page := range pages {
 		for _, rule := range page.RequiredStatusChecks {
 			for _, check := range rule.Parameters.RequiredStatusChecks {
@@ -54,22 +65,53 @@ func (c *Client) GetRequiredChecks(ctx context.Context, owner, repo, branch stri
 				workflows[workflowFile{workflow.GetRepositoryID(), workflow.Path}] = true
 			}
 		}
+		if len(page.RequiredLinearHistory) > 0 {
+			required.ForbidMergeCommit = true
+		}
+		for _, rule := range page.PullRequest {
+			allowed := rule.Parameters.AllowedMergeMethods
+			if len(allowed) == 0 {
+				continue
+			}
+			var allowsMerge, allowsSquash, allowsRebase bool
+			for _, method := range allowed {
+				switch strings.ToLower(string(method)) {
+				case string(gh.PullRequestMergeMethodMerge):
+					allowsMerge = true
+				case string(gh.PullRequestMergeMethodSquash):
+					allowsSquash = true
+				case string(gh.PullRequestMergeMethodRebase):
+					allowsRebase = true
+				}
+			}
+			if !allowsMerge {
+				required.ForbidMergeCommit = true
+			}
+			if !allowsSquash {
+				required.ForbidSquashMerge = true
+			}
+			if !allowsRebase {
+				required.ForbidRebaseMerge = true
+			}
+		}
 	}
 	for workflow := range workflows {
 		required.WorkflowPaths = append(required.WorkflowPaths, workflow.path)
 	}
 
-	protection, err := c.getBranchRequiredStatusChecks(ctx, owner, repo, branch)
+	protection, err := c.getBranchProtection(ctx, owner, repo, branch)
 	if err != nil && !IsAccessRefusal(err) {
 		return RequiredChecks{}, err
 	}
 	if protection != nil {
-		if protection.Contexts != nil {
-			required.Contexts = append(required.Contexts, *protection.Contexts...)
-		}
-		if protection.Checks != nil {
-			for _, check := range *protection.Checks {
-				required.Contexts = append(required.Contexts, check.Context)
+		if checks := protection.RequiredStatusChecks; checks != nil {
+			if checks.Contexts != nil {
+				required.Contexts = append(required.Contexts, *checks.Contexts...)
+			}
+			if checks.Checks != nil {
+				for _, check := range *checks.Checks {
+					required.Contexts = append(required.Contexts, check.Context)
+				}
 			}
 		}
 	}
@@ -80,12 +122,12 @@ func (c *Client) GetRequiredChecks(ctx context.Context, owner, repo, branch stri
 	return required, nil
 }
 
-// getBranchRequiredStatusChecks reads the protection summary from the branch
-// endpoint, which needs only read access; the protection endpoint needs admin.
+// getBranchProtection reads the protection summary from the branch endpoint,
+// which needs only read access; the protection endpoint needs admin.
 // It goes through Do because go-github's GetBranch skips error classification.
-func (c *Client) getBranchRequiredStatusChecks(
+func (c *Client) getBranchProtection(
 	ctx context.Context, owner, repo, branch string,
-) (*gh.RequiredStatusChecks, error) {
+) (*gh.Protection, error) {
 	req, err := c.gh.NewRequest(
 		ctx, http.MethodGet,
 		fmt.Sprintf("repos/%s/%s/branches/%s", owner, repo, url.PathEscape(branch)),
@@ -100,10 +142,7 @@ func (c *Client) getBranchRequiredStatusChecks(
 	if err != nil {
 		return nil, fmt.Errorf("getting %s/%s branch %s: %w", owner, repo, branch, err)
 	}
-	if result.Protection == nil {
-		return nil, nil
-	}
-	return result.Protection.RequiredStatusChecks, nil
+	return result.Protection, nil
 }
 
 // IsAccessRefusal reports whether GitHub refused a read for this credential,

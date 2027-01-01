@@ -6557,6 +6557,8 @@ components:
           type:
             - string
             - "null"
+        squash_on_merge:
+          type: boolean
       required:
         - ID
         - RepoID
@@ -6621,6 +6623,10 @@ components:
           type: boolean
         diff_head_sha:
           type: string
+        disallowed_merge_methods:
+          items:
+            type: string
+          type: array
         events:
           items:
             $ref: "#/components/schemas/MergeRequestEventResponse"
@@ -6931,6 +6937,8 @@ components:
           description: Similarity to q when semantic is set; compare only within one response.
           format: float
           type: number
+        squash_on_merge:
+          type: boolean
         stack:
           $ref: "#/components/schemas/StackPlacementResponse"
         workflow_approval:
@@ -9482,6 +9490,8 @@ components:
         CreatedAt:
           format: date-time
           type: string
+        FastForwardMerge:
+          type: boolean
         ID:
           format: int64
           type: integer
@@ -9805,6 +9815,8 @@ components:
         CreatedAt:
           format: date-time
           type: string
+        FastForwardMerge:
+          type: boolean
         ID:
           format: int64
           type: integer

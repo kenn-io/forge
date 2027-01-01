@@ -74627,38 +74627,40 @@ type MergeRequest struct {
 	RequestedReviewers       []string          `json:"requested_reviewers,omitempty"`
 	RequestedTeams           []string          `json:"requested_teams,omitempty"`
 	ReviewDecisionObservedAt *time.Time        `json:"review_decision_observed_at,omitempty"`
+	SquashOnMerge            *bool             `json:"squash_on_merge,omitempty"`
 }
 
 type MergeRequestDetailResponse struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema               *string                                `json:"$schema,omitempty"`
-	AutoMergeEnabled     *bool                                  `json:"auto_merge_enabled,omitempty"`
-	AutoMergeEnabledBy   *string                                `json:"auto_merge_enabled_by,omitempty"`
-	Checks               []CICheck                              `json:"checks,omitempty"`
-	DeferredMergeFailure *DeferredMergeFailure                  `json:"deferred_merge_failure,omitempty"`
-	DeferredMergePending bool                                   `json:"deferred_merge_pending"`
-	DetailFetchedAt      *string                                `json:"detail_fetched_at,omitempty"`
-	DetailLoaded         bool                                   `json:"detail_loaded"`
-	DiffHeadSha          string                                 `json:"diff_head_sha"`
-	Events               []MergeRequestEventResponse            `json:"events"`
-	HeadRepoKind         MergeRequestDetailResponseHeadRepoKind `json:"head_repo_kind"`
-	MergeBaseSha         string                                 `json:"merge_base_sha"`
-	MergeQueue           *MergeQueueEntryResponse               `json:"merge_queue,omitempty"`
-	MergeQueueRemoval    *MergeQueueRemovalResponse             `json:"merge_queue_removal,omitempty"`
-	MergeQueueTarget     *MergeQueueTargetResponse              `json:"merge_queue_target,omitempty"`
-	MergeRequest         MergeRequest                           `json:"merge_request"`
-	PlatformBaseSha      string                                 `json:"platform_base_sha"`
-	PlatformHeadSha      string                                 `json:"platform_head_sha"`
-	PlatformHost         string                                 `json:"platform_host"`
-	Repo                 RepoRefResponse                        `json:"repo"`
-	RepoName             string                                 `json:"repo_name"`
-	RepoOwner            string                                 `json:"repo_owner"`
-	ReviewedHeadSha      string                                 `json:"reviewed_head_sha"`
-	Stack                *StackContextResponse                  `json:"stack,omitempty"`
-	Warnings             []string                               `json:"warnings,omitempty"`
-	WorkflowApproval     WorkflowApprovalResponse               `json:"workflow_approval"`
-	Workspace            *WorkspaceRef                          `json:"workspace,omitempty"`
-	WorktreeLinks        []WorktreeLinkResponse                 `json:"worktree_links"`
+	Schema                 *string                                `json:"$schema,omitempty"`
+	AutoMergeEnabled       *bool                                  `json:"auto_merge_enabled,omitempty"`
+	AutoMergeEnabledBy     *string                                `json:"auto_merge_enabled_by,omitempty"`
+	Checks                 []CICheck                              `json:"checks,omitempty"`
+	DeferredMergeFailure   *DeferredMergeFailure                  `json:"deferred_merge_failure,omitempty"`
+	DeferredMergePending   bool                                   `json:"deferred_merge_pending"`
+	DetailFetchedAt        *string                                `json:"detail_fetched_at,omitempty"`
+	DetailLoaded           bool                                   `json:"detail_loaded"`
+	DiffHeadSha            string                                 `json:"diff_head_sha"`
+	DisallowedMergeMethods []string                               `json:"disallowed_merge_methods,omitempty"`
+	Events                 []MergeRequestEventResponse            `json:"events"`
+	HeadRepoKind           MergeRequestDetailResponseHeadRepoKind `json:"head_repo_kind"`
+	MergeBaseSha           string                                 `json:"merge_base_sha"`
+	MergeQueue             *MergeQueueEntryResponse               `json:"merge_queue,omitempty"`
+	MergeQueueRemoval      *MergeQueueRemovalResponse             `json:"merge_queue_removal,omitempty"`
+	MergeQueueTarget       *MergeQueueTargetResponse              `json:"merge_queue_target,omitempty"`
+	MergeRequest           MergeRequest                           `json:"merge_request"`
+	PlatformBaseSha        string                                 `json:"platform_base_sha"`
+	PlatformHeadSha        string                                 `json:"platform_head_sha"`
+	PlatformHost           string                                 `json:"platform_host"`
+	Repo                   RepoRefResponse                        `json:"repo"`
+	RepoName               string                                 `json:"repo_name"`
+	RepoOwner              string                                 `json:"repo_owner"`
+	ReviewedHeadSha        string                                 `json:"reviewed_head_sha"`
+	Stack                  *StackContextResponse                  `json:"stack,omitempty"`
+	Warnings               []string                               `json:"warnings,omitempty"`
+	WorkflowApproval       WorkflowApprovalResponse               `json:"workflow_approval"`
+	Workspace              *WorkspaceRef                          `json:"workspace,omitempty"`
+	WorktreeLinks          []WorktreeLinkResponse                 `json:"worktree_links"`
 }
 
 type MergeRequestEventResponse struct {
@@ -74747,6 +74749,7 @@ type MergeRequestResponse struct {
 
 	// SearchScore Similarity to q when semantic is set; compare only within one response.
 	SearchScore      *float32                  `json:"search_score,omitempty"`
+	SquashOnMerge    *bool                     `json:"squash_on_merge,omitempty"`
 	Stack            *StackPlacementResponse   `json:"stack,omitempty"`
 	WorkflowApproval *WorkflowApprovalResponse `json:"workflow_approval,omitempty"`
 	Workspace        *WorkspaceRef             `json:"workspace,omitempty"`
@@ -75709,6 +75712,7 @@ type RepoListItemResponse struct {
 	Archived                *bool      `json:"Archived,omitempty"`
 	BitbucketRepositoryUUID *uuid.UUID `json:"BitbucketRepositoryUUID,omitempty"`
 	CreatedAt               time.Time  `json:"CreatedAt"`
+	FastForwardMerge        *bool      `json:"FastForwardMerge,omitempty"`
 	ID                      int64      `json:"ID"`
 	LastSyncCompletedAt     *time.Time `json:"LastSyncCompletedAt"`
 	LastSyncError           string     `json:"LastSyncError"`
@@ -75822,6 +75826,7 @@ type RepoResponse struct {
 	AllowSquashMerge        bool                         `json:"AllowSquashMerge"`
 	BitbucketRepositoryUUID *uuid.UUID                   `json:"BitbucketRepositoryUUID,omitempty"`
 	CreatedAt               time.Time                    `json:"CreatedAt"`
+	FastForwardMerge        *bool                        `json:"FastForwardMerge,omitempty"`
 	ID                      int64                        `json:"ID"`
 	LastSyncCompletedAt     *time.Time                   `json:"LastSyncCompletedAt"`
 	LastSyncError           string                       `json:"LastSyncError"`

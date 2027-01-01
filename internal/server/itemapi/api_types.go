@@ -31,6 +31,7 @@ type RepoCatalogResponse struct {
 	AllowSquashMerge    bool
 	AllowMergeCommit    bool
 	AllowRebaseMerge    bool
+	FastForwardMerge    bool `json:"FastForwardMerge,omitempty"`
 	ViewerCanMerge      bool
 	CreatedAt           time.Time
 }
@@ -411,6 +412,7 @@ func RepoCatalog(repo db.Repo) RepoCatalogResponse {
 		AllowSquashMerge:    repo.AllowSquashMerge,
 		AllowMergeCommit:    repo.AllowMergeCommit,
 		AllowRebaseMerge:    repo.AllowRebaseMerge,
+		FastForwardMerge:    repo.FastForwardMerge,
 		ViewerCanMerge:      repo.ViewerCanMerge,
 		CreatedAt:           repo.CreatedAt,
 	}

@@ -57,4 +57,5 @@ export interface MergeRequest {
   requested_teams?: string[];
   /** @nullable */
   review_decision_observed_at?: string | null;
+  squash_on_merge?: boolean;
 }

@@ -9,6 +9,7 @@ export interface RepoListItemResponse {
   Archived?: boolean;
   BitbucketRepositoryUUID?: string;
   CreatedAt: string;
+  FastForwardMerge?: boolean;
   ID: number;
   /** @nullable */
   LastSyncCompletedAt: string | null;

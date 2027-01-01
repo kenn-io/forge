@@ -771,6 +771,14 @@ func (s *Handler) buildPullDetailResponse(
 			MergeMethod: queueTarget.MergeMethod,
 		}
 	}
+	_, rulesBranch := mergeQueueOwner(mr.Number, mr.BaseBranch, stack, members)
+	if rulesBranch != "" {
+		branchRules, err := s.db.GetBranchMergeRules(ctx, repo.ID, rulesBranch)
+		if err != nil {
+			return MergeRequestDetailResponse{}, httpapi.Internal("load branch merge rules failed")
+		}
+		resp.DisallowedMergeMethods = branchRules.DisallowedMethods()
+	}
 	responseMR := *mr
 	if platform.IsBitbucketCloud(repo.Platform, repo.PlatformHost) {
 		if err := s.resolvePullAuthors(ctx, &responseMR); err != nil {
@@ -2062,6 +2070,29 @@ func (s *Handler) mergePRWithBodyAdmitted(
 		}
 	}
 	if err != nil {
+		if errors.Is(err, platform.ErrStaleState) {
+			slog.Warn("provider merge rejected stale head",
+				"owner", owner, "repo", name,
+				"number", number, "method", body.Method,
+				"err", err)
+			// Resync on stale heads so the user can re-review current state,
+			// whether the mismatch came from a provider HTTP conflict or a
+			// preflight head check.
+			s.runBackground(func(bgCtx context.Context) {
+				if syncErr := s.syncer.SyncMROnProvider(
+					bgCtx,
+					repoProviderKind(repo.Repo), repoProviderHost(repo.Repo),
+					repo.Owner, repo.Name, number,
+				); syncErr != nil {
+					slog.Warn("background sync after merge failure", "err", syncErr)
+				}
+			})
+			return mergePRBody{}, httpapi.ProviderActionProblem(
+				err,
+				string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo),
+				"the merge",
+			)
+		}
 		if status, message, ok := mergeHTTPErrorStatus(err); ok {
 			provider := string(repoProviderKind(repo.Repo))
 			var problem huma.StatusError
@@ -2073,14 +2104,12 @@ func (s *Handler) mergePRWithBodyAdmitted(
 				"err", err)
 
 			if status == http.StatusMethodNotAllowed || status == http.StatusConflict {
-				stale := errors.Is(err, platform.ErrStaleState)
-				// Resync on stale heads (the user must re-review current
-				// state) and on providers without hard head binding (the
-				// refresh only improves the local mergeable view). For
-				// head-binding providers a generic-conflict resync would
-				// persist a newer head and let a retry from the same stale
-				// UI mutate a commit nobody reviewed.
-				if stale || !s.capabilitiesForRepo(repo.Repo).MutationHeadBinding {
+				// Resync on providers without hard head binding (the refresh
+				// only improves the local mergeable view). For head-binding
+				// providers a generic-conflict resync would persist a newer
+				// head and let a retry from the same stale UI mutate a commit
+				// nobody reviewed.
+				if !s.capabilitiesForRepo(repo.Repo).MutationHeadBinding {
 					s.runBackground(func(bgCtx context.Context) {
 						if syncErr := s.syncer.SyncMROnProvider(
 							bgCtx,
@@ -2090,9 +2119,6 @@ func (s *Handler) mergePRWithBodyAdmitted(
 							slog.Warn("background sync after merge failure", "err", syncErr)
 						}
 					})
-				}
-				if stale {
-					return mergePRBody{}, httpapi.ProviderActionProblem(err, provider, repoProviderHost(repo.Repo), "the merge")
 				}
 				problem = httpapi.Conflict(httpapi.CodeConflict, message, map[string]any{"reason": "conflict"})
 			} else if status >= 400 && status < 500 {

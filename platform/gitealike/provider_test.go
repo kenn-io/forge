@@ -111,6 +111,57 @@ func TestProviderMutationsNormalizeTransportResponses(t *testing.T) {
 	}, transport.mutationCalls)
 }
 
+func TestProviderMergeUsesRebaseMergeWhenOnlyRebaseMergeIsAllowed(t *testing.T) {
+	ref := platform.RepoRef{Platform: platform.KindForgejo, Host: "codeberg.org", Owner: "acme", Name: "widgets"}
+	tests := []struct {
+		name             string
+		allowRebase      bool
+		allowRebaseMerge bool
+		wantCall         string
+	}{
+		{name: "only rebase-merge allowed", allowRebase: false, allowRebaseMerge: true, wantCall: "merge:rebase-merge"},
+		{name: "plain rebase allowed", allowRebase: true, allowRebaseMerge: false, wantCall: "merge:rebase"},
+		{name: "both rebase styles allowed prefers plain rebase", allowRebase: true, allowRebaseMerge: true, wantCall: "merge:rebase"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			transport := &fakeTransport{
+				repo:  RepositoryDTO{ID: 1, Owner: UserDTO{UserName: "acme"}, Name: "widgets", AllowRebase: tt.allowRebase, AllowRebaseMerge: tt.allowRebaseMerge},
+				merge: MergeResultDTO{Merged: true, SHA: "abc"},
+			}
+			provider := NewProvider(platform.KindForgejo, "codeberg.org", transport, WithMutations())
+
+			result, err := provider.MergeMergeRequest(t.Context(), ref, 7, "title", "body", "rebase", "", false)
+
+			require.NoError(t, err)
+			assert.True(t, result.Merged)
+			assert.Equal(t, []string{tt.wantCall}, transport.mutationCalls)
+		})
+	}
+
+	t.Run("uses pinned repository ID and propagates lookup failures", func(t *testing.T) {
+		pinnedRef := ref
+		pinnedRef.Key = platform.RepositoryIDKey(42)
+		transport := &fakeTransport{
+			repo:  RepositoryDTO{ID: 42, AllowRebase: false, AllowRebaseMerge: true},
+			merge: MergeResultDTO{Merged: true, SHA: "abc"},
+		}
+		provider := NewProvider(platform.KindForgejo, "codeberg.org", transport, WithMutations())
+
+		_, err := provider.MergeMergeRequest(t.Context(), pinnedRef, 7, "title", "body", "rebase", "", false)
+		require.NoError(t, err)
+		assert.Equal(t, []int64{42}, transport.repoByIDCalls)
+		assert.Empty(t, transport.repoByRouteCalls)
+		assert.Equal(t, []string{"merge:rebase-merge"}, transport.mutationCalls)
+
+		failingTransport := &fakeTransport{repoErr: &HTTPError{StatusCode: 503, Message: "unavailable"}}
+		failingProvider := NewProvider(platform.KindForgejo, "codeberg.org", failingTransport, WithMutations())
+		_, err = failingProvider.MergeMergeRequest(t.Context(), pinnedRef, 7, "title", "body", "rebase", "", false)
+		require.Error(t, err)
+		assert.Empty(t, failingTransport.mutationCalls)
+	})
+}
+
 func TestProviderPaginatesAndNormalizesReadMethods(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

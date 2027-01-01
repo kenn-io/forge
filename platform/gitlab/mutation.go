@@ -336,11 +336,97 @@ func (c *Client) MergeMergeRequest(
 	if err != nil {
 		return platform.MergeResult{}, err
 	}
+	squashCleared := false
+	if method == "merge" {
+		// GitLab ignores squash=false on the accept endpoint when squashing is
+		// ticked on the merge request itself; clear the MR setting first and
+		// refuse to merge if GitLab fails or keeps squashing enabled.
+		current, _, err := c.api.MergeRequests.GetMergeRequest(pid, int64(number), nil, gitlab.WithContext(ctx))
+		if err != nil {
+			return platform.MergeResult{}, mapGitLabMutationError(
+				c.host, "merge_merge_request", expectedHeadSHA, err,
+			)
+		}
+		if current == nil {
+			return platform.MergeResult{}, &platform.Error{
+				Code:         platform.ErrCodeNotFound,
+				Provider:     platform.KindGitLab,
+				PlatformHost: c.host,
+				Capability:   "merge_merge_request",
+			}
+		}
+		liveHeadSHA := firstNonEmpty(current.SHA, current.DiffRefs.HeadSha)
+		if expectedHeadSHA != "" && liveHeadSHA != "" && liveHeadSHA != expectedHeadSHA {
+			return platform.MergeResult{}, &platform.Error{
+				Code:         platform.ErrCodeStaleState,
+				Provider:     platform.KindGitLab,
+				PlatformHost: c.host,
+				Capability:   "merge_merge_request",
+				Err:          fmt.Errorf("merge request head %s does not match reviewed head %s", liveHeadSHA, expectedHeadSHA),
+			}
+		}
+		if current.Squash || current.SquashOnMerge {
+			if expectedHeadSHA != "" && liveHeadSHA == "" {
+				return platform.MergeResult{}, &platform.Error{
+					Code:         platform.ErrCodeStaleState,
+					Provider:     platform.KindGitLab,
+					PlatformHost: c.host,
+					Capability:   "merge_merge_request",
+					Err:          fmt.Errorf("merge request head is unavailable to verify reviewed head %s", expectedHeadSHA),
+				}
+			}
+			disableSquash := false
+			updated, _, err := c.api.MergeRequests.UpdateMergeRequest(
+				pid,
+				int64(number),
+				&gitlab.UpdateMergeRequestOptions{Squash: &disableSquash},
+				gitlab.WithContext(ctx),
+			)
+			if err != nil {
+				return platform.MergeResult{}, mapGitLabMutationError(
+					c.host, "merge_merge_request", expectedHeadSHA, err,
+				)
+			}
+			if updated == nil || updated.Squash || updated.SquashOnMerge {
+				return platform.MergeResult{}, &platform.Error{
+					Code:         platform.ErrCodeConflict,
+					Provider:     platform.KindGitLab,
+					PlatformHost: c.host,
+					Capability:   "merge_merge_request",
+					Hint:         "GitLab kept squash commits enabled on this merge request.",
+					Err:          errors.New("gitlab kept squash commits enabled on this merge request"),
+				}
+			}
+			squashCleared = true
+		}
+	}
 	mr, _, err := c.api.MergeRequests.AcceptMergeRequest(pid, int64(number), opts, gitlab.WithContext(ctx))
 	if err != nil {
-		return platform.MergeResult{}, mapGitLabMutationError(
+		mapped := mapGitLabMutationError(
 			c.host, "merge_merge_request", expectedHeadSHA, err,
 		)
+		if squashCleared {
+			// Clearing squash on the MR already succeeded; preserve that side
+			// effect through problem mapping even on transport/timeout errors.
+			const squashClearedHint = "squash commits was already disabled on this merge request"
+			if platformErr, ok := errors.AsType[*platform.Error](mapped); ok {
+				platformErr.Hint = squashClearedHint
+			} else {
+				mapped = &platform.Error{
+					Code:         platform.ErrCodeTransient,
+					Provider:     platform.KindGitLab,
+					PlatformHost: c.host,
+					Capability:   "merge_merge_request",
+					Hint:         squashClearedHint,
+					Err:          mapped,
+				}
+			}
+			return platform.MergeResult{}, fmt.Errorf(
+				"squash commits was disabled on this merge request, then the merge request returned an error: %w",
+				mapped,
+			)
+		}
+		return platform.MergeResult{}, mapped
 	}
 	if mr == nil {
 		return platform.MergeResult{}, &platform.Error{

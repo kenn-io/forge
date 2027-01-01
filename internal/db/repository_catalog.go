@@ -91,7 +91,7 @@ const repositoryCatalogSelect = `
 	       r.web_url, r.clone_url, r.default_branch, r.is_private,
 	       r.last_sync_started_at, r.last_sync_completed_at,
 	       r.last_sync_error, r.allow_squash_merge, r.allow_merge_commit,
-	       r.allow_rebase_merge, r.viewer_can_merge,
+	       r.allow_rebase_merge, r.fast_forward_merge, r.viewer_can_merge,
 	       r.label_catalog_synced_at, r.label_catalog_checked_at,
 	       r.label_catalog_sync_error, r.created_at,
 	       r.lifecycle_state
@@ -445,11 +445,12 @@ func (d *DB) UpdateRepoProviderObservation(
 		args = append(args, *metadata.Private)
 	}
 	if mergeSettings != nil {
-		query += `, allow_squash_merge = ?, allow_merge_commit = ?, allow_rebase_merge = ?`
+		query += `, allow_squash_merge = ?, allow_merge_commit = ?, allow_rebase_merge = ?, fast_forward_merge = ?`
 		args = append(args,
 			mergeSettings.AllowSquashMerge,
 			mergeSettings.AllowMergeCommit,
 			mergeSettings.AllowRebaseMerge,
+			mergeSettings.FastForwardMerge,
 		)
 	}
 	if viewerCanMerge != nil {
@@ -619,6 +620,7 @@ var repositoryOwnedColumns = []struct{ table, column string }{
 	{"forge_archive_repos", "repo_id"},
 	{"forge_branch_commits", "repo_id"},
 	{"forge_branch_force_pushes", "repo_id"},
+	{"forge_branch_merge_rules", "repo_id"},
 	{"forge_branch_tips", "repo_id"},
 	{"forge_deferred_merges", "repo_id"},
 	{"forge_hidden_repos", "repo_id"},
@@ -810,6 +812,7 @@ func scanRepositoryCatalogEntry(
 		&r.AllowSquashMerge,
 		&r.AllowMergeCommit,
 		&r.AllowRebaseMerge,
+		&r.FastForwardMerge,
 		&r.ViewerCanMerge,
 		&r.LabelCatalogSyncedAt,
 		&r.LabelCatalogCheckedAt,

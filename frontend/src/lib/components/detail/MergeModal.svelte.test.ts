@@ -179,6 +179,113 @@ describe("MergeModal default commit message", () => {
       commit_message: message,
     });
   });
+
+  it("labels fast-forward merge and hides commit message fields when selected", async () => {
+    render(MergeModal, {
+      props: {
+        ...baseProps,
+        provider: "gitlab",
+        allowSquash: true,
+        allowMerge: true,
+        allowRebase: false,
+        fastForwardMerge: true,
+      },
+    });
+
+    // Squash starts selected and still shows commit fields.
+    expect(screen.getByLabelText("Commit title")).toBeTruthy();
+    expect(screen.getByLabelText("Commit message")).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole("radio", { name: "Fast-forward merge" }));
+    expect(screen.queryByLabelText("Commit title")).toBeNull();
+    expect(screen.queryByLabelText("Commit message")).toBeNull();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Fast-forward merge" }));
+    expect(mockMergePull.mock.calls[0]?.[2]).toMatchObject({
+      method: "merge",
+      commit_title: "",
+      commit_message: "",
+    });
+  });
+
+  it("shows when squash commits is enabled on a GitLab merge request", () => {
+    render(MergeModal, {
+      props: {
+        ...baseProps,
+        provider: "gitlab",
+        squashOnMerge: true,
+      },
+    });
+
+    expect(screen.getByText("Squash commits is enabled on this merge request in GitLab.")).toBeTruthy();
+  });
+
+  it("disables primary and Merge now buttons when no merge method is allowed", () => {
+    render(MergeModal, {
+      props: {
+        ...baseProps,
+        deferUntilChecksPass: true,
+        allowSquash: false,
+        allowMerge: false,
+        allowRebase: false,
+      },
+    });
+
+    expect(screen.getByRole("alert").textContent).toContain("No merge method is allowed on this branch.");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Merge after CI" }).disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Merge now" }).disabled).toBe(true);
+  });
+
+  it("blocks submission until the user confirms an allowed method after rules change", async () => {
+    const { rerender } = render(MergeModal, {
+      props: {
+        ...baseProps,
+        deferUntilChecksPass: true,
+        allowSquash: true,
+        allowMerge: true,
+        allowRebase: false,
+      },
+    });
+    await fireEvent.click(screen.getByRole("radio", { name: "Create a merge commit" }));
+
+    await rerender({
+      ...baseProps,
+      deferUntilChecksPass: true,
+      allowSquash: true,
+      allowMerge: false,
+      allowRebase: false,
+    });
+    expect(screen.queryByRole("radio", { name: "Create a merge commit" })).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("Selected merge method is no longer allowed");
+    const mergeNow = screen.getByRole<HTMLButtonElement>("button", { name: "Merge now" });
+    const mergeAfterCI = screen.getByRole<HTMLButtonElement>("button", { name: "Merge after CI" });
+    expect(mergeNow.disabled).toBe(true);
+    expect(mergeAfterCI.disabled).toBe(true);
+    await fireEvent.click(mergeNow);
+    expect(mockMergePull).not.toHaveBeenCalled();
+
+    // Selecting the remaining allowed method re-enables merge and submits it.
+    await fireEvent.click(screen.getByRole("radio", { name: "Squash and merge" }));
+    expect(mergeNow.disabled).toBe(false);
+    await fireEvent.click(mergeNow);
+    expect(mockMergePull).toHaveBeenCalledOnce();
+    expect(mockMergePull.mock.calls[0]?.[2]).toMatchObject({ method: "squash" });
+  });
+
+  it("keeps default commit text on merge queue submissions in case of direct fallback", async () => {
+    render(MergeModal, {
+      props: {
+        ...baseProps,
+        mergeQueue: true,
+      },
+    });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Add to merge queue" }));
+    expect(mockMergePull.mock.calls[0]?.[2]).toMatchObject({
+      commit_title: "Add feature (#1)",
+      commit_message: "Body\n\nCo-authored-by: Octo <octo@users.noreply.github.com>",
+    });
+  });
 });
 
 describe("MergeModal native stack target", () => {

@@ -76,6 +76,19 @@ func (rec *gitlabAPIRecorder) find(method, path string) (recordedGitLabRequest, 
 	return recordedGitLabRequest{}, false
 }
 
+func (rec *gitlabAPIRecorder) requestsAfter(method, path string) []recordedGitLabRequest {
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	for i, request := range rec.requests {
+		if request.Method == method && request.Path == path {
+			out := make([]recordedGitLabRequest, len(rec.requests)-i-1)
+			copy(out, rec.requests[i+1:])
+			return out
+		}
+	}
+	return nil
+}
+
 func (rec *gitlabAPIRecorder) waitForRequest(method, path string, budget time.Duration) bool {
 	deadline := time.NewTimer(budget)
 	defer deadline.Stop()
@@ -821,6 +834,38 @@ func TestGitLabMutationMergeStaleHeadReturnsConflict(t *testing.T) {
 		"stale merge must trigger an MR resync")
 }
 
+func TestGitLabMutationMergeCommitPreflightStaleHeadResyncs(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	require := require.New(t)
+	assert := assert.New(t)
+	srv, database, recorder, repoID := setupGitLabMutationServer(t)
+	ctx := t.Context()
+
+	upsertGitLabTestMR(t, ctx, database, repoID, "stale-sha")
+
+	rr := doGitLabJSON(t, srv, http.MethodPost,
+		"/api/v1/pulls/gitlab/acme/widget/7/merge",
+		`{"method":"merge","commit_title":"t","commit_message":"m","expected_head_sha":"stale-sha"}`,
+	)
+	require.Equal(http.StatusConflict, rr.Code, rr.Body.String())
+	var problem struct {
+		Code    string         `json:"code"`
+		Details map[string]any `json:"details"`
+	}
+	require.NoError(json.NewDecoder(rr.Body).Decode(&problem))
+	assert.Equal("conflict", problem.Code)
+	require.NotNil(problem.Details)
+	assert.Equal("stale_state", problem.Details["reason"])
+
+	_, merged := recorder.find(http.MethodPut, "/api/v4/projects/4242/merge_requests/7/merge")
+	assert.False(merged, "preflight stale head must reject before calling /merge")
+
+	assert.Eventually(func() bool {
+		mr, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 7)
+		return err == nil && mr != nil && mr.PlatformHeadSHA == "head-sha"
+	}, 3*time.Second, 20*time.Millisecond, "preflight stale head rejection must trigger background resync")
+}
+
 // When the head goes stale only after the approval note posted (a push
 // landing between the pre-check and the sha-bound approvals call), the
 // 409 must tell the client the note side effect survived: a blind retry
@@ -1237,16 +1282,26 @@ func TestGitLabMutationGenericMergeConflictDoesNotResync(t *testing.T) {
 	require.NotNil(problem.Details)
 	assert.Equal("conflict", problem.Details["reason"])
 
+	// Merge with method="merge" reads the MR once before calling /merge to
+	// check whether squashing is enabled; confirm zero GET resyncs occurred
+	// after the /merge request itself (even before the HTTP response returned).
+	hasGetAfterMerge := func() bool {
+		for _, req := range recorder.requestsAfter(http.MethodPut, "/api/v4/projects/4242/merge_requests/7/merge") {
+			if req.Method == http.MethodGet && req.Path == "/api/v4/projects/4242/merge_requests/7" {
+				return true
+			}
+		}
+		return false
+	}
+	require.False(hasGetAfterMerge(), "generic conflicts must not resync on head-binding providers")
 	deadline := time.NewTimer(300 * time.Millisecond) //nolint:kennlint // deadlinetest: 300ms HTTP observation window checks that the MR-resync GET remains absent after a generic conflict
 	defer deadline.Stop()
 	for {
 		select {
 		case <-recorder.recorded:
-			_, found := recorder.find(http.MethodGet, "/api/v4/projects/4242/merge_requests/7")
-			require.False(found, "generic conflicts must not resync on head-binding providers")
+			require.False(hasGetAfterMerge(), "generic conflicts must not resync on head-binding providers")
 		case <-deadline.C:
-			_, found := recorder.find(http.MethodGet, "/api/v4/projects/4242/merge_requests/7")
-			assert.False(found, "generic conflicts must not resync on head-binding providers")
+			assert.False(hasGetAfterMerge(), "generic conflicts must not resync on head-binding providers")
 			return
 		}
 	}

@@ -622,12 +622,14 @@ func (s *Syncer) syncOpenMRFromBulk(
 		// read settles outstanding rules.
 		rulesUnread, settled := false, false
 		if cistate.RulesUnread(normalized) {
+			branch := ciRulesBranch(normalized)
 			direct, err := s.fetchGitHubCIStatus(
-				ctx, repo, number, ciRulesBranch(normalized), normalized.PlatformHeadSHA,
+				ctx, repo, number, branch, normalized.PlatformHeadSHA,
 			)
 			if err != nil {
 				return fmt.Errorf("read CI for MR #%d for its base branch: %w", number, err)
 			}
+			s.persistBranchMergeRules(ctx, repoID, branch, direct.BranchMergeRules)
 			settled = direct.Updated
 			if rulesUnread = !direct.Updated && !direct.Refused; rulesUnread {
 				settle = func(stored db.CIState) (db.CIState, error) { return cistate.AddFailures(stored, string(rollup)) }

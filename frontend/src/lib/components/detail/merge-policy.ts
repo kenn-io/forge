@@ -128,13 +128,17 @@ export function reviewBlocksMerge(
   return pr.State === "open" && reviewIsRequired(pr) && merge !== undefined && merge.immediate !== "allowed";
 }
 
-const GIT_TRAILER_LINE = /^[A-Za-z0-9-]+:[ \t]*(?!\/\/)/;
+const GIT_TRAILER_LINE = /^[A-Za-z0-9-]+[ \t]*:[ \t]*(?!\/\/)/;
+const GIT_SIGNED_OFF_BY = /^signed-off-by[ \t]*:/i;
 const GIT_CHERRY_PICK_LINE = /^\(cherry picked from commit [0-9a-f]+\)$/i;
 
 /**
  * Whether the final paragraph of a commit message is a Git trailer block, so
  * appending another trailer must follow on the next line instead of starting a
  * new paragraph that hides the earlier trailers from `git interpret-trailers`.
+ * Matches Git's trailer.c rules: either every line is a trailer/continuation,
+ * or the paragraph contains a Git-generated trailer (Signed-off-by / cherry
+ * pick) with at least 25% trailer lines.
  */
 function endsWithGitTrailerBlock(message: string): boolean {
   const trimmed = message.trimEnd();
@@ -144,22 +148,34 @@ function endsWithGitTrailerBlock(message: string): boolean {
   while (start > 0 && lines[start - 1]!.trim() !== "") {
     start -= 1;
   }
-  let hasTrailer = false;
+  let trailerLines = 0;
+  let nonTrailerLines = 0;
+  let hasGitGenerated = false;
+  let inTrailer = false;
   for (let i = start; i < lines.length; i += 1) {
     const line = lines[i]!;
-    if (GIT_TRAILER_LINE.test(line)) {
-      hasTrailer = true;
-      continue;
-    }
     if (GIT_CHERRY_PICK_LINE.test(line)) {
+      trailerLines += 1;
+      hasGitGenerated = true;
+      inTrailer = false;
       continue;
     }
-    if (hasTrailer && /^[ \t]+\S/.test(line)) {
+    if (GIT_TRAILER_LINE.test(line)) {
+      trailerLines += 1;
+      if (GIT_SIGNED_OFF_BY.test(line)) hasGitGenerated = true;
+      inTrailer = true;
       continue;
     }
-    return false;
+    if (inTrailer && /^[ \t]+\S/.test(line)) {
+      trailerLines += 1;
+      continue;
+    }
+    inTrailer = false;
+    nonTrailerLines += 1;
   }
-  return hasTrailer;
+  if (trailerLines === 0) return false;
+  if (nonTrailerLines === 0) return true;
+  return hasGitGenerated && trailerLines * 3 >= nonTrailerLines;
 }
 
 /**

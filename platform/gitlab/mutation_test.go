@@ -425,6 +425,40 @@ func TestGitLabMergeCommitClearsMRSquashBeforeAccept(t *testing.T) {
 			t.Context(), projectRef(), 7, "Merge title", "Merge body", "merge", "head-sha", false,
 		)
 		require.Error(err)
+		var platformErr *platform.Error
+		require.ErrorAs(err, &platformErr)
+		assert.Contains(platformErr.Hint, "squash commits enabled")
+		assert.False(merged)
+	})
+
+	t.Run("rejects stale head before clearing squash on MR", func(t *testing.T) {
+		assert := assert.New(t)
+		require := require.New(t)
+		updated := false
+		merged := false
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodGet && r.URL.EscapedPath() == "/api/v4/projects/42/merge_requests/7":
+				writeJSON(w, `{"id": 7001, "iid": 7, "sha": "newer-head", "squash": true, "squash_on_merge": true}`)
+			case r.Method == http.MethodPut && r.URL.EscapedPath() == "/api/v4/projects/42/merge_requests/7":
+				updated = true
+				writeJSON(w, `{"id": 7001, "iid": 7, "squash": false}`)
+			case r.URL.EscapedPath() == "/api/v4/projects/42/merge_requests/7/merge":
+				merged = true
+				writeJSON(w, `{"id": 7001, "iid": 7, "state": "merged"}`)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer server.Close()
+
+		_, err := newTestClient(t, server.URL).MergeMergeRequest(
+			t.Context(), projectRef(), 7, "Merge title", "Merge body", "merge", "reviewed-head", false,
+		)
+		var platformErr *platform.Error
+		require.ErrorAs(err, &platformErr)
+		assert.Equal(platform.ErrCodeStaleState, platformErr.Code)
+		assert.False(updated, "must not mutate squash on an unreviewed head")
 		assert.False(merged)
 	})
 }

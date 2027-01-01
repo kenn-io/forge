@@ -770,8 +770,9 @@ func (s *Handler) buildPullDetailResponse(
 			MergeMethod: queueTarget.MergeMethod,
 		}
 	}
-	if mr.BaseBranch != "" {
-		branchRules, err := s.db.GetBranchMergeRules(ctx, repo.ID, mr.BaseBranch)
+	_, rulesBranch := mergeQueueOwner(mr.Number, mr.BaseBranch, stack, members)
+	if rulesBranch != "" {
+		branchRules, err := s.db.GetBranchMergeRules(ctx, repo.ID, rulesBranch)
 		if err != nil {
 			return MergeRequestDetailResponse{}, httpapi.Internal("load branch merge rules failed")
 		}

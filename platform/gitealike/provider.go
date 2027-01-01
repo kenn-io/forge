@@ -741,7 +741,17 @@ func (p *Provider) MergeMergeRequest(
 		return platform.MergeResult{}, err
 	}
 	if method == "rebase" {
-		if repo, repoErr := p.transport.GetRepository(ctx, ref.Owner, ref.Name); repoErr == nil && !repo.AllowRebase && repo.AllowRebaseMerge {
+		var repo RepositoryDTO
+		var repoErr error
+		if id, ok := ref.Key.ID(); ok {
+			repo, repoErr = p.transport.GetRepositoryByID(ctx, id)
+		} else {
+			repo, repoErr = p.transport.GetRepository(ctx, ref.Owner, ref.Name)
+		}
+		if repoErr != nil {
+			return platform.MergeResult{}, p.mapError(repoErr)
+		}
+		if !repo.AllowRebase && repo.AllowRebaseMerge {
 			method = "rebase-merge"
 		}
 	}

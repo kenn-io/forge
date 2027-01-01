@@ -76,16 +76,17 @@ func (rec *gitlabAPIRecorder) find(method, path string) (recordedGitLabRequest, 
 	return recordedGitLabRequest{}, false
 }
 
-func (rec *gitlabAPIRecorder) count(method, path string) int {
+func (rec *gitlabAPIRecorder) requestsAfter(method, path string) []recordedGitLabRequest {
 	rec.mu.Lock()
 	defer rec.mu.Unlock()
-	n := 0
-	for _, request := range rec.requests {
+	for i, request := range rec.requests {
 		if request.Method == method && request.Path == path {
-			n++
+			out := make([]recordedGitLabRequest, len(rec.requests)-i-1)
+			copy(out, rec.requests[i+1:])
+			return out
 		}
 	}
-	return n
+	return nil
 }
 
 func (rec *gitlabAPIRecorder) waitForRequest(method, path string, budget time.Duration) bool {
@@ -1250,19 +1251,25 @@ func TestGitLabMutationGenericMergeConflictDoesNotResync(t *testing.T) {
 	assert.Equal("conflict", problem.Details["reason"])
 
 	// Merge with method="merge" reads the MR once before calling /merge to
-	// check whether squashing is enabled; confirm no further GET resync fires
-	// after the generic conflict response.
-	getsAfterResponse := recorder.count(http.MethodGet, "/api/v4/projects/4242/merge_requests/7")
+	// check whether squashing is enabled; confirm zero GET resyncs occurred
+	// after the /merge request itself (even before the HTTP response returned).
+	hasGetAfterMerge := func() bool {
+		for _, req := range recorder.requestsAfter(http.MethodPut, "/api/v4/projects/4242/merge_requests/7/merge") {
+			if req.Method == http.MethodGet && req.Path == "/api/v4/projects/4242/merge_requests/7" {
+				return true
+			}
+		}
+		return false
+	}
+	require.False(hasGetAfterMerge(), "generic conflicts must not resync on head-binding providers")
 	deadline := time.NewTimer(300 * time.Millisecond) //nolint:kennlint // deadlinetest: 300ms HTTP observation window checks that the MR-resync GET remains absent after a generic conflict
 	defer deadline.Stop()
 	for {
 		select {
 		case <-recorder.recorded:
-			require.Equal(getsAfterResponse, recorder.count(http.MethodGet, "/api/v4/projects/4242/merge_requests/7"),
-				"generic conflicts must not resync on head-binding providers")
+			require.False(hasGetAfterMerge(), "generic conflicts must not resync on head-binding providers")
 		case <-deadline.C:
-			assert.Equal(getsAfterResponse, recorder.count(http.MethodGet, "/api/v4/projects/4242/merge_requests/7"),
-				"generic conflicts must not resync on head-binding providers")
+			assert.False(hasGetAfterMerge(), "generic conflicts must not resync on head-binding providers")
 			return
 		}
 	}

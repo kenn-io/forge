@@ -116,10 +116,15 @@ describe("defaultMergeCommit", () => {
     });
   });
 
-  it("handles trailing newlines and multi-line trailer blocks", () => {
-    const body = "Summary.\n\nSigned-off-by: Alice <alice@example.com>\nCo-authored-by: Bob <bob@example.com>\n\n";
+  it("handles trailing newlines, whitespace before colons, and mixed Signed-off-by blocks", () => {
+    const body = "Summary.\n\nSigned-off-by: Alice <alice@example.com>\nCo-authored-by : Bob <bob@example.com>\n\n";
     expect(defaultMergeCommit({ ...base, body }).message).toBe(
-      `Summary.\n\nSigned-off-by: Alice <alice@example.com>\nCo-authored-by: Bob <bob@example.com>\n${coAuthor}`,
+      `Summary.\n\nSigned-off-by: Alice <alice@example.com>\nCo-authored-by : Bob <bob@example.com>\n${coAuthor}`,
+    );
+
+    const mixedSignedOff = "Summary.\n\nnot a trailer\nSigned-off-by: Alice <alice@example.com>";
+    expect(defaultMergeCommit({ ...base, body: mixedSignedOff }).message).toBe(
+      `Summary.\n\nnot a trailer\nSigned-off-by: Alice <alice@example.com>\n${coAuthor}`,
     );
   });
 

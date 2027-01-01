@@ -620,6 +620,7 @@ var repositoryOwnedColumns = []struct{ table, column string }{
 	{"forge_archive_repos", "repo_id"},
 	{"forge_branch_commits", "repo_id"},
 	{"forge_branch_force_pushes", "repo_id"},
+	{"forge_branch_merge_rules", "repo_id"},
 	{"forge_branch_tips", "repo_id"},
 	{"forge_deferred_merges", "repo_id"},
 	{"forge_hidden_repos", "repo_id"},

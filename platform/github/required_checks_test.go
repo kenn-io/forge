@@ -50,7 +50,7 @@ func TestGetRequiredChecksCombinesRulesetsAndBranchProtection(t *testing.T) {
 	require.NoError(err)
 	assert.Equal([]string{"build", "deploy-gate", "shared"}, required.Contexts)
 	assert.Equal([]string{".github/workflows/gate.yml"}, required.WorkflowPaths)
-	assert.True(required.MergeRulesKnown)
+	assert.True(required.MergeRulesComplete)
 	assert.False(required.ForbidMergeCommit)
 	assert.False(required.ForbidSquashMerge)
 	assert.False(required.ForbidRebaseMerge)
@@ -71,7 +71,7 @@ func TestGetRequiredChecksReadsBranchMergeMethodRules(t *testing.T) {
 
 		required, err := client.GetRequiredChecks(t.Context(), "acme", "widgets", "dev")
 		require.NoError(t, err)
-		assert.True(required.MergeRulesKnown)
+		assert.True(required.MergeRulesComplete)
 		assert.True(required.ForbidMergeCommit)
 		assert.False(required.ForbidSquashMerge)
 		assert.True(required.ForbidRebaseMerge)
@@ -109,7 +109,7 @@ func TestGetRequiredChecksReadsBranchMergeMethodRules(t *testing.T) {
 
 		required, err := client.GetRequiredChecks(t.Context(), "acme", "widgets", "main")
 		require.NoError(t, err)
-		assert.True(required.MergeRulesKnown)
+		assert.True(required.MergeRulesComplete)
 		assert.True(required.ForbidMergeCommit)
 		assert.False(required.ForbidSquashMerge)
 		assert.False(required.ForbidRebaseMerge)
@@ -127,7 +127,7 @@ func TestGetRequiredChecksReadsBranchMergeMethodRules(t *testing.T) {
 
 		required, err := client.GetRequiredChecks(t.Context(), "acme", "widgets", "main")
 		require.NoError(t, err)
-		assert.True(required.MergeRulesKnown)
+		assert.False(required.MergeRulesComplete, "refused rulesets must not claim complete merge rules")
 		assert.True(required.ForbidMergeCommit)
 		assert.False(required.ForbidSquashMerge)
 		assert.False(required.ForbidRebaseMerge)

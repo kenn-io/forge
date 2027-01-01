@@ -138,6 +138,28 @@ func TestProviderMergeUsesRebaseMergeWhenOnlyRebaseMergeIsAllowed(t *testing.T) 
 			assert.Equal(t, []string{tt.wantCall}, transport.mutationCalls)
 		})
 	}
+
+	t.Run("uses pinned repository ID and propagates lookup failures", func(t *testing.T) {
+		pinnedRef := ref
+		pinnedRef.Key = platform.RepositoryIDKey(42)
+		transport := &fakeTransport{
+			repo:  RepositoryDTO{ID: 42, AllowRebase: false, AllowRebaseMerge: true},
+			merge: MergeResultDTO{Merged: true, SHA: "abc"},
+		}
+		provider := NewProvider(platform.KindForgejo, "codeberg.org", transport, WithMutations())
+
+		_, err := provider.MergeMergeRequest(t.Context(), pinnedRef, 7, "title", "body", "rebase", "", false)
+		require.NoError(t, err)
+		assert.Equal(t, []int64{42}, transport.repoByIDCalls)
+		assert.Empty(t, transport.repoByRouteCalls)
+		assert.Equal(t, []string{"merge:rebase-merge"}, transport.mutationCalls)
+
+		failingTransport := &fakeTransport{repoErr: &HTTPError{StatusCode: 503, Message: "unavailable"}}
+		failingProvider := NewProvider(platform.KindForgejo, "codeberg.org", failingTransport, WithMutations())
+		_, err = failingProvider.MergeMergeRequest(t.Context(), pinnedRef, 7, "title", "body", "rebase", "", false)
+		require.Error(t, err)
+		assert.Empty(t, failingTransport.mutationCalls)
+	})
 }
 
 func TestProviderPaginatesAndNormalizesReadMethods(t *testing.T) {

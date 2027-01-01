@@ -57,6 +57,30 @@ func (d *DB) UpsertBranchMergeRules(
 	return nil
 }
 
+// RecordBranchLinearHistory marks merge commits forbidden on a branch without
+// clearing previously observed ruleset restrictions (used when classic branch
+// protection was readable but rulesets were refused).
+func (d *DB) RecordBranchLinearHistory(
+	ctx context.Context, repoID int64, branch string,
+) error {
+	if branch == "" {
+		return nil
+	}
+	_, err := d.rwExecContext(ctx, `
+		INSERT INTO forge_branch_merge_rules
+		    (repo_id, branch, forbid_merge_commit, forbid_squash_merge, forbid_rebase_merge, updated_at)
+		VALUES (?, ?, 1, 0, 0, CURRENT_TIMESTAMP)
+		ON CONFLICT(repo_id, branch) DO UPDATE SET
+		    forbid_merge_commit = 1,
+		    updated_at          = CURRENT_TIMESTAMP`,
+		repoID, branch,
+	)
+	if err != nil {
+		return fmt.Errorf("record branch linear history: %w", err)
+	}
+	return nil
+}
+
 // GetBranchMergeRules returns stored merge-method restrictions for a
 // repository's base branch, or the zero value when none have been observed.
 func (d *DB) GetBranchMergeRules(

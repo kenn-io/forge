@@ -220,7 +220,33 @@
   const requireHeadPinAtOpen = untrack(() => requireHeadPin);
   const headPinMissing = $derived(requireHeadPinAtOpen && targetPin === "");
 
-  const mergeBlocked = $derived(headPinMissing || targetDraft);
+  type Method = "merge" | "squash" | "rebase";
+  type MethodOption = { value: Method; label: string };
+  const methods = $derived.by<MethodOption[]>(() => {
+    const out: MethodOption[] = [];
+    if (allowSquash) {
+      out.push({ value: "squash", label: "Squash and merge" });
+    }
+    if (allowMerge) {
+      out.push({
+        value: "merge",
+        label: fastForwardMerge ? "Fast-forward merge" : "Create a merge commit",
+      });
+    }
+    if (allowRebase) {
+      out.push({ value: "rebase", label: "Rebase and merge" });
+    }
+    return out;
+  });
+
+  let chosenMethod = $state<Method | undefined>(undefined);
+  const selectedMethod = $derived<Method>(
+    chosenMethod !== undefined && methods.some((m) => m.value === chosenMethod)
+      ? chosenMethod
+      : (methods[0]?.value ?? "squash"),
+  );
+  const noMergeMethod = $derived(!mergeQueue && methods.length === 0);
+  const mergeBlocked = $derived(headPinMissing || targetDraft || noMergeMethod);
   let bypassRules = $state(false);
   const immediateAllowed = $derived(!targetImmediateBlocked || (targetCanBypass && bypassRules));
   // Only Forge's worker merges over the rules; GitHub auto-merge cannot.
@@ -238,35 +264,10 @@
     if (button && button === document.activeElement) button.closest<HTMLElement>("[role='dialog']")?.focus();
   });
 
-  type Method = "merge" | "squash" | "rebase";
-  type MethodOption = { value: Method; label: string };
-  function buildMethods(): MethodOption[] {
-    const out: MethodOption[] = [];
-    if (allowSquash) {
-      out.push({ value: "squash", label: "Squash and merge" });
-    }
-    if (allowMerge) {
-      out.push({
-        value: "merge",
-        label: fastForwardMerge ? "Fast-forward merge" : "Create a merge commit",
-      });
-    }
-    if (allowRebase) {
-      out.push({ value: "rebase", label: "Rebase and merge" });
-    }
-    return out;
-  }
-
-  const methods = buildMethods();
-
   // The primary action merges immediately unless it queues a deferred merge.
-  const noMergeMethod = $derived(!mergeQueue && methods.length === 0);
-  const primaryBlocked = $derived(mergeBlocked || noMergeMethod || (!offerDeferredMerge && !immediateAllowed));
-
-  // Props are stable for the lifetime of this modal, so these
-  // editable fields intentionally capture their initial values.
-  let selectedMethod = $state<Method>(methods[0]?.value ?? "squash");
-  const hideCommitMessage = $derived(mergeQueue || (fastForwardMerge && selectedMethod === "merge"));
+  const primaryBlocked = $derived(mergeBlocked || (!offerDeferredMerge && !immediateAllowed));
+  const fastForwardSelected = $derived(!mergeQueue && fastForwardMerge && selectedMethod === "merge");
+  const hideCommitMessage = $derived(mergeQueue || fastForwardSelected);
   const initialCommit = untrack(() =>
     defaultMergeCommit({
       provider,
@@ -316,8 +317,8 @@
 
   function mergeParams(): MergeParams {
     return {
-      commit_title: hideCommitMessage ? "" : commitTitle,
-      commit_message: hideCommitMessage ? "" : commitMessage,
+      commit_title: fastForwardSelected ? "" : commitTitle,
+      commit_message: fastForwardSelected ? "" : commitMessage,
       method: selectedMethod,
       ...(workspaceId && workspaceLands && deleteWorkspaceAfterMerge && { delete_workspace_id: workspaceId }),
       ...(targetPin !== "" && { expected_head_sha: targetPin }),
@@ -438,7 +439,7 @@
           options={methods}
           value={selectedMethod}
           onchange={(value) => {
-            selectedMethod = value as Method;
+            chosenMethod = value as Method;
           }}
         />
       </div>

@@ -354,6 +354,15 @@ func (c *Client) MergeMergeRequest(
 				Capability:   "merge_merge_request",
 			}
 		}
+		if expectedHeadSHA != "" && current.SHA != "" && current.SHA != expectedHeadSHA {
+			return platform.MergeResult{}, &platform.Error{
+				Code:         platform.ErrCodeStaleState,
+				Provider:     platform.KindGitLab,
+				PlatformHost: c.host,
+				Capability:   "merge_merge_request",
+				Err:          fmt.Errorf("merge request head %s does not match reviewed head %s", current.SHA, expectedHeadSHA),
+			}
+		}
 		if current.Squash || current.SquashOnMerge {
 			disableSquash := false
 			updated, _, err := c.api.MergeRequests.UpdateMergeRequest(
@@ -373,7 +382,8 @@ func (c *Client) MergeMergeRequest(
 					Provider:     platform.KindGitLab,
 					PlatformHost: c.host,
 					Capability:   "merge_merge_request",
-					Err:          errors.New("GitLab kept squash commits enabled on this merge request"),
+					Hint:         "GitLab kept squash commits enabled on this merge request.",
+					Err:          errors.New("gitlab kept squash commits enabled on this merge request"),
 				}
 			}
 		}

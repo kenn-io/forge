@@ -220,17 +220,55 @@ describe("MergeModal default commit message", () => {
     expect(screen.getByText("Squash commits is enabled on this merge request in GitLab.")).toBeTruthy();
   });
 
-  it("disables submitting when no merge method is allowed", () => {
+  it("disables primary and Merge now buttons when no merge method is allowed", () => {
     render(MergeModal, {
       props: {
         ...baseProps,
+        deferUntilChecksPass: true,
         allowSquash: false,
         allowMerge: false,
         allowRebase: false,
       },
     });
 
-    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Merge" }).disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Merge after CI" }).disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Merge now" }).disabled).toBe(true);
+  });
+
+  it("drops methods that become disallowed while the modal is open", async () => {
+    const { rerender } = render(MergeModal, {
+      props: {
+        ...baseProps,
+        allowSquash: true,
+        allowMerge: true,
+        allowRebase: false,
+      },
+    });
+    expect(screen.getByRole("button", { name: "Squash and merge" })).toBeTruthy();
+
+    await rerender({
+      ...baseProps,
+      allowSquash: false,
+      allowMerge: true,
+      allowRebase: false,
+    });
+    expect(screen.queryByRole("radio", { name: "Squash and merge" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Create a merge commit" })).toBeTruthy();
+  });
+
+  it("keeps default commit text on merge queue submissions in case of direct fallback", async () => {
+    render(MergeModal, {
+      props: {
+        ...baseProps,
+        mergeQueue: true,
+      },
+    });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Add to merge queue" }));
+    expect(mockMergePull.mock.calls[0]?.[2]).toMatchObject({
+      commit_title: "Add feature (#1)",
+      commit_message: "Body\n\nCo-authored-by: Octo <octo@users.noreply.github.com>",
+    });
   });
 });
 

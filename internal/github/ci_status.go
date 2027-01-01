@@ -199,6 +199,11 @@ const ciRefreshCalls = 5
 
 const ciRefreshWarning = "Could not refresh CI checks; showing last known status."
 
+type branchMergeRulesObservation struct {
+	rules    db.BranchMergeRules
+	complete bool
+}
+
 type ciStatusFetchResult struct {
 	Status     string
 	ChecksJSON string
@@ -209,21 +214,33 @@ type ciStatusFetchResult struct {
 	// RequestedAt is when the check-runs request was sent.
 	RequestedAt time.Time
 	// BranchMergeRules is set when GitHub branch rules were read for the PR's base branch.
-	BranchMergeRules *db.BranchMergeRules
+	BranchMergeRules *branchMergeRulesObservation
 }
 
 func (s *Syncer) persistBranchMergeRules(
-	ctx context.Context, repoID int64, branch string, rules *db.BranchMergeRules,
+	ctx context.Context, repoID int64, branch string, obs *branchMergeRulesObservation,
 ) {
-	if rules == nil || branch == "" {
+	if obs == nil || branch == "" {
 		return
 	}
-	if err := s.db.UpsertBranchMergeRules(ctx, repoID, branch, *rules); err != nil {
-		slog.Warn("persist branch merge rules failed",
-			"repo_id", repoID,
-			"branch", branch,
-			"err", err,
-		)
+	if obs.complete {
+		if err := s.db.UpsertBranchMergeRules(ctx, repoID, branch, obs.rules); err != nil {
+			slog.Warn("persist branch merge rules failed",
+				"repo_id", repoID,
+				"branch", branch,
+				"err", err,
+			)
+		}
+		return
+	}
+	if obs.rules.ForbidMergeCommit {
+		if err := s.db.RecordBranchLinearHistory(ctx, repoID, branch); err != nil {
+			slog.Warn("record branch linear history failed",
+				"repo_id", repoID,
+				"branch", branch,
+				"err", err,
+			)
+		}
 	}
 }
 
@@ -278,7 +295,7 @@ func (s *Syncer) fetchGitHubCIStatus(
 	}
 
 	var required platformgithub.RequiredChecks
-	var branchMergeRules *db.BranchMergeRules
+	var branchMergeRules *branchMergeRulesObservation
 	if baseBranch != "" {
 		required, err = client.GetRequiredChecks(ctx, repo.Owner, repo.Name, baseBranch)
 		if err != nil {
@@ -289,11 +306,14 @@ func (s *Syncer) fetchGitHubCIStatus(
 			)
 			return ciStatusFetchResult{Warning: ciRefreshWarning}, nil
 		}
-		if required.MergeRulesKnown {
-			branchMergeRules = &db.BranchMergeRules{
-				ForbidMergeCommit: required.ForbidMergeCommit,
-				ForbidSquashMerge: required.ForbidSquashMerge,
-				ForbidRebaseMerge: required.ForbidRebaseMerge,
+		if required.MergeRulesComplete || required.ForbidMergeCommit {
+			branchMergeRules = &branchMergeRulesObservation{
+				rules: db.BranchMergeRules{
+					ForbidMergeCommit: required.ForbidMergeCommit,
+					ForbidSquashMerge: required.ForbidSquashMerge,
+					ForbidRebaseMerge: required.ForbidRebaseMerge,
+				},
+				complete: required.MergeRulesComplete,
 			}
 		}
 	}

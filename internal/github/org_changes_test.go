@@ -793,3 +793,69 @@ func TestOrgChangesArchivedListing(t *testing.T) {
 		})
 	}
 }
+
+func TestOrgChangesCommentAfterPendingChecks(t *testing.T) {
+	ctx := t.Context()
+	budget := NewSyncBudgetWithEssentialReserve(2500)
+	now := budget.windowStart.Add(40 * time.Minute)
+	budget.now = func() time.Time { return now }
+	// Discovery is below pace after 40 minutes. Pending checks must leave
+	// room for comments when a burst of changes arrives next pass.
+	_, ok := budget.TrySpendEssential(1350)
+	require.True(t, ok)
+	old := time.Now().UTC().Add(-48 * time.Hour)
+	updated := time.Now().UTC()
+	server := orgServer(t, func(req orgRequest) string {
+		if strings.Contains(req.Query, "fragment summary") {
+			return repoAnswers(req, func(i int, row map[string]any) {
+				if i < 40 {
+					row["pullRequests"] = map[string]int{"totalCount": 1}
+				}
+			})
+		}
+		if req.Variables.Query != "" {
+			return fmt.Sprintf(`{"search":{"issueCount":1,"nodes":[{"repository":{"databaseId":%d},"updatedAt":%q}]}}`, testRepoID("acme", "repo090"), updated.Format(time.RFC3339))
+		}
+		if strings.Contains(req.Query, "PUSHED_AT") {
+			return ""
+		}
+		return `null,"errors":[{"message":"bulk read unavailable"}]`
+	})
+	var comments atomic.Int32
+	client := &mockClient{
+		budget: budget, getPullRequestFn: func(_ context.Context, _, _ string, n int) (*gh.PullRequest, error) { return buildOpenPR(n, old), nil },
+		openIssues: []*gh.Issue{buildOpenIssue(1, updated)}, listIssueCommentsFn: func(_ context.Context, _, name string, _ int) ([]*gh.IssueComment, error) {
+			if !budget.CanSpend(1) {
+				return nil, platform.ErrSyncBudgetExhausted
+			}
+			if name == "repo090" {
+				comments.Add(1)
+			}
+			return nil, nil
+		},
+	}
+	s := orgTestRepos(t, 101, "", client)
+	s.updateHosts(func(h *providerHostState) { h.budgets = map[string]*SyncBudget{"github.com": budget} })
+	repos := s.TrackedRepos()
+	for _, r := range repos[:40] {
+		pr, err := NormalizePR(r.RepoID, buildOpenPR(1, old))
+		require.NoError(t, err)
+		pr.CIHadPending = true
+		_, err = s.db.UpsertMergeRequest(ctx, pr)
+		require.NoError(t, err)
+	}
+	s.drainDetailQueue(WithSyncBudget(ctx), map[string]bool{"github.com": true}, repos, repos...)
+	g := NewGraphQLFetcherWithClient(githubv4.NewEnterpriseClient(server.URL, http.DefaultClient), nil)
+	g.httpClient, g.endpoint = http.DefaultClient, server.URL
+	s.SetFetchers(map[string]*GraphQLFetcher{"github.com": g})
+	for _, discovery := range []int{800, 15} {
+		now = now.Add(s.interval)
+		_, ok = budget.TrySpendEssential(discovery)
+		require.True(t, ok)
+		orgRun(t, s)
+		if comments.Load() > 0 {
+			return
+		}
+	}
+	require.Positive(t, comments.Load())
+}

@@ -215,9 +215,8 @@ func (s *Syncer) drainDetailQueue(
 			continue
 		}
 		budget := s.hosts().budgets[bucket]
-		if budget == nil || qi.dailyDue && !qi.CIHadPending && !qi.MergeabilityPending &&
-			!updatedSinceLastFetch(qi) && probedAt.Sub(qi.UpdatedAt) >= dailyRefetchInterval &&
-			isQuiet(*qi) && budget.Spare() < qi.WorstCaseCost() {
+		if budget == nil || !updatedSinceLastFetch(qi) && probedAt.Sub(qi.UpdatedAt) >= dailyRefetchInterval &&
+			isQuiet(*qi) && budget.spare(qi.CIHadPending || qi.MergeabilityPending) < qi.WorstCaseCost() {
 			probe.abandon()
 			continue
 		}

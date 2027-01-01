@@ -52,8 +52,8 @@ func TestOrgOpenFirstPass(t *testing.T) {
 	var results []RepoSyncResult
 	s.SetOnSyncCompleted(func(rs []RepoSyncResult) { results = rs })
 	s.runOnce(ctx, true, repos, nil)
-	require.EqualValues(t, 3, searches.Load())
-	require.Empty(t, results, s.Status().LastError)
+	require.EqualValues(t, 2, searches.Load())
+	require.Len(t, results, 1, s.Status().LastError)
 	require.Empty(t, s.overdueDetails(ctx, nil))
 	require.Empty(t, s.buildDetailQueueItems(ctx, repos))
 	issue, err := s.db.GetIssueByRepoIDAndNumber(ctx, repos[90].RepoID, 1)
@@ -158,7 +158,7 @@ func TestOrgOpenFailures(t *testing.T) {
 			})
 			s := newOrgRepos(t, 102, server.URL, &mockClient{})
 			repos := s.TrackedRepos()
-			require.Empty(t, orgRun(t, s))
+			require.Equal(t, []string{"repo000"}, orgRun(t, s))
 			require.EqualValues(t, 3, calls.Load())
 			require.Contains(t, s.Status().LastError, "1 of 2")
 			row, err := s.db.GetRepoByID(ctx, repos[90].RepoID)
@@ -168,14 +168,15 @@ func TestOrgOpenFailures(t *testing.T) {
 			require.NoError(t, err)
 			require.Nil(t, issue)
 			if all {
-				require.Empty(t, orgRun(t, s))
+				require.Equal(t, []string{"repo001"}, orgRun(t, s))
 				return
 			}
 			row, err = s.db.GetRepoByID(ctx, repos[101].RepoID)
 			require.NoError(t, err)
 			require.NotNil(t, row.LastSyncCompletedAt)
-			require.Len(t, orgRun(t, s), 1)
-			require.EqualValues(t, 4, calls.Load())
+			require.Equal(t, []string{"repo051"}, orgRun(t, s))
+			require.Equal(t, []string{"repo052"}, orgRun(t, s))
+			require.EqualValues(t, 5, calls.Load())
 		})
 	}
 }
@@ -367,7 +368,7 @@ func TestOrgOpenConfigReload(t *testing.T) {
 			}
 			s.SyncConfigAdditions(ctx, repos[:existing], repos)
 			unblock()
-			require.Eventually(t, func() bool { return searches.Load() == 3 && !s.Syncing() }, 5*time.Second, 10*time.Millisecond)
+			require.Eventually(t, func() bool { return searches.Load() == 2 && !s.Syncing() }, 5*time.Second, 10*time.Millisecond)
 		})
 	}
 }
@@ -424,7 +425,7 @@ func TestOrgOpenCredentialQuota(t *testing.T) {
 				return
 			}
 			orgRun(t, s)
-			require.EqualValues(t, 3, searches.Load())
+			require.EqualValues(t, 2, searches.Load())
 			require.Contains(t, s.Status().LastError, "rate_limited")
 			for _, i := range []int{90, 190} {
 				row, err := s.db.GetRepoByID(t.Context(), repos[i].RepoID)
@@ -437,14 +438,14 @@ func TestOrgOpenCredentialQuota(t *testing.T) {
 
 func TestOrgOpenReusedName(t *testing.T) {
 	server := orgServer(t, func(req orgRequest) string {
-		if strings.Contains(req.Variables.Query, "repo:acme/repo090 ") {
+		if strings.Contains(req.Variables.Query, "repo:acme/repo051 ") {
 			return fmt.Sprintf(`{"search":{"issueCount":2,"nodes":[%s,%s]}}`, openNode("Issue", "replacement", 1, time.Now()), openNode("Issue", "repo091", 2, time.Now()))
 		}
 		return ""
 	})
 	client := &mockClient{getRepositoryFn: func(_ context.Context, owner, name string) (*gh.Repository, error) {
 		id := testRepoID(owner, name)
-		if name == "repo090" {
+		if name == "repo051" {
 			name = "renamed"
 		}
 		return &gh.Repository{ID: &id, Owner: &gh.User{Login: &owner}, Name: &name}, nil
@@ -457,11 +458,11 @@ func TestOrgOpenReusedName(t *testing.T) {
 	issue, err := s.db.GetIssueByRepoIDAndNumber(t.Context(), repos[91].RepoID, 2)
 	require.NoError(t, err)
 	require.NotNil(t, issue)
-	row, err := s.db.GetRepoByID(t.Context(), repos[90].RepoID)
+	row, err := s.db.GetRepoByID(t.Context(), repos[51].RepoID)
 	require.NoError(t, err)
 	require.Nil(t, row.LastSyncCompletedAt)
-	orgRun(t, s)
-	row, err = s.db.GetRepoByID(t.Context(), repos[90].RepoID)
+	require.ElementsMatch(t, []string{"repo051", "repo091"}, orgRun(t, s))
+	row, err = s.db.GetRepoByID(t.Context(), repos[51].RepoID)
 	require.NoError(t, err)
 	require.Equal(t, "renamed", row.Name)
 	require.NotNil(t, row.LastSyncCompletedAt)

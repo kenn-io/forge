@@ -89,12 +89,20 @@ func (s *Syncer) drainDetailQueue(
 	for _, r := range quiet {
 		unchanged[detailRepoKey(repoPlatform(r), repoHost(r), r.Owner, r.Name)] = true
 	}
-	isQuiet := func(item QueueItem) bool {
-		return unchanged[detailRepoKey(item.Platform, item.PlatformHost, item.RepoOwner, item.RepoName)]
+	probedAt := s.nowUTC()
+	isQuiet := func(qi *QueueItem) bool {
+		return unchanged[detailRepoKey(qi.Platform, qi.PlatformHost, qi.RepoOwner, qi.RepoName)]
 	}
-	for i, item := range items {
+	old := func(qi *QueueItem) bool {
+		return isQuiet(qi) && !updatedSinceLastFetch(qi) && probedAt.Sub(qi.UpdatedAt) >= dailyRefetchInterval
+	}
+	for i := range items {
+		item := &items[i]
 		if isQuiet(item) {
-			items[i].LargeRepo, items[i].Starred, items[i].Watched = true, false, false
+			item.LargeRepo, item.Starred, item.Watched = true, false, false
+			if old(item) {
+				item.CIHadPending, item.MergeabilityPending = false, false
+			}
 		}
 	}
 	queue := BuildQueue(items, time.Now())
@@ -102,11 +110,6 @@ func (s *Syncer) drainDetailQueue(
 		return nil
 	}
 
-	probedAt := s.nowUTC()
-	deferQuietItem := func(qi *QueueItem, budget *SyncBudget) bool {
-		return !updatedSinceLastFetch(qi) && probedAt.Sub(qi.UpdatedAt) >= dailyRefetchInterval &&
-			isQuiet(*qi) && budget.spare(qi.CIHadPending || qi.MergeabilityPending) < qi.WorstCaseCost()
-	}
 	var targets []freshnessTarget
 	var pacing freshnessProbePacing
 	for _, qi := range queue {
@@ -122,13 +125,7 @@ func (s *Syncer) drainDetailQueue(
 			continue
 		}
 		budget := s.hosts().budgets[bucket]
-		if budget == nil {
-			continue
-		}
-		if s.featureCooldowns.inCooldown(repo, qi.feature(), probedAt) {
-			continue
-		}
-		if qi.dailyDue || deferQuietItem(&qi, budget) {
+		if budget == nil || qi.dailyDue || s.featureCooldowns.inCooldown(repo, qi.feature(), probedAt) {
 			continue
 		}
 		target := detailFreshnessTarget(qi)
@@ -219,7 +216,7 @@ func (s *Syncer) drainDetailQueue(
 			continue
 		}
 		budget := s.hosts().budgets[bucket]
-		if budget == nil || deferQuietItem(qi, budget) {
+		if budget == nil || old(qi) && budget.spare() < qi.WorstCaseCost() {
 			probe.abandon()
 			continue
 		}

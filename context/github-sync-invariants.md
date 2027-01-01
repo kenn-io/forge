@@ -33,7 +33,9 @@ live in [`notifications-in-activity.md`](./notifications-in-activity.md).
   full issue list or a matching check in `issues_full_read_at`; backdate it on
   differences to force a full list and on errors to retry behind older checks.
   Mark archived reads complete only after listing and revisiting open items.
-  Keep changes and pending checks ahead of daily reads, which use spare quota.
+  If the change search fails, treat every live repository as due and read the
+  least recently read first with spare requests. Refresh pending checks each
+  sync for a day after the last pull request update, then on daily reads.
 
 - **Detail-fetched honesty:** marking an item detail-fetched requires comments,
   reviews, review threads, commits, and system timeline events to match that

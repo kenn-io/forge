@@ -1,6 +1,7 @@
 package github
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -204,7 +205,7 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 	}
 	var first []RepoRef
 	skip := make(map[RepoRef]bool)
-	for _, group := range groups {
+	for key, group := range groups {
 		at := s.nowUTC()
 		since := at
 		var candidates, fresh, unchanged []orgCandidate
@@ -257,15 +258,9 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 			}
 		}
 		for _, c := range candidates {
-			if queryErr != nil {
-				continue
-			}
 			id, _ := c.ref.Key.ID()
-			cutoff := c.row.CreatedAt
-			if c.row.LastSyncStartedAt != nil {
-				cutoff = *c.row.LastSyncStartedAt
-			}
-			if !changes[id].Before(cutoff.Add(-s.interval).Truncate(time.Second)) {
+			cutoff := cmp.Or(c.lastRead(), c.row.CreatedAt)
+			if queryErr == nil && !changes[id].Before(cutoff.Add(-s.interval).Truncate(time.Second)) {
 				if c.ref.Archived {
 					s.archivedItems.Delete(c.row.ID)
 					listArchive(c)
@@ -274,18 +269,24 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 			}
 			unchanged = append(unchanged, c)
 		}
-		share := int((time.Duration(len(group))*s.interval + dailyRefetchInterval - 1) / dailyRefetchInterval)
-		budget, _ := s.BudgetForRepo(group[0])
+		share := len(unchanged)
 		var owed map[int64]bool
-		if len(unchanged) > 0 {
+		if queryErr == nil {
+			share = int((time.Duration(len(group))*s.interval + dailyRefetchInterval - 1) / dailyRefetchInterval)
 			owed, err = s.checkRepos(queryCtx, fetcher, unchanged, at)
-			if err != nil {
-				runErr = err
+			runErr = errors.Join(runErr, err)
+		}
+		if budget := s.hosts().budgets[key.bucket]; budget != nil {
+			share = min(share, budget.spare()/14-len(owed))
+		}
+		fresh = slices.DeleteFunc(fresh, func(c orgCandidate) bool {
+			if share <= 0 || c.ref.Archived {
+				return false
 			}
-		}
-		if budget != nil {
-			share = min(share, budget.spare(true)/14-len(owed))
-		}
+			first = append(first, c.ref)
+			share--
+			return true
+		})
 		var daily []orgCandidate
 		var ids []int64
 		for _, c := range unchanged {
@@ -297,21 +298,21 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 				continue
 			}
 			skip[c.ref] = true
-			ids = append(ids, c.row.ID)
+			if queryErr == nil {
+				ids = append(ids, c.row.ID)
+			}
 			if c.ref.Archived {
 				continue
 			}
 			// Spread repositories added together across the second half of a day.
 			due := dailyRefetchInterval - time.Duration(c.row.ID%720)*time.Minute
-			if share > 0 && (c.row.LastSyncStartedAt == nil || at.Sub(*c.row.LastSyncStartedAt) >= due) {
+			if share > 0 && (queryErr != nil || at.Sub(c.lastRead()) >= due) {
 				daily = append(daily, c)
 			} else {
 				quiet = append(quiet, c.ref)
 			}
 		}
-		slices.SortStableFunc(daily, func(a, b orgCandidate) int {
-			return a.lastRead().Compare(b.lastRead())
-		})
+		slices.SortStableFunc(daily, func(a, b orgCandidate) int { return a.lastRead().Compare(b.lastRead()) })
 		for i, c := range daily {
 			if i < share {
 				first = append(first, c.ref)

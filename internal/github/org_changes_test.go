@@ -189,6 +189,22 @@ func TestOrgChangesHourlyDailyReads(t *testing.T) {
 	hourly.SetFetchers(s.hosts().fetchers)
 	hourly.SetClock(func() time.Time { return time.Now().Add(24 * time.Hour) })
 	require.Len(t, orgRun(t, hourly), 5)
+
+	h := newDrainFreshnessHarness(t)
+	budget := h.syncer.hosts().budgets[h.bucket]
+	h.client.getIssueFn = func(_ context.Context, _, _ string, number int) (*gh.Issue, error) {
+		issue := buildOpenIssue(number, time.Now())
+		issue.ID = new(int64(number))
+		return issue, nil
+	}
+	budget.now = func() time.Time { return budget.windowStart }
+	_, err := h.syncer.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_issues SET updated_at=?,detail_fetched_at=NULL", time.Now().UTC().Add(-48*time.Hour))
+	require.NoError(t, err)
+	repos := h.syncer.TrackedRepos()
+	h.syncer.drainDetailQueue(WithSyncBudget(t.Context()), map[string]bool{h.bucket: true}, repos, repos...)
+	issue, err := h.syncer.db.GetIssueByRepoIDAndNumber(t.Context(), h.repoID, 8)
+	require.NoError(t, err)
+	require.NotNil(t, issue.DetailFetchedAt)
 }
 
 func TestOrgChangesDaily(t *testing.T) {
@@ -198,7 +214,7 @@ func TestOrgChangesDaily(t *testing.T) {
 	require.NoError(t, err)
 	budget := NewSyncBudget(2500)
 	budget.now = func() time.Time { return budget.windowStart }
-	budget.Spend(budget.spare(true))
+	budget.Spend(budget.spare())
 	s.updateHosts(func(h *providerHostState) { h.budgets = map[string]*SyncBudget{"github.com": budget} })
 	require.Empty(t, orgRun(t, s))
 	s.updateHosts(func(h *providerHostState) { h.budgets = testBudget(2500) })
@@ -220,21 +236,6 @@ func TestOrgChangesQuietChecks(t *testing.T) {
 	require.NoError(t, h.syncer.db.UpdateMRDetailFetchedByRepoID(t.Context(), h.repoID, 7, true))
 	drain()
 	require.NotZero(t, h.gql.probedPRs.Load())
-}
-
-func TestOrgChangesQuietProbeAfterDiscovery(t *testing.T) {
-	h := newDrainFreshnessHarness(t)
-	_, err := h.syncer.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_merge_requests SET ci_had_pending=1,updated_at=?", time.Now().UTC().Add(-48*time.Hour))
-	require.NoError(t, err)
-	budget := h.syncer.hosts().budgets[h.bucket]
-	_, ok := budget.TrySpendEssential(budget.spare(true))
-	require.True(t, ok)
-	require.True(t, budget.CanSpendPaced(2))
-
-	repos := h.syncer.TrackedRepos()
-	h.syncer.drainDetailQueue(WithSyncBudget(t.Context()), map[string]bool{h.bucket: true}, repos, repos...)
-	require.Zero(t, h.gql.probedPRs.Load())
-	require.Zero(t, h.client.conditionalCalls.Load())
 }
 
 func TestOrgChangesArchivedLast(t *testing.T) {
@@ -687,7 +688,7 @@ func TestOrgChangesArchiveOnly(t *testing.T) {
 }
 
 func TestOrgChangesQuietDetails(t *testing.T) {
-	for _, mode := range []string{"old", "comment", "truncated"} {
+	for _, mode := range []string{"old", "recent fetch", "comment", "truncated"} {
 		t.Run(mode, func(t *testing.T) {
 			h := newDrainFreshnessHarness(t)
 			budget := NewSyncBudget(10000)
@@ -697,6 +698,13 @@ func TestOrgChangesQuietDetails(t *testing.T) {
 			old := now.Add(-48 * time.Hour)
 			_, err := h.syncer.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_merge_requests SET ci_had_pending=1,updated_at=?,detail_fetched_at=?", old, old)
 			require.NoError(t, err)
+			if mode == "recent fetch" {
+				_, err = h.syncer.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_merge_requests SET detail_fetched_at=?", now.Add(-time.Hour))
+				require.NoError(t, err)
+			} else {
+				_, ok := budget.TrySpendEssential(budget.spare())
+				require.True(t, ok)
+			}
 			var unconditional atomic.Bool
 			h.client.getIssueFn = func(_ context.Context, _, _ string, number int) (*gh.Issue, error) {
 				unconditional.Store(true)
@@ -706,7 +714,7 @@ func TestOrgChangesQuietDetails(t *testing.T) {
 			}
 			updated := old
 			var fetched *time.Time
-			if mode != "old" {
+			if mode == "comment" || mode == "truncated" {
 				updated = now
 			}
 			if mode == "comment" {
@@ -716,9 +724,10 @@ func TestOrgChangesQuietDetails(t *testing.T) {
 			require.NoError(t, err)
 			repos := h.syncer.TrackedRepos()
 			h.syncer.drainDetailQueue(WithSyncBudget(t.Context()), map[string]bool{h.bucket: true}, repos, repos...)
-			require.Positive(t, h.client.conditionalCalls.Load())
+			require.Zero(t, h.gql.probedPRs.Load())
+			require.Zero(t, h.client.conditionalCalls.Load())
 			require.Equal(t, mode == "comment", h.client.issue.conditionalCalls.Load() > 0)
-			require.Equal(t, mode == "truncated", unconditional.Load())
+			require.Equal(t, mode == "truncated" || mode == "recent fetch", unconditional.Load())
 		})
 	}
 }
@@ -731,9 +740,24 @@ func TestOrgChangesSearchFallback(t *testing.T) {
 		return ""
 	})
 	s := orgTestRepos(t, 101, server.URL, &mockClient{})
-	s.updateHosts(func(h *providerHostState) { h.budgets = testBudget(2500) })
-	require.Len(t, orgRun(t, s), 101)
+	budget := NewSyncBudgetWithEssentialReserve(2500)
+	budget.now = func() time.Time { return budget.windowStart }
+	s.updateHosts(func(h *providerHostState) { h.budgets = map[string]*SyncBudget{"github.com": budget} })
+	id := s.TrackedRepos()[100].RepoID
+	before, err := s.db.GetRepoByID(t.Context(), id)
+	require.NoError(t, err)
+	first := orgRun(t, s)
 	require.Contains(t, s.Status().LastError, "0 of 1")
+	require.NotEmpty(t, first)
+	require.LessOrEqual(t, len(first)*14, budget.spare())
+	second := orgRun(t, s)
+	require.NotEmpty(t, second)
+	for _, name := range second {
+		require.NotContains(t, first, name)
+	}
+	after, err := s.db.GetRepoByID(t.Context(), id)
+	require.NoError(t, err)
+	require.Equal(t, before.LastSyncCompletedAt, after.LastSyncCompletedAt)
 }
 
 func TestOrgChangesUnseenReleases(t *testing.T) {

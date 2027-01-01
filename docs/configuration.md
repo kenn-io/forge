@@ -1231,8 +1231,9 @@ base_path = "/"
 - When you follow more than 100 repositories from one GitHub account or
   organization, Forge checks for new pushes, issues, pull requests, and comments
   across the account each sync. If GitHub can’t report changes, Forge reads
-  repositories individually until it reaches the hourly request limit.
-  Forge keeps refreshing checks it saw running. Deleted issues,
+  repositories individually as spare requests allow, starting with the ones
+  it read least recently. Forge refreshes running checks each sync for a day
+  after the pull request’s last update, then about once a day. Deleted issues,
   new releases, and checks that start or rerun after the last read can take
   up to a day to appear. Open a pull request or refresh a repository to check
   it right away.

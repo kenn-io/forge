@@ -151,22 +151,6 @@ func (s *Syncer) orgFetcher(ctx context.Context, repo RepoRef) (*GraphQLFetcher,
 }
 
 func (s *Syncer) listOpenBatch(ctx context.Context, batch []orgCandidate) ([]int64, error) {
-	ids, err := s.searchOpenBatch(ctx, batch)
-	if err != nil || len(ids) > 0 {
-		return ids, err
-	}
-	// A replacement answered for an old name. Retry by ID next pass, since
-	// search results don't say which of the requested names was reused.
-	at := s.nowUTC()
-	for _, c := range batch {
-		if err := s.db.UpdateRepoSyncStarted(ctx, c.row.ID, at); err != nil {
-			return nil, err
-		}
-	}
-	return nil, nil
-}
-
-func (s *Syncer) searchOpenBatch(ctx context.Context, batch []orgCandidate) ([]int64, error) {
 	fetcher, err := s.orgFetcher(ctx, batch[0].ref)
 	if err != nil {
 		return nil, err

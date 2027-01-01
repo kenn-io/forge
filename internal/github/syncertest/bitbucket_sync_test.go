@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"path"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -226,4 +227,93 @@ func TestBitbucketCloudConversationCommentsReachReaders(t *testing.T) {
 	assert.ElementsMatch([]string{"question", "inline"}, activityComments(), "refreshing a closed item removes comments deleted upstream")
 	assert.Equal(1, pull.CommentCount)
 	assert.Zero(issue.CommentCount)
+}
+
+func TestBitbucketCloudSyncToleratesPageLenLimitUnavailableForkAndGoneIssues(t *testing.T) {
+	t.Parallel()
+	assert := assert.New(t)
+	require := require.New(t)
+	ctx := t.Context()
+	database := openTestDB(t)
+
+	const host = platform.DefaultBitbucketHost
+	var prRequests, issueRequests atomic.Int32
+	client, err := bitbucket.NewClient(host, staticBitbucketToken("token"), platform.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		status := http.StatusOK
+		body := `{"values":[]}`
+		route := strings.TrimSuffix(r.URL.Path, "/")
+		switch {
+		case strings.HasSuffix(route, "/pullrequests"):
+			prRequests.Add(1)
+			if r.URL.Query().Get("pagelen") != "50" {
+				status = http.StatusBadRequest
+				body = `{"type":"error","error":{"message":"Invalid pagelen"}}`
+			} else {
+				body = `{"values":[
+					{"id":78,"state":"OPEN","title":"Fork PR","created_on":"2026-09-01T00:00:00Z","updated_on":"2026-09-01T00:00:00Z",
+						"source":{"branch":{"name":"patch"},"commit":{"hash":"aaaaaaaaaaaa"},"repository":{"uuid":"{33333333-3333-4333-8333-333333333333}","full_name":"contributor/widgets"}},
+						"destination":{"branch":{"name":"main"},"commit":{"hash":"bbbbbbbbbbbb"},"repository":{"uuid":"{11111111-1111-4111-8111-111111111111}","full_name":"team/widgets"}}},
+					{"id":79,"state":"OPEN","title":"Local PR","created_on":"2026-09-01T01:00:00Z","updated_on":"2026-09-01T01:00:00Z",
+						"source":{"branch":{"name":"feature"},"commit":{"hash":"cccccccccccc"},"repository":{"uuid":"{11111111-1111-4111-8111-111111111111}","full_name":"team/widgets"}},
+						"destination":{"branch":{"name":"main"},"commit":{"hash":"bbbbbbbbbbbb"},"repository":{"uuid":"{11111111-1111-4111-8111-111111111111}","full_name":"team/widgets"}}}
+				]}`
+			}
+		case strings.Contains(route, "/repositories/contributor/") && strings.Contains(route, "/commit/"):
+			status = http.StatusGone
+			body = `{"type":"error","error":{"message":"That content is unavailable"}}`
+		case strings.HasSuffix(route, "/commit/bbbbbbbbbbbb"):
+			body = `{"hash":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}`
+		case strings.HasSuffix(route, "/commit/cccccccccccc"):
+			body = `{"hash":"cccccccccccccccccccccccccccccccccccccccc"}`
+		case strings.HasSuffix(route, "/issues"):
+			issueRequests.Add(1)
+			status = http.StatusGone
+			body = `{"type":"error","error":{"message":"CHANGE-3071 - Functionality has been deprecated"}}`
+		case path.Base(route) == "widgets", path.Base(route) == "{11111111-1111-4111-8111-111111111111}":
+			body = `{"uuid":"{11111111-1111-4111-8111-111111111111}","full_name":"team/widgets","has_issues":true}`
+		}
+		return &http.Response{
+			StatusCode: status, Status: http.StatusText(status), Header: make(http.Header),
+			Body: io.NopCloser(strings.NewReader(body)), Request: r,
+		}, nil
+	}), nil)
+	require.NoError(err)
+	registry, err := platform.NewRegistry(client)
+	require.NoError(err)
+	syncer := ghclient.NewSyncerWithRegistry(registry, database, nil, []ghclient.RepoRef{{
+		Platform: platform.KindBitbucket, PlatformHost: host, Owner: "team", Name: "widgets",
+	}}, time.Minute, nil, nil)
+	t.Cleanup(syncer.Stop)
+
+	var results []ghclient.RepoSyncResult
+	syncer.SetOnSyncCompleted(func(got []ghclient.RepoSyncResult) {
+		results = got
+	})
+	syncer.RunOnce(ctx)
+
+	require.Len(results, 1)
+	assert.Empty(results[0].Error, "deprecated issue tracker and unavailable fork must not fail repository sync")
+	assert.Equal(int32(1), issueRequests.Load())
+	assert.Equal(int32(1), prRequests.Load())
+
+	forkPR, err := database.GetMergeRequest(ctx, "bitbucket", host, "team", "widgets", 78)
+	require.NoError(err)
+	require.NotNil(forkPR)
+	assert.Empty(forkPR.PlatformHeadSHA)
+	assert.Equal("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", forkPR.PlatformBaseSHA)
+
+	localPR, err := database.GetMergeRequest(ctx, "bitbucket", host, "team", "widgets", 79)
+	require.NoError(err)
+	require.NotNil(localPR)
+	assert.Equal("cccccccccccccccccccccccccccccccccccccccc", localPR.PlatformHeadSHA)
+	assert.Equal("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", localPR.PlatformBaseSHA)
+
+	// A second background pass skips issues due to the disabled-feature cooldown
+	// while continuing to sync pull requests cleanly.
+	results = nil
+	syncer.RunOnce(ctx)
+	require.Len(results, 1)
+	assert.Empty(results[0].Error)
+	assert.Equal(int32(1), issueRequests.Load(), "issues should stay on cooldown after 410 Gone")
+	assert.Equal(int32(2), prRequests.Load(), "pull requests should still sync on the next pass")
 }

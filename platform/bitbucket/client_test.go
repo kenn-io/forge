@@ -100,6 +100,7 @@ func TestPullPaginationAndNormalization(t *testing.T) {
 		assert.Equal("Bearer secret", r.Header.Get("Authorization"))
 		if calls == 1 {
 			assert.Equal("OPEN", r.URL.Query().Get("state"))
+			assert.Equal("50", r.URL.Query().Get("pagelen"))
 			return 200, `{"values":[{"id":7,"state":"OPEN","title":"First","author":{"uuid":"{author}","display_name":"User A"},"source":{"branch":{"name":"feature"},"commit":{"hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},"destination":{"branch":{"name":"main"},"commit":{"hash":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}},"created_on":"2026-09-01T14:00:00+02:00"}],"next":"https://api.bitbucket.org/2.0/next-page"}`
 		}
 		assert.Equal("/2.0/next-page", r.URL.Path)
@@ -435,4 +436,113 @@ func TestCIChecksUseBuildKeyWithoutDisplayName(t *testing.T) {
 		got = append(got, check.Name+" "+check.Status+" "+check.Conclusion)
 	}
 	assert.Equal(t, []string{"lint completed failure", "unit completed success", "e2e in_progress ", "Documentation completed success"}, got)
+}
+
+func TestListOpenMergeRequestsRejectsPageLenOver50(t *testing.T) {
+	assert := assert.New(t)
+	c := client(t, "secret", func(r *http.Request) (int, string) {
+		if r.URL.Query().Get("pagelen") != "50" {
+			return http.StatusBadRequest, `{"type":"error","error":{"message":"Invalid pagelen"}}`
+		}
+		return http.StatusOK, `{"values":[{"id":1,"state":"OPEN","title":"Works","source":{"branch":{"name":"fix"},"commit":{"hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},"destination":{"branch":{"name":"main"},"commit":{"hash":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}}]}`
+	})
+	rows, err := c.ListOpenMergeRequests(t.Context(), ref)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(1, rows[0].Number)
+	assert.Equal("Works", rows[0].Title)
+}
+
+func TestUnavailableForkCommitKeepsPullRequestWithUnknownHead(t *testing.T) {
+	for _, code := range []int{http.StatusForbidden, http.StatusNotFound, http.StatusGone} {
+		t.Run(http.StatusText(code), func(t *testing.T) {
+			assert := assert.New(t)
+			c := client(t, "secret", func(r *http.Request) (int, string) {
+				switch {
+				case strings.Contains(r.URL.Path, "/repositories/contributor/"):
+					return code, `{"type":"error","error":{"message":"That content is unavailable"}}`
+				case strings.Contains(r.URL.Path, "/commit/bbbbbbbbbbbb"):
+					return http.StatusOK, `{"hash":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}`
+				case strings.Contains(r.URL.Path, "/commit/cccccccccccc"):
+					return http.StatusOK, `{"hash":"cccccccccccccccccccccccccccccccccccccccc"}`
+				default:
+					return http.StatusOK, `{"values":[
+						{"id":78,"state":"OPEN","title":"From unavailable fork","source":{"branch":{"name":"patch"},"commit":{"hash":"aaaaaaaaaaaa"},"repository":{"uuid":"{33333333-3333-4333-8333-333333333333}","full_name":"contributor/widgets"}},"destination":{"branch":{"name":"main"},"commit":{"hash":"bbbbbbbbbbbb"},"repository":{"uuid":"{11111111-1111-4111-8111-111111111111}","full_name":"team/widgets"}}},
+						{"id":79,"state":"OPEN","title":"From same repo","source":{"branch":{"name":"feature"},"commit":{"hash":"cccccccccccc"},"repository":{"uuid":"{11111111-1111-4111-8111-111111111111}","full_name":"team/widgets"}},"destination":{"branch":{"name":"main"},"commit":{"hash":"bbbbbbbbbbbb"},"repository":{"uuid":"{11111111-1111-4111-8111-111111111111}","full_name":"team/widgets"}}}
+					]}`
+				}
+			})
+			rows, err := c.ListOpenMergeRequests(t.Context(), ref)
+			require.NoError(t, err)
+			require.Len(t, rows, 2)
+			assert.Equal(78, rows[0].Number)
+			assert.Empty(rows[0].HeadSHA, "unavailable fork commit must remain unknown rather than abbreviated")
+			assert.Equal("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", rows[0].BaseSHA)
+			assert.Equal(79, rows[1].Number)
+			assert.Equal("cccccccccccccccccccccccccccccccccccccccc", rows[1].HeadSHA)
+		})
+	}
+}
+
+func TestForkCommitAuthAndTransientErrorsStillFail(t *testing.T) {
+	tests := []struct {
+		name string
+		code int
+		want error
+	}{
+		{name: "unauthorized", code: http.StatusUnauthorized, want: platform.ErrPermissionDenied},
+		{name: "rate limited", code: http.StatusTooManyRequests, want: platform.ErrRateLimited},
+		{name: "server error", code: http.StatusBadGateway},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := client(t, "secret", func(r *http.Request) (int, string) {
+				if strings.Contains(r.URL.Path, "/repositories/contributor/") {
+					return tt.code, `{"type":"error","error":{"message":"failed"}}`
+				}
+				return http.StatusOK, `{"id":78,"state":"OPEN","title":"Fork PR","source":{"branch":{"name":"patch"},"commit":{"hash":"aaaaaaaaaaaa"},"repository":{"uuid":"{33333333-3333-4333-8333-333333333333}","full_name":"contributor/widgets"}}}`
+			})
+			_, err := c.GetMergeRequest(t.Context(), ref, 78)
+			require.Error(t, err)
+			if tt.want != nil {
+				require.ErrorIs(t, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestDeprecatedIssueTrackerGoneMapsToFeatureDisabled(t *testing.T) {
+	c := client(t, "secret", func(r *http.Request) (int, string) {
+		if strings.Contains(r.URL.Path, "/issues") {
+			return http.StatusGone, `{"type":"error","error":{"message":"CHANGE-3071 - Functionality has been deprecated"}}`
+		}
+		return http.StatusOK, `{"uuid":"{11111111-1111-4111-8111-111111111111}","full_name":"team/widgets","has_issues":true}`
+	})
+	_, err := c.ListOpenIssues(t.Context(), ref)
+	require.ErrorIs(t, err, platform.ErrRepositoryFeatureDisabled)
+
+	_, err = c.GetIssue(t.Context(), ref, 4)
+	require.ErrorIs(t, err, platform.ErrRepositoryFeatureDisabled)
+
+	_, err = c.ListIssueEvents(t.Context(), ref, 4)
+	require.ErrorIs(t, err, platform.ErrRepositoryFeatureDisabled)
+
+	_, err = c.CreateIssue(t.Context(), ref, "Bug", "Body")
+	require.ErrorIs(t, err, platform.ErrRepositoryFeatureDisabled)
+
+	err = c.DeleteIssueComment(t.Context(), ref, 4, 20)
+	require.ErrorIs(t, err, platform.ErrRepositoryFeatureDisabled)
+}
+
+func TestSameRepoUUIDOnlySourceStillFailsWithoutCallerUUID(t *testing.T) {
+	lookup := ref
+	lookup.Key = platform.RepositoryKey{}
+	c := client(t, "secret", func(r *http.Request) (int, string) {
+		if strings.Contains(r.URL.Path, "/commit/") {
+			return http.StatusNotFound, `{"type":"error","error":{"message":"Not found"}}`
+		}
+		return http.StatusOK, `{"id":7,"state":"OPEN","source":{"branch":{"name":"feature"},"commit":{"hash":"abcdef012345"},"repository":{"uuid":"{11111111-1111-4111-8111-111111111111}"}},"destination":{"branch":{"name":"main"},"commit":{"hash":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"repository":{"uuid":"{11111111-1111-4111-8111-111111111111}"}}}`
+	})
+	_, err := c.GetMergeRequest(t.Context(), lookup, 7)
+	require.ErrorIs(t, err, platform.ErrProviderContract)
 }

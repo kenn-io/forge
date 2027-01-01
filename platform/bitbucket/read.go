@@ -109,6 +109,9 @@ func (c *Client) ListOpenMergeRequests(ctx context.Context, ref platform.RepoRef
 	if err != nil {
 		return nil, err
 	}
+	// Bitbucket Cloud caps pull request list pages at 50 and rejects 100 with
+	// 400 Invalid pagelen.
+	api.Pagelen = 50
 	first, err := decode[page[pull]](api.Repositories.PullRequests.List(opts))
 	if err != nil {
 		return nil, err
@@ -131,28 +134,50 @@ func (c *Client) ListOpenMergeRequests(ctx context.Context, ref platform.RepoRef
 // Cloud embeds abbreviated commit hashes in pull responses. Resolve them before
 // exposing them to workspace and diff consumers, which compare full object IDs.
 func (c *Client) normalizePull(ctx context.Context, ref platform.RepoRef, p pull) (platform.MergeRequest, error) {
-	for _, b := range []*branch{&p.Source, &p.Destination} {
-		if err := c.expandBranchCommit(ctx, ref, b); err != nil {
-			return platform.MergeRequest{}, err
+	targetRef := ref
+	if !targetRef.Key.IsUUID() && p.Destination.Repository.UUID != "" {
+		if id, err := uuid.Parse(p.Destination.Repository.UUID); err == nil && id != uuid.Nil() {
+			targetRef.Key = platform.RepositoryUUIDKey(id)
 		}
+	}
+	if err := c.expandBranchCommit(ctx, ref, targetRef, &p.Source, true); err != nil {
+		return platform.MergeRequest{}, err
+	}
+	if err := c.expandBranchCommit(ctx, ref, targetRef, &p.Destination, false); err != nil {
+		return platform.MergeRequest{}, err
 	}
 	return p.normalize(ref)
 }
 
-func (c *Client) expandBranchCommit(ctx context.Context, ref platform.RepoRef, b *branch) error {
+func sameRepository(a, b platform.RepoRef) bool {
+	if a.Key.IsUUID() && b.Key.IsUUID() {
+		return a.Key == b.Key
+	}
+	return strings.EqualFold(a.Owner, b.Owner) && strings.EqualFold(a.Name, b.Name)
+}
+
+func (c *Client) expandBranchCommit(ctx context.Context, ref, targetRef platform.RepoRef, b *branch, allowUnavailableFork bool) error {
 	if b.Commit.Hash == "" || len(b.Commit.Hash) == 40 {
 		return nil
 	}
 	commitRef := ref
-	if owner, name, ok := strings.Cut(b.Repository.FullName, "/"); ok {
-		commitRef.Owner, commitRef.Name = owner, name
+	isFork := false
+	if b.Repository.FullName != "" || b.Repository.UUID != "" {
+		if owner, name, ok := strings.Cut(b.Repository.FullName, "/"); ok {
+			commitRef.Owner, commitRef.Name = owner, name
+			commitRef.Key = platform.RepositoryKey{}
+		}
 		if b.Repository.UUID != "" {
 			id, err := uuid.Parse(b.Repository.UUID)
 			if err != nil || id == uuid.Nil() {
 				return missing("repository identity")
 			}
 			commitRef.Key = platform.RepositoryUUIDKey(id)
+			if b.Repository.FullName == "" {
+				commitRef.Owner = "{}"
+			}
 		}
+		isFork = !sameRepository(targetRef, commitRef)
 	}
 	target, err := repoURL(commitRef)
 	if err != nil {
@@ -160,6 +185,15 @@ func (c *Client) expandBranchCommit(ctx context.Context, ref platform.RepoRef, b
 	}
 	resolved, err := request[commit](ctx, c, http.MethodGet, target+"/commit/"+url.PathEscape(b.Commit.Hash)+"?fields=hash", nil)
 	if err != nil {
+		if allowUnavailableFork && isFork {
+			switch statusCode(err) {
+			case http.StatusForbidden, http.StatusNotFound, http.StatusGone:
+				// Private or deleted fork: keep the pull request with an unknown
+				// head commit rather than failing the pull request or list sync.
+				b.Commit = commit{}
+				return nil
+			}
+		}
 		if errors.Is(err, platform.ErrNotFound) {
 			return missing("commit hash")
 		}
@@ -222,7 +256,7 @@ func (c *Client) GetIssue(ctx context.Context, ref platform.RepoRef, number int)
 	}
 	i, err := decode[issue](api.Repositories.Issues.Get(opts))
 	if err != nil {
-		return platform.Issue{}, err
+		return platform.Issue{}, c.issueError(err)
 	}
 	return i.normalize(ref)
 }
@@ -246,11 +280,11 @@ func (c *Client) ListOpenIssues(ctx context.Context, ref platform.RepoRef) ([]pl
 	}
 	first, err := decode[page[issue]](api.Repositories.Issues.Gets(opts))
 	if err != nil {
-		return nil, err
+		return nil, c.issueError(err)
 	}
 	rows, err := collect(ctx, c, first)
 	if err != nil {
-		return nil, err
+		return nil, c.issueError(err)
 	}
 	result := make([]platform.Issue, 0, len(rows))
 	for _, row := range rows {
@@ -274,11 +308,11 @@ func (c *Client) ListIssueEvents(ctx context.Context, ref platform.RepoRef, numb
 	}
 	first, err := decode[page[comment]](api.Repositories.Issues.GetComments(&bitbucket.IssueCommentsOptions{IssuesOptions: *opts}))
 	if err != nil {
-		return nil, err
+		return nil, c.issueError(err)
 	}
 	rows, err := collect(ctx, c, first)
 	if err != nil {
-		return nil, err
+		return nil, c.issueError(err)
 	}
 	result := make([]platform.IssueEvent, 0, len(rows))
 	for _, row := range rows {

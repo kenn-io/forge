@@ -220,11 +220,42 @@ func TestCIReadsAgreeOnWhichJobsAreCurrent(t *testing.T) {
 			want:       []checkRow{{"lint", "success"}, {"test", ""}},
 		},
 		{
-			name:    "without workflow access the newest suite's job replaces the failure",
+			name:    "without workflow access an older failure may belong to another workflow",
 			refused: true,
 			jobs: []actionsJob{
 				{id: 1, suite: 100, workflow: 7, event: "pull_request", name: "test", conclusion: "failure"},
+				{id: 2, suite: 200, workflow: 8, event: "pull_request", name: "test", conclusion: "success"},
+			},
+			wantStatus: "failure",
+			want:       []checkRow{{"test", "failure"}, {"test", "success"}},
+		},
+		{
+			name:    "without workflow access an older running job stays visible next to a newer pass",
+			refused: true,
+			jobs: []actionsJob{
+				{id: 1, suite: 100, workflow: 7, event: "pull_request", name: "test", conclusion: ""},
+				{id: 2, suite: 200, workflow: 8, event: "pull_request", name: "test", conclusion: "success"},
+			},
+			wantStatus: "pending",
+			want:       []checkRow{{"test", ""}, {"test", "success"}},
+		},
+		{
+			name:    "without workflow access a newer suite still replaces what passed or was cancelled",
+			refused: true,
+			jobs: []actionsJob{
+				{id: 1, suite: 100, workflow: 7, event: "pull_request", name: "test", conclusion: "cancelled"},
 				{id: 2, suite: 200, workflow: 7, event: "pull_request", name: "test", conclusion: "success"},
+				{id: 3, suite: 300, workflow: 7, event: "pull_request", name: "test", conclusion: "success"},
+			},
+			wantStatus: "success",
+			want:       []checkRow{{"test", "success"}},
+		},
+		{
+			name:    "without workflow access a rerun in the same suite replaces the failure",
+			refused: true,
+			jobs: []actionsJob{
+				{id: 1, suite: 100, workflow: 7, event: "pull_request", name: "test", conclusion: "failure"},
+				{id: 2, suite: 100, workflow: 7, event: "pull_request", name: "test", conclusion: "success"},
 			},
 			wantStatus: "success",
 			want:       []checkRow{{"test", "success"}},

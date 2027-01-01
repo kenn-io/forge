@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/shurcooL/githubv4"
@@ -13,6 +14,7 @@ import (
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
 	platformgithub "go.kenn.io/forge/platform/github"
+	"golang.org/x/sync/errgroup"
 )
 
 type orgOpenNode struct {
@@ -102,29 +104,38 @@ func (g *GraphQLFetcher) fetchItems(ctx context.Context, owner string, names []s
 
 func (s *Syncer) listOpenItems(ctx context.Context, state *runState, groups [][]orgCandidate) map[int64]bool {
 	covered := make(map[int64]bool)
+	var mu sync.Mutex
 	ctx = WithEssentialSyncBudget(WithSyncSpendKind(ctx, SyncSpendDiscovery))
 	deadline := s.nowUTC().Add(s.interval)
-	stopped := make(map[string]bool)
+	var stopped sync.Map
+	var reads errgroup.Group
+	reads.SetLimit(max(1, int(s.parallelism.Load())))
 	for _, group := range groups {
 		bucket, _ := s.bucketKeyForRepo(group[0].ref, false)
 		for batch := range slices.Chunk(group, 50) {
-			if stopped[bucket] || ctx.Err() != nil || !s.nowUTC().Before(deadline) {
-				break
-			}
-			ids, err := s.listOpenBatch(ctx, batch)
-			if err != nil {
-				repo := batch[0].ref
-				s.recordRunError(state, repo, err, fmt.Sprintf("list open items for %s/%s: %v", repo.Owner, repo.Name, err))
-				if errors.Is(err, platform.ErrRateLimited) || errors.Is(err, platform.ErrSyncBudgetExhausted) {
-					stopped[bucket] = true
+			reads.Go(func() error {
+				if _, stop := stopped.Load(bucket); stop || ctx.Err() != nil || !s.nowUTC().Before(deadline) {
+					return ctx.Err()
 				}
-				continue
-			}
-			for _, id := range ids {
-				covered[id] = true
-			}
+				repo := batch[0].ref
+				ids, err := s.listOpenBatch(ctx, batch)
+				if err == nil {
+					mu.Lock()
+					for _, id := range ids {
+						covered[id] = true
+					}
+					mu.Unlock()
+				} else {
+					s.recordRunError(state, repo, err, fmt.Sprintf("list open items for %s/%s: %v", repo.Owner, repo.Name, err))
+					if errors.Is(err, platform.ErrRateLimited) || errors.Is(err, platform.ErrSyncBudgetExhausted) {
+						stopped.Store(bucket, true)
+					}
+				}
+				return nil
+			})
 		}
 	}
+	_ = reads.Wait()
 	return covered
 }
 

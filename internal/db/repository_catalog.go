@@ -336,6 +336,8 @@ func (d *DB) ObserveRepository(
 			ON CONFLICT(platform, platform_host, platform_repo_id)
 			  WHERE platform_repo_id > 0
 			DO UPDATE SET
+				closed_items_since = CASE WHEN repo_path_key = excluded.repo_path_key THEN closed_items_since END,
+				closed_items_through = CASE WHEN repo_path_key = excluded.repo_path_key THEN closed_items_through END,
 				owner = excluded.owner,
 				name = excluded.name,
 				repo_path = excluded.repo_path,

@@ -358,6 +358,9 @@ func (s *Syncer) publishResolvedRepository(
 	resolved.ConfiguredRepoPath = s.repos[i].ConfiguredRepoPath
 	prev := s.repos[i]
 	s.repos[i] = resolved
+	if prev != resolved {
+		s.reposByIdentity = nil
+	}
 	notifyRelay = prev.Archived != resolved.Archived ||
 		!strings.EqualFold(prev.Owner, resolved.Owner) ||
 		repoPlatform(prev) != repoPlatform(resolved) ||

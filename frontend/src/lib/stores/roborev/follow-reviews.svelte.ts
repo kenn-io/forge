@@ -1,3 +1,4 @@
+import { whileVisible } from "@kenn-io/kit-ui";
 import { untrack } from "svelte";
 import type { AppRuntime } from "../../app/runtime.js";
 import type * as RoborevModels from "../../api/roborev/generated/models/index.js";
@@ -49,8 +50,10 @@ export function followRoborevReviews(opts: FollowRoborevReviewsOptions): () => v
   const hasActiveJob = $derived(opts.listedJobs().some((job) => isActiveStatus(job.status)));
   $effect(() => {
     if (!hasActiveJob) return;
-    const lease = untrack(() => jobs.connectEventStream(baseUrl));
-    return () => jobs.disconnectEventStream(lease);
+    return whileVisible(() => {
+      const lease = jobs.connectEventStream(baseUrl);
+      return () => jobs.disconnectEventStream(lease);
+    });
   });
 
   return () => {

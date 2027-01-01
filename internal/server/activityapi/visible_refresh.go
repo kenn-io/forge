@@ -75,7 +75,7 @@ func (s *Handlers) syncStaleVisiblePull(ctx context.Context, syncer *ghclient.Sy
 	host := httpapi.ProviderHost(repo.Repo)
 	done := make(chan struct{})
 	if !s.EnqueueDetailSyncOrRerun(
-		prDetailSyncKey(repo, stale.Number),
+		prDetailSyncKey(repo.Repo, stale.Number),
 		[]any{"type", "visible-pr", "provider", string(kind), "platform_host", host, "repo_path", repo.RepoPath, "number", stale.Number},
 		repo.Repo, stale.Number,
 		func(ctx context.Context) error {
@@ -92,8 +92,8 @@ func (s *Handlers) syncStaleVisiblePull(ctx context.Context, syncer *ghclient.Sy
 }
 
 // prDetailSyncKey names a pull request's background detail sync.
-func prDetailSyncKey(repo *db.ActiveRepo, number int) string {
-	return "pr:" + string(httpapi.ProviderKind(repo.Repo)) + ":" + httpapi.ProviderHost(repo.Repo) +
+func prDetailSyncKey(repo db.Repo, number int) string {
+	return "pr:" + string(httpapi.ProviderKind(repo)) + ":" + httpapi.ProviderHost(repo) +
 		":" + repo.RepoPath + "#" + strconv.Itoa(number)
 }
 

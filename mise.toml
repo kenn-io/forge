@@ -26,13 +26,13 @@ run = "fastgcl -destination . -name custom-gcl"
 
 [tasks.huma-check]
 description = "Check the shared Huma API contract"
-tools = { "go:go.kenn.io/kit/cmd/huma-check" = "0.82.0" }
+tools = { "go:go.kenn.io/kit/cmd/huma-check" = "0.86.0" }
 run = "huma-check -fix=false ./..."
 
 [tasks.kennlint]
 description = "Run a kennlint command, such as config or frontmatter"
 # Keep this version the same as the kit plugin in .custom-gcl.yml.
-tools = { "go:go.kenn.io/kit/cmd/kennlint" = "0.72.0" }
+tools = { "go:go.kenn.io/kit/cmd/kennlint" = "0.86.0" }
 run = "kennlint"
 
 # On Windows mise runs tasks in cmd, so tasks with shell syntax name bash.

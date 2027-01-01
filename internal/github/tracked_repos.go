@@ -124,6 +124,19 @@ func (s *Syncer) IsTrackedRepoByIdentity(kind platform.Kind, owner, name, host s
 	return ok
 }
 
+// Keep snapshots immutable so archive searches can use one after releasing reposMu.
+func (s *Syncer) trackedByIdentity() map[platform.RepositoryIdentity]RepoRef {
+	s.reposMu.Lock()
+	defer s.reposMu.Unlock()
+	if s.reposByIdentity == nil {
+		s.reposByIdentity = make(map[platform.RepositoryIdentity]RepoRef, len(s.repos))
+		for _, r := range s.repos {
+			s.reposByIdentity[r.Identity()] = r
+		}
+	}
+	return s.reposByIdentity
+}
+
 func (s *Syncer) trackedRepoByProviderKey(
 	kind platform.Kind,
 	host string, key platform.RepositoryKey,
@@ -185,6 +198,7 @@ func (s *Syncer) SetRepos(repos []RepoRef) {
 		slog.Warn("update archive repositories", "err", err)
 		s.reposMu.Lock()
 		s.repos = slices.Clone(repos)
+		s.reposByIdentity = nil
 		s.reposMu.Unlock()
 		s.notifyRelayReposChanged()
 		s.refreshRepoProblemStatus()
@@ -215,6 +229,7 @@ func (s *Syncer) SetReposWithContext(ctx context.Context, repos []RepoRef, retry
 	}
 	s.reposMu.Lock()
 	s.repos = slices.Clone(repos)
+	s.reposByIdentity = nil
 	s.reposMu.Unlock()
 	s.notifyRelayReposChanged()
 	s.refreshRepoProblemStatus()

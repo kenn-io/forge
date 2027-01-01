@@ -55,6 +55,7 @@ type Deps struct {
 	RepoOperationsForMergeRequest func(
 		context.Context, db.Repo, db.MergeRequest,
 	) httpapi.RepoOperations
+	StartPullDownload        func(context.Context, db.Repo, int) bool
 	EnqueueDetailSyncOrRerun func(
 		string, []any, db.Repo, int, func(context.Context) error, func(context.Context),
 	) bool
@@ -64,6 +65,7 @@ type Deps struct {
 }
 
 type Handler struct {
+	startPullDownload      func(context.Context, db.Repo, int) bool
 	db                     *db.DB
 	resolver               *httpapi.RepositoryResolver
 	syncer                 *ghclient.Syncer
@@ -146,6 +148,7 @@ func New(deps Deps) *Handler {
 		filterRepos:                   deps.FilterRepos,
 		repoOperations:                deps.RepoOperations,
 		repoOperationsForMergeRequest: deps.RepoOperationsForMergeRequest,
+		startPullDownload:             deps.StartPullDownload,
 		enqueueDetailSyncRerun:        deps.EnqueueDetailSyncOrRerun,
 		broadcast:                     deps.Broadcast,
 		prDetailRefreshed:             deps.BroadcastPRDetailRefreshed,

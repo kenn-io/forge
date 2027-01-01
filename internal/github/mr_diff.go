@@ -21,14 +21,23 @@ func (s *Syncer) syncMRDiff(
 	ghPR *gh.PullRequest, normalized *db.MergeRequest,
 ) error {
 	ctx = withCloneRepositoryIdentity(ctx, repo)
-	if s.clones == nil {
+	if s.clones == nil || s.defersDownload(ctx, repo) {
 		return nil
 	}
 	host := repoHost(repo)
 	var cloneErr error
 	if ghPR.GetMerged() {
 		// The merged path reads the pull ref, which only a fetch refreshes.
-		cloneErr = s.ensureClone(ctx, repo)
+		cloneErr = s.ensureCloneUnlessStale(ctx, repo, func() bool {
+			head, err := s.clones.RevParse(
+				ctx, string(repoPlatform(repo)), host, repo.Owner, repo.Name, fmt.Sprintf("refs/pull/%d/head", number),
+			)
+			if err != nil || head != normalized.PlatformHeadSHA {
+				return true
+			}
+			sha := ghPR.GetMergeCommitSHA()
+			return sha != "" && s.cloneLacksCommit(ctx, repo, sha)
+		})
 	} else {
 		cloneErr = s.ensureCloneHasCommits(
 			ctx, repo, normalized.PlatformHeadSHA, normalized.PlatformBaseSHA,

@@ -51,6 +51,7 @@ type Syncer struct {
 	archiveLifecycle         archiveRepositoryLifecycle
 	archiveWake              chan struct{}
 	archivePollInterval      time.Duration
+	closedRetry              map[int64]time.Time // archive loop only
 	now                      func() time.Time
 	clones                   *gitclone.Manager
 	livenessMemoMu           sync.Mutex
@@ -67,6 +68,7 @@ type Syncer struct {
 	rateLimitSnapshotRefresh map[string]time.Time
 	repos                    []RepoRef
 	reposMu                  sync.Mutex
+	reposByIdentity          map[platform.RepositoryIdentity]RepoRef
 	mergedActorCursorMu      sync.Mutex
 	mergedActorCursors       map[int64]mergedActorSweepState
 	archivedItems            sync.Map // repository ID -> archivedItems until unarchived

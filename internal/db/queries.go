@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/forge/platform"
 	"go.kenn.io/kit/search/textmatch"
 )
 
@@ -1358,6 +1359,57 @@ func (d *DB) ListRepos(ctx context.Context) ([]Repo, error) {
 		repos = append(repos, r)
 	}
 	return repos, rows.Err()
+}
+
+type ClosedItemsRepo struct {
+	ID             int64
+	Identity       platform.RepositoryIdentity
+	Since, Through *time.Time
+	Synced         bool
+}
+
+func (d *DB) DueClosedItems(ctx context.Context, oldest, refresh time.Time) ([]ClosedItemsRepo, error) {
+	rows, err := d.roQueryContext(ctx, `
+        SELECT id, platform, platform_host, platform_repo_id,
+               closed_items_since, closed_items_through, last_sync_completed_at IS NOT NULL AND last_sync_error IS ''
+        FROM forge_repos r
+        WHERE lifecycle_state = 'active' AND platform = 'github' AND platform_repo_id > 0
+          AND (closed_items_since IS NULL OR closed_items_since > ? OR closed_items_through <= ?)
+          AND NOT EXISTS (SELECT 1 FROM forge_archive_repos WHERE repo_id = r.id AND operator_state = 'paused')
+        ORDER BY id`, oldest, refresh)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var repos []ClosedItemsRepo
+	for rows.Next() {
+		var r ClosedItemsRepo
+		var id int64
+		if err := rows.Scan(&r.ID, &r.Identity.Provider, &r.Identity.PlatformHost, &id, &r.Since, &r.Through, &r.Synced); err != nil {
+			return nil, err
+		}
+		r.Identity.Key = platform.RepositoryIDKey(id)
+		repos = append(repos, r)
+	}
+	return repos, rows.Err()
+}
+
+// ExtendClosedItems joins touching ranges and keeps the newer range across a gap.
+// The next backward search resumes at its start.
+func (d *DB) ExtendClosedItems(ctx context.Context, routes map[int64]string, since, through time.Time) error {
+	payload, err := json.Marshal(routes)
+	if err != nil {
+		return err
+	}
+	_, err = d.execContext(ctx, `
+        UPDATE forge_repos SET
+            closed_items_since = CASE WHEN closed_items_since IS NULL OR closed_items_through < ?1
+                                      THEN ?1 ELSE min(closed_items_since, ?1) END,
+            closed_items_through = max(coalesce(closed_items_through, ?2), ?2)
+        WHERE (id, repo_path_key) IN (SELECT CAST(key AS INTEGER), lower(value) FROM json_each(?3))
+          AND (closed_items_since IS NULL OR closed_items_through < ?1
+               OR (closed_items_since <= ?2 AND closed_items_through >= ?1))`, since, through, string(payload))
+	return err
 }
 
 // EmptyUnreadRepos excludes even closed items: an earlier direct read may
@@ -3218,7 +3270,7 @@ func (d *DB) InsertNewMergeRequests(ctx context.Context, mrs []*MergeRequest) (i
 	var inserted int
 	err := d.Tx(ctx, func(tx *sql.Tx) error {
 		var err error
-		inserted, err = insertNewMergeRequests(ctx, tx, mrs)
+		inserted, err = insertNewMergeRequests(ctx, tx, mrs, nil)
 		return err
 	})
 	if err != nil {
@@ -3227,7 +3279,7 @@ func (d *DB) InsertNewMergeRequests(ctx context.Context, mrs []*MergeRequest) (i
 	return inserted, nil
 }
 
-func insertNewMergeRequests(ctx context.Context, tx *sql.Tx, mrs []*MergeRequest) (int, error) {
+func insertNewMergeRequests(ctx context.Context, tx *sql.Tx, mrs []*MergeRequest, mergers map[*MergeRequest]*MREvent) (int, error) {
 	inserted := 0
 	for _, mr := range mrs {
 		var exists bool
@@ -3240,18 +3292,26 @@ func insertNewMergeRequests(ctx context.Context, tx *sql.Tx, mrs []*MergeRequest
 		if exists {
 			continue
 		}
-		if _, _, _, err := commitMergeRequestParentSnapshotTx(ctx, tx, mr, mr.Labels); err != nil {
+		id, _, _, err := commitMergeRequestParentSnapshotTx(ctx, tx, mr, mr.Labels)
+		if err != nil {
 			return 0, err
+		}
+		// A new parent has no earlier merge event to reconcile.
+		if event := mergers[mr]; event != nil {
+			event.MergeRequestID = id
+			if err := upsertMREventsTx(ctx, tx, []MREvent{*event}); err != nil {
+				return 0, err
+			}
 		}
 		inserted++
 	}
 	return inserted, nil
 }
 
-// InsertNewOpenItems publishes a complete search without replacing direct reads.
-func (d *DB) InsertNewOpenItems(ctx context.Context, ids []int64, at time.Time, mrs []*MergeRequest, issues []*Issue) error {
+// InsertNewItems publishes a complete search without replacing direct reads.
+func (d *DB) InsertNewItems(ctx context.Context, ids []int64, at time.Time, mrs []*MergeRequest, issues []*Issue, mergers map[*MergeRequest]*MREvent) error {
 	return d.Tx(ctx, func(tx *sql.Tx) error {
-		if _, err := insertNewMergeRequests(ctx, tx, mrs); err != nil {
+		if _, err := insertNewMergeRequests(ctx, tx, mrs, mergers); err != nil {
 			return err
 		}
 		for _, issue := range issues {

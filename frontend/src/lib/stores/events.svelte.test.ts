@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { Effect } from "effect";
 
 import { createEventsStore as createRuntimeEventsStore, type EventsStoreOptions } from "./events.svelte.js";
-import { DocumentVisibility, makeManualDocumentVisibility } from "../browser/document-visibility.js";
 import type { SyncStatus } from "../api/types.js";
 import { makeAppRuntime, type OwnedAppRuntime } from "../app/runtime.js";
 
@@ -66,9 +65,9 @@ function createEventsStore(opts: Omit<EventsStoreOptions, "runtime"> = {}) {
   return createRuntimeEventsStore({ runtime, ...opts });
 }
 
-function start(store: ReturnType<typeof createEventsStore>, visibility = makeManualDocumentVisibility()) {
+function start(store: ReturnType<typeof createEventsStore>) {
   if (runtime === undefined) throw new Error("test runtime is not initialized");
-  return runtime.runCommand(Effect.provideService(store.streamEffect, DocumentVisibility, visibility), {
+  return runtime.runCommand(store.streamEffect, {
     operation: "test provider events",
     safeContext: {},
     onFailure: () => {},
@@ -473,16 +472,14 @@ describe("createEventsStore connection lifecycle", () => {
   });
 
   it("waits for a background tab to become visible before connecting", async () => {
-    const visibility = makeManualDocumentVisibility(false);
-    const waiting = vi.fn();
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    const added = vi.spyOn(document, "addEventListener");
     const onReconnectStale = vi.fn(() => Effect.void);
-    start(createEventsStore({ onReconnectStale }), {
-      ...visibility,
-      untilVisible: Effect.sync(waiting).pipe(Effect.andThen(visibility.untilVisible)),
-    });
-    await vi.waitFor(() => expect(waiting).toHaveBeenCalled());
+    start(createEventsStore({ onReconnectStale }));
+    await vi.waitFor(() => expect(added).toHaveBeenCalledWith("visibilitychange", expect.any(Function)));
     expect(instances).toHaveLength(0);
-    visibility.show();
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event("visibilitychange"));
     const source = await awaitSource();
     expect(onReconnectStale).not.toHaveBeenCalled();
     emit(source, "open", {});
@@ -490,23 +487,25 @@ describe("createEventsStore connection lifecycle", () => {
   });
 
   it("disconnects while hidden and resumes from the last event on return", async () => {
-    const visibility = makeManualDocumentVisibility();
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
     const onDataChanged = vi.fn(() => Effect.void);
     const store = createEventsStore({ onDataChanged });
-    start(store, visibility);
+    start(store);
     const source = await awaitSource();
     emit(source, "open", {});
     emit(source, "data_changed", { data: "{}" }, "23");
     await vi.waitFor(() => expect(onDataChanged).toHaveBeenCalledOnce());
 
-    visibility.hide();
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
     await vi.waitFor(() => expect(source.closed).toBe(true));
     expect(store.getConnectionState()).toBe("disconnected");
     const subscriber = vi.fn();
     const unsubscribe = store.subscribeWorkspaceEvents(subscriber);
     expect(subscriber).not.toHaveBeenCalled();
 
-    visibility.show();
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event("visibilitychange"));
     const resumed = await awaitSource(1);
     expect(resumed.url).toBe("/api/v1/events?since=23");
     emit(resumed, "open", {});

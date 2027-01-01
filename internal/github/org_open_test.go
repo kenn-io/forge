@@ -245,7 +245,7 @@ func TestOrgOpenChanges(t *testing.T) {
 		state.budgets["github.com"].Spend(2300)
 	})
 	added := now.Add(500 * time.Millisecond)
-	_, err := s.db.WriteDB().ExecContext(ctx, "UPDATE forge_repos SET created_at = ?", added)
+	_, err := s.db.WriteDB().ExecContext(ctx, "UPDATE forge_repos SET created_at = ?, is_private = NULL", added)
 	require.NoError(t, err)
 	s.SetClock(func() time.Time { return added.Add(10 * time.Minute) })
 	var results []RepoSyncResult

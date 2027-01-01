@@ -407,12 +407,12 @@ func (r repoCheckAnswer) differs(row db.RepoCheck, c orgCandidate, interval time
 	ref := c.ref
 	id, _ := ref.Key.ID()
 	if r.ID != id || !strings.EqualFold(r.Name, ref.Owner+"/"+ref.Name) || r.Archived != ref.Archived ||
-		c.row.Private == nil || *c.row.Private != (r.Visibility == githubv4.RepositoryVisibilityPrivate) ||
+		c.row.Private != nil && *c.row.Private != (r.Visibility == githubv4.RepositoryVisibilityPrivate) ||
 		r.Issues.Total != row.Issues || r.PRs.Total != row.PullRequests {
 		return true
 	}
 	if r.Archived {
-		return false
+		return c.row.Private == nil // Archives have no daily read to fill in missing privacy.
 	}
 	// A backport or prerelease can appear without moving the latest release.
 	since := cmp.Or(c.lastRead(), c.row.CreatedAt).Add(-interval)

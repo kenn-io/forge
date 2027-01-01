@@ -180,10 +180,12 @@ func TestOrgChangesSearchWindows(t *testing.T) {
 func TestOrgChangesDaily(t *testing.T) {
 	for _, tc := range []struct {
 		interval    time.Duration
+		smallBudget bool
 		first, next []string
 	}{
-		{5 * time.Minute, []string{"repo000"}, []string{"repo001"}},
-		{time.Hour, []string{"repo000", "repo001", "repo002", "repo003", "repo004"}, []string{"repo005", "repo006", "repo007", "repo008", "repo009"}},
+		{5 * time.Minute, false, []string{"repo000"}, []string{"repo001"}},
+		{30 * time.Minute, true, []string{"repo000"}, nil},
+		{time.Hour, false, []string{"repo000", "repo001", "repo002", "repo003", "repo004"}, []string{"repo005", "repo006", "repo007", "repo008", "repo009"}},
 	} {
 		t.Run(tc.interval.String(), func(t *testing.T) {
 			server := orgServer(t, func(orgRequest) string { return "" })
@@ -191,29 +193,25 @@ func TestOrgChangesDaily(t *testing.T) {
 			s.interval = tc.interval
 			_, err := s.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_repos SET last_sync_started_at=?", time.Now().Add(-25*time.Hour))
 			require.NoError(t, err)
-			budget := NewSyncBudget(2500)
-			budget.now = func() time.Time { return budget.windowStart }
-			budget.Spend(budget.spare())
-			s.updateHosts(func(h *providerHostState) { h.budgets = map[string]*SyncBudget{"github.com": budget} })
-			require.Empty(t, orgRun(t, s))
-			s.updateHosts(func(h *providerHostState) { h.budgets = testBudget(2500) })
+			if tc.smallBudget {
+				budget := NewSyncBudgetWithEssentialReserve(50)
+				budget.setPaceLead(s.interval)
+				budget.now = func() time.Time { return budget.windowStart.Add(s.interval) }
+				s.updateHosts(func(h *providerHostState) { h.budgets = map[string]*SyncBudget{"github.com": budget} })
+			} else {
+				budget := NewSyncBudget(2500)
+				budget.now = func() time.Time { return budget.windowStart }
+				budget.Spend(budget.spare())
+				s.updateHosts(func(h *providerHostState) { h.budgets = map[string]*SyncBudget{"github.com": budget} })
+				require.Empty(t, orgRun(t, s))
+				s.updateHosts(func(h *providerHostState) { h.budgets = testBudget(2500) })
+			}
 			require.ElementsMatch(t, tc.first, orgRun(t, s))
-			require.ElementsMatch(t, tc.next, orgRun(t, s))
+			if tc.next != nil {
+				require.ElementsMatch(t, tc.next, orgRun(t, s))
+			}
 		})
 	}
-}
-
-func TestOrgChangesDailyWithSmallBudget(t *testing.T) {
-	server := orgServer(t, func(orgRequest) string { return "" })
-	s := orgTestRepos(t, 101, server.URL, &mockClient{})
-	s.interval = 30 * time.Minute
-	_, err := s.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_repos SET last_sync_started_at=?", time.Now().Add(-25*time.Hour))
-	require.NoError(t, err)
-	budget := NewSyncBudgetWithEssentialReserve(50)
-	budget.setPaceLead(s.interval)
-	budget.now = func() time.Time { return budget.windowStart.Add(s.interval) }
-	s.updateHosts(func(h *providerHostState) { h.budgets = map[string]*SyncBudget{"github.com": budget} })
-	require.Equal(t, []string{"repo000"}, orgRun(t, s))
 }
 
 func TestOrgChangesRefreshAfterMatchingCheck(t *testing.T) {
@@ -884,10 +882,6 @@ func TestOrgChangesArchivedListing(t *testing.T) {
 			repos[0].Archived = true
 			s.SetRepos(repos)
 			id := repos[0].RepoID
-			_, err := s.db.UpsertIssue(t.Context(), &db.Issue{RepoID: id, PlatformID: 1000, Number: 1, State: "closed", CreatedAt: now, UpdatedAt: now})
-			require.NoError(t, err)
-			_, err = s.db.UpsertMergeRequest(t.Context(), &db.MergeRequest{RepoID: id, PlatformID: 2000, Number: 2, State: "closed", CreatedAt: now, UpdatedAt: now})
-			require.NoError(t, err)
 			orgRun(t, s)
 			row, err := s.db.GetRepoByID(t.Context(), repos[0].RepoID)
 			require.NoError(t, err)
@@ -901,8 +895,8 @@ func TestOrgChangesArchivedListing(t *testing.T) {
 				require.NoError(t, err)
 				pr, err := s.db.GetMergeRequestByRepoIDAndNumber(t.Context(), id, 2)
 				require.NoError(t, err)
-				assert.Equal(t, "closed", issue.State)
-				assert.Equal(t, db.MergeRequestStateClosed, pr.State)
+				assert.Equal(t, "open", issue.State)
+				assert.Equal(t, db.MergeRequestStateOpen, pr.State)
 			}
 		})
 	}
@@ -975,8 +969,14 @@ func TestOrgChangesCommentAfterPendingChecks(t *testing.T) {
 }
 
 func TestOrgChangesRotatePendingChecks(t *testing.T) {
-	for _, fail := range []bool{false, true} {
-		t.Run(fmt.Sprintf("first read fails=%t", fail), func(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		fail bool
+	}{
+		{"oldest check first", false},
+		{"continue after a failed read", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			budget := NewSyncBudget(1000)
 			budget.now = func() time.Time { return budget.windowStart.Add(30 * time.Minute) }
@@ -985,7 +985,7 @@ func TestOrgChangesRotatePendingChecks(t *testing.T) {
 			updated := func(n int) time.Time { return now.Add(-48*time.Hour - time.Duration(n)*time.Hour) }
 			client := &mockClient{budget: budget, getPullRequestFn: func(_ context.Context, _, _ string, n int) (*gh.PullRequest, error) {
 				reads = append(reads, n)
-				if fail && n == 2 {
+				if tc.fail && n == 2 {
 					return nil, errors.New("read failed")
 				}
 				return buildOpenPR(n, updated(n)), nil

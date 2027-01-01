@@ -122,7 +122,7 @@ func (s *Syncer) drainDetailQueue(
 			continue
 		}
 		budget := s.hosts().budgets[bucket]
-		if budget == nil || qi.dailyDue || s.featureCooldowns.inCooldown(repo, qi.feature(), probedAt) {
+		if budget == nil || qi.dailyDue || old(&qi) && budget.spare() < qi.WorstCaseCost() || s.featureCooldowns.inCooldown(repo, qi.feature(), probedAt) {
 			continue
 		}
 		target := detailFreshnessTarget(qi)

@@ -217,11 +217,11 @@
   // Separate from the opened workspace, which stays route-owned.
   let multiSelectedKeys = $state.raw<ReadonlySet<string>>(new Set());
   let selectionAnchorKey = $state<string | null>(null);
-  let deleteConfirmWorkspace = $state<Workspace | null>(null);
-  let deleteConfirmForce = $state(false);
-  let deleteConfirmCommitCount = $state<number | undefined>(undefined);
-  // Why the last delete was refused, which the force prompt repeats.
-  let deleteConfirmDetail = $state<string | null | undefined>(null);
+  type SidebarDeletePrompt =
+    | { kind: "delete"; ws: Workspace; detail: string | null | undefined }
+    | { kind: "force"; ws: Workspace; detail: string | null | undefined }
+    | { kind: "commits"; ws: Workspace; commitCount: number; detail: string | null | undefined };
+  let deletePrompt = $state<SidebarDeletePrompt | null>(null);
   let bulkDeleteConfirm = $state.raw<Workspace[] | null>(null);
   let stopSessionsConfirm = $state.raw<Workspace[] | null>(null);
   let quickActionConfirm = $state.raw<{ action: QuickAction; targets: Workspace[] } | null>(null);
@@ -1477,23 +1477,13 @@
     );
   }
 
-  function openDeleteWorkspaceDialog(
-    ws: Workspace,
-    force = false,
-    detail = ws.error_message,
-    commitCount?: number,
-  ): void {
-    deleteConfirmWorkspace = ws;
-    deleteConfirmForce = force;
-    deleteConfirmCommitCount = commitCount;
-    deleteConfirmDetail = detail;
+  function openDeleteWorkspaceDialog(ws: Workspace, force = false, detail = ws.error_message): void {
+    deletePrompt = { kind: force ? "force" : "delete", ws, detail };
     closeContextMenu();
   }
 
   function closeDeleteWorkspaceDialog(): void {
-    deleteConfirmWorkspace = null;
-    deleteConfirmForce = false;
-    deleteConfirmCommitCount = undefined;
+    deletePrompt = null;
   }
 
   function deleteFailureMessage(failure: unknown): string {
@@ -1565,9 +1555,10 @@
   // The dialog closes as soon as the delete starts so other rows stay
   // usable; the row keeps its busy state until the server answers.
   function confirmDeleteWorkspaceFromList(discardCommits = false): void {
-    const ws = deleteConfirmWorkspace;
-    const force = deleteConfirmForce;
-    if (!ws || !startWorkspaceAction(ws, "delete")) return;
+    const prompt = deletePrompt;
+    if (!prompt || !startWorkspaceAction(prompt.ws, "delete")) return;
+    const { ws } = prompt;
+    const force = prompt.kind === "force";
     closeDeleteWorkspaceDialog();
     onWorkspaceDeletePendingChange?.(ws.id, ws.fleet_host_key, true);
     runtime.runCommand(
@@ -1585,18 +1576,23 @@
         onFailure: (failure) => {
           const problem = failure instanceof ApiProblemError ? failure.problem : undefined;
           const noDialogOpen =
-            deleteConfirmWorkspace === null &&
+            deletePrompt === null &&
             bulkDeleteConfirm === null &&
             stopSessionsConfirm === null &&
             quickActionConfirm === null;
           // Offer retry prompts only when no other confirmation is open, so a
           // late refusal never replaces a dialog the user is answering.
           if (!force && problem?.code === ProblemCodes.worktreeDirty && noDialogOpen) {
-            openDeleteWorkspaceDialog(ws, true, deleteFailureMessage(failure));
+            deletePrompt = { kind: "force", ws, detail: deleteFailureMessage(failure) };
             return;
           }
           if (!force && !discardCommits && problem?.code === ProblemCodes.workspaceHasLocalCommits && noDialogOpen) {
-            openDeleteWorkspaceDialog(ws, false, deleteFailureMessage(failure), problemLocalCommitCount(problem) ?? 1);
+            deletePrompt = {
+              kind: "commits",
+              ws,
+              commitCount: problemLocalCommitCount(problem) ?? 1,
+              detail: deleteFailureMessage(failure),
+            };
             return;
           }
           showFlash(`${workspaceActionLabel(ws)}: ${deleteFailureMessage(failure)}`, { tone: "danger" });
@@ -2315,32 +2311,39 @@
 </Menu>
 
 <WorkspaceDeleteDialog
-  workspaceIds={deleteConfirmWorkspace && !isRemoteWorkspace(deleteConfirmWorkspace) ? [deleteConfirmWorkspace.id] : []}
-  serverCommitCount={deleteConfirmCommitCount}
-  open={deleteConfirmWorkspace !== null && hostVisible}
+  workspaceIds={deletePrompt && !isRemoteWorkspace(deletePrompt.ws) ? [deletePrompt.ws.id] : []}
+  serverCommitCount={deletePrompt?.kind === "commits" ? deletePrompt.commitCount : undefined}
+  open={deletePrompt !== null && hostVisible}
   title={
-    deleteConfirmForce
+    deletePrompt?.kind === "force"
       ? "Force delete workspace?"
-      : deleteConfirmWorkspace?.status === "deletion_failed"
+      : deletePrompt?.ws.status === "deletion_failed"
         ? "Retry workspace deletion?"
         : "Delete workspace?"
   }
   message={
-    deleteConfirmWorkspace
-      ? `Delete workspace "${workspaceActionLabel(deleteConfirmWorkspace)}"?${deleteConfirmForce && deleteConfirmDetail ? ` ${deleteConfirmDetail}` : ""}`
+    deletePrompt
+      ? `Delete workspace "${workspaceActionLabel(deletePrompt.ws)}"?${deletePrompt.kind === "force" && deletePrompt.detail ? ` ${deletePrompt.detail}` : ""}`
       : ""
   }
   hint={
-    deleteConfirmForce
-      ? deleteConfirmWorkspace && isRemoteWorkspace(deleteConfirmWorkspace)
+    deletePrompt?.kind === "force"
+      ? isRemoteWorkspace(deletePrompt.ws)
         ? "This discards uncommitted changes and any commits that exist only in this remote workspace, and removes the managed worktree and runtime sessions."
         : "This discards uncommitted changes and removes the managed worktree and runtime sessions."
-      : (deleteConfirmWorkspace?.error_message ?? "This removes its managed worktree and runtime sessions.")
+      : [
+          deletePrompt?.ws.error_message ?? "This removes its managed worktree and runtime sessions.",
+          deletePrompt && isRemoteWorkspace(deletePrompt.ws)
+            ? "Remote hosts running an older Forge may discard unpushed commits."
+            : undefined,
+        ]
+          .filter(Boolean)
+          .join(" ")
   }
   confirmLabel={
-    deleteConfirmForce
+    deletePrompt?.kind === "force"
       ? "Force delete workspace"
-      : deleteConfirmWorkspace?.status === "deletion_failed"
+      : deletePrompt?.ws.status === "deletion_failed"
         ? "Retry deletion"
         : "Delete workspace"
   }

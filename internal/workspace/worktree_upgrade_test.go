@@ -576,21 +576,37 @@ func TestDeleteRefusesNestedWorktreeCreatedAfterFinalDirtyCheck(t *testing.T) {
 // commit after final inspection must not delete the unrelated branch.
 func TestDeleteKeepsReusedBranchCreatedAfterFinalCheck(t *testing.T) {
 	t.Parallel()
-	require := require.New(t)
-	manager, ws, root := lateDeleteFixture(t)
+	for _, tt := range []struct {
+		name  string
+		force bool
+	}{
+		{name: "unforced", force: false},
+		{name: "forced", force: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			require := require.New(t)
+			manager, ws, root := lateDeleteFixture(t)
 
-	manager.beforeLockedWorktreeRemove = func() {
-		runWorkspaceTestGit(t, ws.WorktreePath, "branch", "-m", "kept")
-		runWorkspaceTestGit(t, root, "branch", "kenn-forge/issue-7", "kept")
+			manager.beforeLockedWorktreeRemove = func() {
+				runWorkspaceTestGit(t, ws.WorktreePath, "branch", "-m", "kept")
+				runWorkspaceTestGit(t, root, "branch", "kenn-forge/issue-7", "kept")
+			}
+
+			dirty, err := manager.Delete(t.Context(), ws.ID, tt.force, nil)
+
+			require.NoError(err)
+			require.NotEmpty(runWorkspaceTestGit(t, root, "branch", "--list", "kenn-forge/issue-7"))
+			require.NotEmpty(runWorkspaceTestGit(t, root, "branch", "--list", "kept"))
+			if tt.force {
+				require.Empty(dirty)
+				require.NoDirExists(ws.WorktreePath)
+				return
+			}
+			require.Len(dirty, 1)
+			require.DirExists(ws.WorktreePath)
+		})
 	}
-
-	dirty, err := manager.Delete(t.Context(), ws.ID, false, nil)
-
-	require.Error(err)
-	require.Empty(dirty)
-	require.NotEmpty(runWorkspaceTestGit(t, root, "branch", "--list", "kenn-forge/issue-7"))
-	require.NotEmpty(runWorkspaceTestGit(t, root, "branch", "--list", "kept"))
-	require.DirExists(ws.WorktreePath)
 }
 
 // Pruning a registration after its checkout disappeared during shutdown would

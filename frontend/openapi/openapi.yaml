@@ -6157,6 +6157,7 @@ components:
           type: integer
       required:
         - count
+        - checked_ids
       type: object
     LocalPreparationSeal:
       additionalProperties: false

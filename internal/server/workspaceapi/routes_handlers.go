@@ -143,7 +143,7 @@ type getWorkspaceLocalOnlyCommitsInput struct {
 
 type localOnlyCommitsResponse struct {
 	Count      int      `json:"count" doc:"Commits that deleting these workspaces would leave unreachable."`
-	CheckedIDs []string `json:"checked_ids,omitempty" doc:"Requested workspace IDs included in the count (excluding workspaces skipped as dirty)."`
+	CheckedIDs []string `json:"checked_ids" doc:"Requested workspace IDs included in the count (excluding workspaces skipped as dirty)."`
 }
 
 type retryWorkspaceInput struct {

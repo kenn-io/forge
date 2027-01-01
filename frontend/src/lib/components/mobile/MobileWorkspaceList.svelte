@@ -101,11 +101,11 @@
   let displayOptions = $state<WorkspaceListDisplayOptions>(loadWorkspaceListDisplayOptions());
   let viewOpen = $state(false);
   let actionsWorkspace = $state<WorkspaceListItem | null>(null);
-  let deleteWorkspace = $state<WorkspaceListItem | null>(null);
-  let deleteForce = $state(false);
-  let deleteCommitCount = $state<number | undefined>(undefined);
-  // Why the last delete was refused, which the force prompt repeats.
-  let deleteDetail = $state<string | null | undefined>(null);
+  type MobileDeletePrompt =
+    | { kind: "delete"; workspace: WorkspaceListItem; detail: string | null | undefined }
+    | { kind: "force"; workspace: WorkspaceListItem; detail: string | null | undefined }
+    | { kind: "commits"; workspace: WorkspaceListItem; commitCount: number; detail: string | null | undefined };
+  let deletePrompt = $state<MobileDeletePrompt | null>(null);
   // The action running in each busy row, so one row's work never blocks another's.
   let busyActions = $state.raw<ReadonlyMap<string, WorkspaceAction>>(new Map());
 
@@ -437,9 +437,11 @@
   // The confirmation closes as soon as the delete starts so other rows stay
   // usable; the row shows that it is deleting until the server answers.
   function confirmDelete(_event: MouseEvent, { discardCommits }: { discardCommits: boolean }): void {
-    const workspace = deleteWorkspace;
-    if (!workspace || rowBusy(workspace) || !workspaceOperationAvailable(workspace, "workspaceWrite")) return;
-    const force = deleteForce;
+    const prompt = deletePrompt;
+    if (!prompt || rowBusy(prompt.workspace) || !workspaceOperationAvailable(prompt.workspace, "workspaceWrite"))
+      return;
+    const { workspace } = prompt;
+    const force = prompt.kind === "force";
     claimRow(workspace, "delete");
     closeDeleteConfirmation();
     const hostKey = workspace.fleet_host_key;
@@ -462,23 +464,22 @@
           const problem = failure instanceof ApiProblemError ? failure.problem : undefined;
           // Offer retry prompts only when no other confirmation is open, so a
           // late refusal never swaps the workspace a pending confirmation names.
-          if (!force && problem?.code === ProblemCodes.worktreeDirty && deleteWorkspace === null) {
-            deleteWorkspace = workspace;
-            deleteForce = true;
-            deleteCommitCount = undefined;
-            deleteDetail = failureMessage(failure, "Delete failed.");
+          if (!force && problem?.code === ProblemCodes.worktreeDirty && deletePrompt === null) {
+            deletePrompt = { kind: "force", workspace, detail: failureMessage(failure, "Delete failed.") };
             return;
           }
           if (
             !force &&
             !discardCommits &&
             problem?.code === ProblemCodes.workspaceHasLocalCommits &&
-            deleteWorkspace === null
+            deletePrompt === null
           ) {
-            deleteWorkspace = workspace;
-            deleteForce = false;
-            deleteCommitCount = problemLocalCommitCount(problem) ?? 1;
-            deleteDetail = failureMessage(failure, "Delete failed.");
+            deletePrompt = {
+              kind: "commits",
+              workspace,
+              commitCount: problemLocalCommitCount(problem) ?? 1,
+              detail: failureMessage(failure, "Delete failed."),
+            };
             return;
           }
           showFlash(`${mobileWorkspaceDisplayName(workspace)}: ${failureMessage(failure, "Delete failed.")}`, {
@@ -529,17 +530,18 @@
   }
 
   function promptSheetDelete(force = false): void {
-    deleteWorkspace = actionsWorkspace;
-    deleteForce = force;
-    deleteCommitCount = undefined;
-    deleteDetail = actionsWorkspace?.error_message;
+    if (actionsWorkspace) {
+      deletePrompt = {
+        kind: force ? "force" : "delete",
+        workspace: actionsWorkspace,
+        detail: actionsWorkspace.error_message,
+      };
+    }
     actionsWorkspace = null;
   }
 
   function closeDeleteConfirmation(): void {
-    deleteWorkspace = null;
-    deleteForce = false;
-    deleteCommitCount = undefined;
+    deletePrompt = null;
   }
 
   $effect(() => {
@@ -920,32 +922,39 @@
 {/if}
 
 <WorkspaceDeleteDialog
-  workspaceIds={deleteWorkspace && !deleteWorkspace.fleet_host_key ? [deleteWorkspace.id] : []}
-  serverCommitCount={deleteCommitCount}
-  open={deleteWorkspace !== null}
+  workspaceIds={deletePrompt && !deletePrompt.workspace.fleet_host_key ? [deletePrompt.workspace.id] : []}
+  serverCommitCount={deletePrompt?.kind === "commits" ? deletePrompt.commitCount : undefined}
+  open={deletePrompt !== null}
   title={
-    deleteForce
+    deletePrompt?.kind === "force"
       ? "Force delete workspace?"
-      : deleteWorkspace?.status === "deletion_failed"
+      : deletePrompt?.workspace.status === "deletion_failed"
         ? "Retry workspace deletion?"
         : "Delete workspace?"
   }
   message={
-    deleteWorkspace
-      ? `Delete workspace "${mobileWorkspaceDisplayName(deleteWorkspace)}"?${deleteForce && deleteDetail ? ` ${deleteDetail}` : ""}`
+    deletePrompt
+      ? `Delete workspace "${mobileWorkspaceDisplayName(deletePrompt.workspace)}"?${deletePrompt.kind === "force" && deletePrompt.detail ? ` ${deletePrompt.detail}` : ""}`
       : ""
   }
   hint={
-    deleteForce
-      ? deleteWorkspace?.fleet_host_key
+    deletePrompt?.kind === "force"
+      ? deletePrompt.workspace.fleet_host_key
         ? "This discards uncommitted changes and any commits that exist only in this remote workspace, and removes the managed worktree and runtime sessions."
         : "This discards uncommitted changes and removes the managed worktree and runtime sessions."
-      : (deleteWorkspace?.error_message ?? "This removes its managed worktree and runtime sessions.")
+      : [
+          deletePrompt?.workspace.error_message ?? "This removes its managed worktree and runtime sessions.",
+          deletePrompt?.workspace.fleet_host_key
+            ? "Remote hosts running an older Forge may discard unpushed commits."
+            : undefined,
+        ]
+          .filter(Boolean)
+          .join(" ")
   }
   confirmLabel={
-    deleteForce
+    deletePrompt?.kind === "force"
       ? "Force delete workspace"
-      : deleteWorkspace?.status === "deletion_failed"
+      : deletePrompt?.workspace.status === "deletion_failed"
         ? "Retry deletion"
         : "Delete workspace"
   }

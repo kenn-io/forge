@@ -3773,7 +3773,7 @@ func (m *Manager) DeleteWithOptions(
 			return nil, err
 		}
 	}
-	if err := m.cleanupWorkspaceArtifactsForDeleteWithOptions(ctx, ws, before, !force && opts.KeepCommits, checkLocalCommits); err != nil {
+	if err := m.cleanupWorkspaceArtifactsForDelete(ctx, ws, before, !force && opts.KeepCommits, checkLocalCommits); err != nil {
 		if late, ok := errors.AsType[*dirtyWorktreeError](err); ok {
 			return late.files, nil
 		}
@@ -4076,12 +4076,6 @@ func (m *Manager) markRetryStarted(
 // cleanupWorkspaceArtifactsForDelete takes the removedRefs read before the
 // delete stopped anything. A nil before forces the removal.
 func (m *Manager) cleanupWorkspaceArtifactsForDelete(
-	ctx context.Context, ws *Workspace, before map[string]string, keepCommits bool,
-) error {
-	return m.cleanupWorkspaceArtifactsForDeleteWithOptions(ctx, ws, before, keepCommits, false)
-}
-
-func (m *Manager) cleanupWorkspaceArtifactsForDeleteWithOptions(
 	ctx context.Context, ws *Workspace, before map[string]string, keepCommits, checkLocalCommits bool,
 ) error {
 	if err := m.cleanupTmuxSession(ctx, ws); err != nil {
@@ -4229,12 +4223,22 @@ func (m *Manager) cleanupWorkspaceArtifactsForDeleteLocked(
 			Path: ws.WorktreePath, Force: true, Authority: worktree.ExactRegisteredPath,
 			Branches: branches, Nested: inside, Conditions: conditions,
 		})
+		if condition, ok := errors.AsType[*worktree.ConditionError](err); ok &&
+			condition.Reason == worktree.ReasonBranchChanged && before == nil {
+			// On a forced delete whose checked-out branch changed at the last
+			// moment, keep the unrelated branch and still remove the checkout.
+			result, err = scope.Remove(ctx, worktree.RemovalRequest{
+				Path: ws.WorktreePath, Force: true, Authority: worktree.ExactRegisteredPath,
+				Nested: inside,
+			})
+		}
 		if condition, ok := errors.AsType[*worktree.ConditionError](err); ok {
 			if condition.Reason == worktree.ReasonLocked {
 				unlock := shellquote.Join("git", "worktree", "unlock", ws.WorktreePath)
 				return fmt.Errorf("git has locked the worktree at %s; run `%s` and delete again: %w", ws.WorktreePath, unlock, err)
 			}
 			if before != nil && (condition.Reason == worktree.ReasonNestedWorktree ||
+				condition.Reason == worktree.ReasonBranchChanged ||
 				condition.Reason == worktree.ReasonDirty ||
 				condition.Reason == worktree.ReasonHeadChanged ||
 				condition.Reason == worktree.ReasonHiddenChanges) {

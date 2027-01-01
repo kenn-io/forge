@@ -74460,7 +74460,7 @@ type LocalOnlyCommitsResponse struct {
 	Schema *string `json:"$schema,omitempty"`
 
 	// CheckedIds Requested workspace IDs included in the count (excluding workspaces skipped as dirty).
-	CheckedIds []string `json:"checked_ids,omitempty"`
+	CheckedIds []string `json:"checked_ids"`
 
 	// Count Commits that deleting these workspaces would leave unreachable.
 	Count int64 `json:"count"`

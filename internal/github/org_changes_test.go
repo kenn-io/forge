@@ -685,6 +685,10 @@ func TestOrgChangesArchiveOnly(t *testing.T) {
 		h.rateTrackers = map[string]*RateTracker{"github.com": NewRateTracker(s.db, "github.com", "host", "core")}
 	})
 	id := repos[0].RepoID
+	// The initial identity read omitted privacy. The batch reports it
+	// without needing another listing or another read of the open issue.
+	_, err := s.db.WriteDB().ExecContext(ctx, "UPDATE forge_repos SET is_private=NULL WHERE id=?", id)
+	require.NoError(t, err)
 	stored, err := NormalizeIssue(id, buildOpenIssue(1, now))
 	require.NoError(t, err)
 	_, err = s.db.UpsertIssue(ctx, stored)
@@ -702,6 +706,9 @@ func TestOrgChangesArchiveOnly(t *testing.T) {
 	require.Positive(t, checks.Load())
 	require.EqualValues(t, 2, lists.Load())
 	require.EqualValues(t, 2, reads.Load())
+	row, err = s.db.GetRepoByID(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, new(false), row.Private)
 	closed.Store(true)
 	s.interval = 6 * time.Hour
 	s.SetClock(func() time.Time { return now.Add(13 * time.Hour) })

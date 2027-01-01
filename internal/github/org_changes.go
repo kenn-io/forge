@@ -412,7 +412,7 @@ func (r repoCheckAnswer) differs(row db.RepoCheck, c orgCandidate, interval time
 		return true
 	}
 	if r.Archived {
-		return c.row.Private == nil // Archives have no daily read to fill in missing privacy.
+		return c.row.Private == nil && r.Visibility == ""
 	}
 	// A backport or prerelease can appear without moving the latest release.
 	since := cmp.Or(c.lastRead(), c.row.CreatedAt).Add(-interval)
@@ -454,21 +454,21 @@ func (s *Syncer) checkRepoBatch(ctx context.Context, g *GraphQLFetcher, batch []
 		alias := "r" + strconv.FormatInt(row.ID, 10)
 		var repo repoCheckAnswer
 		switch {
-		case err != nil || unknown[alias]:
+		case err != nil || unknown[alias], !missing[alias] && json.Unmarshal(result.Data[alias], &repo, json.MatchCaseInsensitiveNames(true)) != nil:
 			failed = append(failed, row.ID)
-		case missing[alias]:
-			changed = append(changed, row.ID)
-		case json.Unmarshal(result.Data[alias], &repo, json.MatchCaseInsensitiveNames(true)) != nil:
-			failed = append(failed, row.ID)
-		case repo.differs(row, refs[row.ID], s.interval):
+		case missing[alias] || repo.differs(row, refs[row.ID], s.interval):
 			changed = append(changed, row.ID)
 		default:
-			if !repo.Archived && row.LatestRelease == nil && repo.Release.TagName != "" {
-				if err := s.db.SeedRepoRelease(ctx, row.ID, repoReleaseFromPlatform(repo.Release)); err != nil {
-					slog.Warn("save listed release", "repo", repo.Name, "err", err)
-					failed = append(failed, row.ID)
-					continue
-				}
+			var saveErr error
+			if repo.Archived && refs[row.ID].row.Private == nil {
+				saveErr = s.db.UpdateRepoProviderObservation(ctx, row.ID, db.RepoProviderMetadata{Private: new(repo.Visibility == githubv4.RepositoryVisibilityPrivate)}, nil, nil)
+			} else if !repo.Archived && row.LatestRelease == nil && repo.Release.TagName != "" {
+				saveErr = s.db.SeedRepoRelease(ctx, row.ID, repoReleaseFromPlatform(repo.Release))
+			}
+			if saveErr != nil {
+				slog.Warn("save listed repository", "repo", repo.Name, "err", saveErr)
+				failed = append(failed, row.ID)
+				continue
 			}
 			checked = append(checked, row.ID)
 		}

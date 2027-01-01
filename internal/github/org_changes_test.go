@@ -203,6 +203,19 @@ func TestOrgChangesDaily(t *testing.T) {
 	}
 }
 
+func TestOrgChangesDailyWithSmallBudget(t *testing.T) {
+	server := orgServer(t, func(orgRequest) string { return "" })
+	s := orgTestRepos(t, 101, server.URL, &mockClient{})
+	s.interval = 30 * time.Minute
+	_, err := s.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_repos SET last_sync_started_at=?", time.Now().Add(-25*time.Hour))
+	require.NoError(t, err)
+	budget := NewSyncBudgetWithEssentialReserve(50)
+	budget.setPaceLead(s.interval)
+	budget.now = func() time.Time { return budget.windowStart.Add(s.interval) }
+	s.updateHosts(func(h *providerHostState) { h.budgets = map[string]*SyncBudget{"github.com": budget} })
+	require.Equal(t, []string{"repo000"}, orgRun(t, s))
+}
+
 func TestOrgChangesRefreshAfterMatchingCheck(t *testing.T) {
 	ctx := t.Context()
 	server := orgServer(t, func(req orgRequest) string {

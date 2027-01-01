@@ -178,12 +178,12 @@ func (b *SyncBudget) setPaceLead(d time.Duration) {
 	b.paceLead = min(max(d, minOptionalPaceLead), maxOptionalPaceLead)
 }
 
-// Reserve one interval for incoming changes and allow half an interval at reset.
+// Allow one interval at reset, then stay one interval behind to leave room for changes.
 func (b *SyncBudget) spare() int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.rollLocked()
-	elapsed := max(b.now().UTC().Sub(b.windowStart)-b.paceLead, b.paceLead/2)
+	elapsed := max(b.now().UTC().Sub(b.windowStart)-b.paceLead, b.paceLead)
 	return max(0, int(float64(b.optionalLimitLocked())*elapsed.Hours())-b.spent)
 }
 

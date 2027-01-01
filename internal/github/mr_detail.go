@@ -454,15 +454,45 @@ func (s *Syncer) fetchProviderMRDetail(
 
 	// Commit liveness reads the head's ancestry from the clone, first in the
 	// parent snapshot when it closes the MR and then in the extras below.
+	// Open MRs also need head and base in the clone so diff SHAs can be
+	// recorded right after the detail payload supplies BaseSHA (GitLab list
+	// payloads omit diff_refs). For open GitLab MRs with a base SHA, avoid
+	// triggering a full repo fetch for a fork head that lives only under
+	// refs/merge-requests/<N>/head; syncProviderMRDiff fetches the targeted ref.
 	livenessHead := livenessHeadForRound(normalized, existing)
-	if s.clones != nil && livenessHead != "" {
-		if cloneErr := s.ensureCloneHasCommits(
-			ctx, repo, livenessHead,
-		); cloneErr != nil && !isReportedGitAccessFailure(cloneErr) {
-			slog.Warn("detail drain: bare clone failed",
-				"repo", repo.Owner+"/"+repo.Name,
-				"err", cloneErr,
-			)
+	cloneReady := false
+	if s.clones != nil {
+		var shas []string
+		if repoPlatform(repo) == platform.KindGitLab &&
+			normalized.State == db.MergeRequestStateOpen &&
+			normalized.PlatformBaseSHA != "" {
+			shas = append(shas, normalized.PlatformBaseSHA)
+		} else {
+			if livenessHead != "" {
+				shas = append(shas, livenessHead)
+			}
+			if normalized.State == db.MergeRequestStateOpen {
+				if normalized.PlatformHeadSHA != "" && normalized.PlatformHeadSHA != livenessHead {
+					shas = append(shas, normalized.PlatformHeadSHA)
+				}
+				if normalized.PlatformBaseSHA != "" {
+					shas = append(shas, normalized.PlatformBaseSHA)
+				}
+			}
+		}
+		if len(shas) > 0 {
+			if cloneErr := s.ensureCloneHasCommits(
+				ctx, repo, shas...,
+			); cloneErr != nil {
+				if !isReportedGitAccessFailure(cloneErr) {
+					slog.Warn("detail drain: bare clone failed",
+						"repo", repo.Owner+"/"+repo.Name,
+						"err", cloneErr,
+					)
+				}
+			} else {
+				cloneReady = true
+			}
 		}
 	}
 	mrID, revision, accepted, err := s.CommitMergeRequestParentSnapshot(
@@ -475,6 +505,22 @@ func (s *Syncer) fetchProviderMRDetail(
 	}
 	if !accepted {
 		return calls, nil
+	}
+
+	if cloneReady && !s.diffSnapshotCurrent(ctx, repo, existing, normalized) {
+		ensureDiffClone := repoPlatform(repo) == platform.KindGitLab
+		if diffErr := s.syncProviderMRDiff(
+			ctx, repo, repoID, mrID, revision, number,
+			normalized, ensureDiffClone,
+		); diffErr != nil {
+			if errors.Is(diffErr, errParentSnapshotAdvanced) {
+				return calls, nil
+			}
+			logSyncFailure(ctx, slog.LevelWarn, "detail drain: provider diff snapshot failed", diffErr,
+				"repo", repo.Owner+"/"+repo.Name,
+				"number", number,
+			)
+		}
 	}
 
 	detailCalls, pending, err := s.syncProviderMRDetailExtras(

@@ -4744,6 +4744,7 @@
                       activityViewMode={detailActivityView.getMode()}
                       timelineOrder={detailActivityView.getOrder()}
                       initialEntryLimit={settings.getDetailSettings().initial_timeline_entry_limit}
+                      mountInStages={!pullDetailScrollPositions[pullDetailScrollKey()]}
                       itemIdentity={`${provider}:${platformHost ?? ""}:${repoPath}:${number}`}
                       onEditComment={
                         capabilities.comment_mutation && !stalePR && !editCommentGate.unavailable

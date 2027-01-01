@@ -50,6 +50,36 @@ export function reviewThreadProviderOutdated(thread: { metadata_json?: string | 
   }
 }
 
+/**
+ * Explains why a review suggestion cannot be applied or batched against the
+ * current pull request head, or returns null when it is eligible.
+ */
+export function reviewSuggestionDisabledReason(
+  thread: ReviewThread,
+  context: Pick<ReviewThreadContext, "outdated">,
+  currentHeadSHA: string,
+): string | null {
+  if (thread.line_type.toLowerCase() === "file") {
+    return "Suggestions on file comments cannot be applied";
+  }
+  if (
+    thread.side.toLowerCase() === "left" ||
+    (thread.start_line != null && thread.start_side?.toLowerCase() === "left")
+  ) {
+    return "Suggestions on removed lines cannot be applied";
+  }
+  const reviewedHeadSHA = thread.diff_head_sha ?? "";
+  if (reviewedHeadSHA === "") return "The suggestion is missing a reviewed head commit";
+  if (currentHeadSHA === "") return "The current pull request head is not known yet";
+  if (reviewedHeadSHA !== currentHeadSHA) {
+    return "The suggestion was reviewed on an older head commit";
+  }
+  if (reviewThreadProviderOutdated(thread) || context.outdated) {
+    return "The original diff context is not available";
+  }
+  return null;
+}
+
 export function reviewThreadProviderHiddenState(thread: {
   metadata_json?: string | undefined;
 }): ReviewThreadProviderHiddenState | null {

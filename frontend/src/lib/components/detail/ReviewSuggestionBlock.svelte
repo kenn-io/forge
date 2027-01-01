@@ -2,7 +2,11 @@
   import { Card } from "@kenn-io/kit-ui";
   import CheckIcon from "@lucide/svelte/icons/check";
   import PlusIcon from "@lucide/svelte/icons/plus";
-  import type { ReviewThread, ReviewThreadContext } from "../diff/review-thread-context.js";
+  import {
+    reviewSuggestionDisabledReason,
+    type ReviewThread,
+    type ReviewThreadContext,
+  } from "../diff/review-thread-context.js";
   import PierreFileDiff from "../diff/PierreFileDiff.svelte";
   import { buildSuggestionDiffFile } from "../../utils/markdown-suggestions.js";
 
@@ -33,33 +37,12 @@
   }: Props = $props();
 
   const file = $derived(buildSuggestionDiffFile(thread, context, replacement));
-  const reviewedHeadSHA = $derived(thread.diff_head_sha ?? "");
   const showActions = $derived(onCommit !== undefined || onToggleBatch !== undefined);
-  const onFileComment = $derived(thread.line_type.toLowerCase() === "file");
-  const onRemovedLines = $derived(
-    thread.side.toLowerCase() === "left" || (thread.start_line != null && thread.start_side?.toLowerCase() === "left"),
+  const eligibilityDisabledReason = $derived(reviewSuggestionDisabledReason(thread, context, currentHeadSHA));
+  const canApply = $derived(eligibilityDisabledReason === null && onCommit !== undefined);
+  const disabledReason = $derived(
+    eligibilityDisabledReason ?? (onCommit === undefined ? "Suggestion application is unavailable" : ""),
   );
-  const canApply = $derived(
-    !context.outdated &&
-      !onFileComment &&
-      !onRemovedLines &&
-      reviewedHeadSHA !== "" &&
-      currentHeadSHA !== "" &&
-      reviewedHeadSHA === currentHeadSHA &&
-      onCommit !== undefined,
-  );
-  const disabledReason = $derived.by(() => {
-    if (onFileComment) return "Suggestions on file comments cannot be applied";
-    if (onRemovedLines) return "Suggestions on removed lines cannot be applied";
-    if (reviewedHeadSHA === "") return "The suggestion is missing a reviewed head commit";
-    if (currentHeadSHA === "") return "The current pull request head is not known yet";
-    if (reviewedHeadSHA !== currentHeadSHA) {
-      return "The suggestion was reviewed on an older head commit";
-    }
-    if (context.outdated) return "The original diff context is not available";
-    if (onCommit === undefined) return "Suggestion application is unavailable";
-    return "";
-  });
 </script>
 
 <Card level="default" padding="none" class="review-suggestion">

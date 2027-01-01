@@ -73,9 +73,9 @@
   import DiffReviewThreadSnippet from "../diff/DiffReviewThreadSnippet.svelte";
   import ReviewSuggestionBlock from "./ReviewSuggestionBlock.svelte";
   import {
+    reviewSuggestionDisabledReason,
     reviewThreadContext,
     reviewThreadLineLabel,
-    reviewThreadProviderOutdated,
     type ReviewThread,
   } from "../diff/review-thread-context.js";
   import { authorName } from "../../utils/author-name.js";
@@ -1199,12 +1199,7 @@
     return map;
   });
   function isLiveSuggestionEligible(thread: ReviewThread): boolean {
-    if (currentHeadSHA === "" || (thread.diff_head_sha ?? "") !== currentHeadSHA) return false;
-    if (thread.line_type.toLowerCase() === "file") return false;
-    if (thread.side.toLowerCase() === "left") return false;
-    if (thread.start_line != null && thread.start_side?.toLowerCase() === "left") return false;
-    if (reviewThreadProviderOutdated(thread)) return false;
-    return !reviewThreadContext(suggestionDiff, thread).outdated;
+    return reviewSuggestionDisabledReason(thread, reviewThreadContext(suggestionDiff, thread), currentHeadSHA) === null;
   }
   // Suggestions batched before the PR head moved (or while it is unknown)
   // or whose thread became outdated on a same-head refresh must not reach

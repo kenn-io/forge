@@ -1053,6 +1053,161 @@ func TestApplyReviewSuggestionsMapsMissingThreadNotFoundToThreadConflict(t *test
 	assert.Zero(commitCalls)
 }
 
+func TestApplyReviewSuggestionsLiveThreadMatchAndChangedRange(t *testing.T) {
+	t.Run("proceeds to commit when live thread matches requested range", func(t *testing.T) {
+		assert := assert.New(t)
+		require := require.New(t)
+		var threadCheckCalls int
+		var contentCalls int
+		var commitCalls int
+		var checkedIDs []any
+		content := base64.StdEncoding.EncodeToString([]byte("one\ntwo\nthree\nfour\n"))
+
+		mux := http.NewServeMux()
+		mux.HandleFunc("/api/v3/repos/acme/widget/pulls/7", func(w http.ResponseWriter, _ *http.Request) {
+			writeReviewSuggestionPullResponse(w, "open", "acme/widget")
+		})
+		mux.HandleFunc("/api/v3/repos/acme/widget", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":1,"full_name":"acme/widget"}`))
+		})
+		mux.HandleFunc("/api/v3/repos/acme/widget/contents/src/main.go", func(w http.ResponseWriter, _ *http.Request) {
+			contentCalls++
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"type":"file","encoding":"base64","content":"` + content + `","path":"src/main.go","sha":"file-sha"}`))
+		})
+		mux.HandleFunc("/graphql", func(w http.ResponseWriter, r *http.Request) {
+			var req graphQLRequest
+			if !assert.NoError(json.NewDecoder(r.Body).Decode(&req)) {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			if strings.Contains(req.Query, "createCommitOnBranch") {
+				commitCalls++
+				_, _ = w.Write([]byte(`{"data":{"createCommitOnBranch":{"commit":{"oid":"commit-sha","url":"https://github.com/acme/widget/commit/commit-sha"}}}}`))
+				return
+			}
+			threadCheckCalls++
+			if ids, ok := req.Variables["ids"].([]any); ok {
+				checkedIDs = ids
+			}
+			_, _ = w.Write([]byte(`{"data":{"nodes":[{"id":"PRRT_live","isOutdated":false,"path":"src/main.go","line":3,"startLine":2,"diffSide":"RIGHT","startDiffSide":"RIGHT"}]}}`))
+		})
+		srv := httptest.NewServer(mux)
+		defer srv.Close()
+
+		ghClient, err := newEnterpriseGHClient(srv.Client(), srv.URL+"/api/v3/", srv.URL+"/api/uploads/")
+		require.NoError(err)
+		client := &Client{
+			now: time.Now, graphQLContext: func(ctx context.Context) context.Context { return ctx },
+			gh:              ghClient,
+			ghWrite:         ghClient,
+			httpWriteClient: srv.Client(),
+			graphQLEndpoint: srv.URL + "/graphql",
+		}
+
+		startLine := 2
+		result, err := client.ApplyReviewSuggestions(t.Context(), "acme", "widget", 7, platform.ApplyReviewSuggestionsInput{
+			HeadBranch:       "feature/suggestion",
+			HeadRepoCloneURL: "https://github.com/acme/widget.git",
+			ExpectedHeadSHA:  "head-sha",
+			Suggestions: []platform.ReviewSuggestion{{
+				ProviderThreadID: "PRRT_live",
+				Range: platform.DiffReviewLineRange{
+					Path:      "src/main.go",
+					Side:      "right",
+					StartSide: "right",
+					StartLine: &startLine,
+					Line:      3,
+				},
+				Replacement: "TWO\nTHREE",
+			}},
+		})
+
+		require.NoError(err)
+		require.NotNil(result)
+		assert.Equal("commit-sha", result.CommitSHA)
+		assert.Equal(1, threadCheckCalls)
+		assert.Equal([]any{"PRRT_live"}, checkedIDs)
+		assert.Equal(1, contentCalls)
+		assert.Equal(1, commitCalls)
+	})
+
+	t.Run("rejects before reading content when live thread line range changed", func(t *testing.T) {
+		assert := assert.New(t)
+		require := require.New(t)
+		var contentCalls int
+		var commitCalls int
+
+		mux := http.NewServeMux()
+		mux.HandleFunc("/api/v3/repos/acme/widget/pulls/7", func(w http.ResponseWriter, _ *http.Request) {
+			writeReviewSuggestionPullResponse(w, "open", "acme/widget")
+		})
+		mux.HandleFunc("/api/v3/repos/acme/widget", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":1,"full_name":"acme/widget"}`))
+		})
+		mux.HandleFunc("/api/v3/repos/acme/widget/contents/src/main.go", func(w http.ResponseWriter, _ *http.Request) {
+			contentCalls++
+			http.Error(w, "content should not be read for shifted thread", http.StatusInternalServerError)
+		})
+		mux.HandleFunc("/graphql", func(w http.ResponseWriter, r *http.Request) {
+			var req graphQLRequest
+			if !assert.NoError(json.NewDecoder(r.Body).Decode(&req)) {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			if strings.Contains(req.Query, "createCommitOnBranch") {
+				commitCalls++
+				http.Error(w, "commit should not run for shifted thread", http.StatusInternalServerError)
+				return
+			}
+			_, _ = w.Write([]byte(`{"data":{"nodes":[{"id":"PRRT_shifted","isOutdated":false,"path":"src/main.go","line":5,"startLine":4,"diffSide":"RIGHT","startDiffSide":"RIGHT"}]}}`))
+		})
+		srv := httptest.NewServer(mux)
+		defer srv.Close()
+
+		ghClient, err := newEnterpriseGHClient(srv.Client(), srv.URL+"/api/v3/", srv.URL+"/api/uploads/")
+		require.NoError(err)
+		client := &Client{
+			now: time.Now, graphQLContext: func(ctx context.Context) context.Context { return ctx },
+			gh:              ghClient,
+			ghWrite:         ghClient,
+			httpWriteClient: srv.Client(),
+			graphQLEndpoint: srv.URL + "/graphql",
+		}
+
+		startLine := 2
+		_, err = client.ApplyReviewSuggestions(t.Context(), "acme", "widget", 7, platform.ApplyReviewSuggestionsInput{
+			HeadBranch:       "feature/suggestion",
+			HeadRepoCloneURL: "https://github.com/acme/widget.git",
+			ExpectedHeadSHA:  "head-sha",
+			Suggestions: []platform.ReviewSuggestion{{
+				ProviderThreadID: "PRRT_shifted",
+				Range: platform.DiffReviewLineRange{
+					Path:      "src/main.go",
+					Side:      "right",
+					StartSide: "right",
+					StartLine: &startLine,
+					Line:      3,
+				},
+				Replacement: "TWO\nTHREE",
+			}},
+		})
+
+		require.Error(err)
+		var platformErr *platform.Error
+		require.ErrorAs(err, &platformErr)
+		assert.Equal(platform.ErrCodeConflict, platformErr.Code)
+		assert.Equal("conflict", platformErr.Details["reason"])
+		assert.Contains(platformErr.Hint, "diff lines changed")
+		assert.Zero(contentCalls)
+		assert.Zero(commitCalls)
+	})
+}
+
 func writeReviewSuggestionPullResponse(w http.ResponseWriter, state string, headFullName string) {
 	writeReviewSuggestionPullResponseWithHead(w, state, headFullName, "feature/suggestion", "head-sha")
 }

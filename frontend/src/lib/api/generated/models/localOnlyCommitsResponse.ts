@@ -5,6 +5,8 @@
 export interface LocalOnlyCommitsResponse {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
+  /** Requested workspace IDs included in the count (excluding workspaces skipped as dirty). */
+  checked_ids?: string[];
   /** Commits that deleting these workspaces would leave unreachable. */
   count: number;
 }

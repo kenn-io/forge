@@ -43,7 +43,7 @@
   import ArrowDownIcon from "@lucide/svelte/icons/arrow-down";
   import { apiErrorMessage } from "../../api/runtime.js";
   import { ApiProblemError } from "../../api/effect-errors.js";
-  import { ProblemCodes, problemConflictReason } from "../../api/problems.js";
+  import { ProblemCodes, problemConflictReason, problemLocalCommitCount } from "../../api/problems.js";
   import { executeGeneratedApiRequest, executeOpaqueGeneratedApiRequest } from "../../api/generated-api.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { getCachedGitHubTeamMembers, syncSearchTeamMembers } from "../../stores/github-team-members.svelte.js";
@@ -219,6 +219,7 @@
   let selectionAnchorKey = $state<string | null>(null);
   let deleteConfirmWorkspace = $state<Workspace | null>(null);
   let deleteConfirmForce = $state(false);
+  let deleteConfirmCommitCount = $state<number | undefined>(undefined);
   // Why the last delete was refused, which the force prompt repeats.
   let deleteConfirmDetail = $state<string | null | undefined>(null);
   let bulkDeleteConfirm = $state.raw<Workspace[] | null>(null);
@@ -1476,9 +1477,15 @@
     );
   }
 
-  function openDeleteWorkspaceDialog(ws: Workspace, force = false, detail = ws.error_message): void {
+  function openDeleteWorkspaceDialog(
+    ws: Workspace,
+    force = false,
+    detail = ws.error_message,
+    commitCount?: number,
+  ): void {
     deleteConfirmWorkspace = ws;
     deleteConfirmForce = force;
+    deleteConfirmCommitCount = commitCount;
     deleteConfirmDetail = detail;
     closeContextMenu();
   }
@@ -1486,10 +1493,17 @@
   function closeDeleteWorkspaceDialog(): void {
     deleteConfirmWorkspace = null;
     deleteConfirmForce = false;
+    deleteConfirmCommitCount = undefined;
   }
 
   function deleteFailureMessage(failure: unknown): string {
     const problem = failure instanceof ApiProblemError ? failure.problem : undefined;
+    if (problem?.code === ProblemCodes.workspaceHasLocalCommits) {
+      const count = problemLocalCommitCount(problem);
+      if (count !== undefined) {
+        return count === 1 ? "has 1 commit that exists only here" : `has ${count} commits that exist only here`;
+      }
+    }
     const fallback =
       problem?.status === 409 ? "Workspace has uncommitted changes. Open it to force delete." : "Delete failed.";
     return failureMessage(failure, fallback);
@@ -1497,24 +1511,21 @@
 
   // Deletes one workspace and evicts it from this list. Callers mark the
   // workspace pending and claim its row before running this.
-  function deleteWorkspaceFromList(ws: Workspace, force: boolean) {
+  function deleteWorkspaceFromList(ws: Workspace, force: boolean, discardCommits = false) {
     const hostKey = ws.fleet_host_key;
+    const params = force ? { force: true } : discardCommits ? { discard_commits: true } : undefined;
     const command = hostKey
       ? executeOpaqueGeneratedApiRequest<unknown>("delete remote workspace", (generatedClient, signal) =>
           hostKey.startsWith("devbox:")
             ? generatedClient.DevboxesService.deleteDevboxWorkspace(
                 { connectionId: hostKey.slice(7), id: ws.id },
-                force ? { force: true } : undefined,
+                params,
                 { signal },
               )
-            : generatedClient.FleetService.deleteFleetWorkspace(
-                { hostKey, id: ws.id },
-                force ? { force: true } : undefined,
-                { signal },
-              ),
+            : generatedClient.FleetService.deleteFleetWorkspace({ hostKey, id: ws.id }, params, { signal }),
         ).pipe(Effect.asVoid)
       : executeGeneratedApiRequest("delete workspace", (generatedClient, signal) =>
-          generatedClient.WorkspacesService.deleteWorkspace({ id: ws.id }, force ? { force: true } : undefined, {
+          generatedClient.WorkspacesService.deleteWorkspace({ id: ws.id }, params, {
             signal,
           }),
         ).pipe(Effect.asVoid);
@@ -1553,14 +1564,14 @@
 
   // The dialog closes as soon as the delete starts so other rows stay
   // usable; the row keeps its busy state until the server answers.
-  function confirmDeleteWorkspaceFromList(): void {
+  function confirmDeleteWorkspaceFromList(discardCommits = false): void {
     const ws = deleteConfirmWorkspace;
     const force = deleteConfirmForce;
     if (!ws || !startWorkspaceAction(ws, "delete")) return;
     closeDeleteWorkspaceDialog();
     onWorkspaceDeletePendingChange?.(ws.id, ws.fleet_host_key, true);
     runtime.runCommand(
-      deleteWorkspaceFromList(ws, force).pipe(
+      deleteWorkspaceFromList(ws, force, discardCommits).pipe(
         Effect.tap(() =>
           Effect.sync(() => {
             requestApplicationWorkspaceRefresh();
@@ -1573,17 +1584,19 @@
         safeContext: { workspaceId: ws.id, remote: Boolean(ws.fleet_host_key) },
         onFailure: (failure) => {
           const problem = failure instanceof ApiProblemError ? failure.problem : undefined;
-          // Offer force only when no other confirmation is open, so a late
-          // refusal never replaces a dialog the user is answering.
-          if (
-            !force &&
-            problem?.code === ProblemCodes.worktreeDirty &&
+          const noDialogOpen =
             deleteConfirmWorkspace === null &&
             bulkDeleteConfirm === null &&
             stopSessionsConfirm === null &&
-            quickActionConfirm === null
-          ) {
+            quickActionConfirm === null;
+          // Offer retry prompts only when no other confirmation is open, so a
+          // late refusal never replaces a dialog the user is answering.
+          if (!force && problem?.code === ProblemCodes.worktreeDirty && noDialogOpen) {
             openDeleteWorkspaceDialog(ws, true, deleteFailureMessage(failure));
+            return;
+          }
+          if (!force && !discardCommits && problem?.code === ProblemCodes.workspaceHasLocalCommits && noDialogOpen) {
+            openDeleteWorkspaceDialog(ws, false, deleteFailureMessage(failure), problemLocalCommitCount(problem) ?? 1);
             return;
           }
           showFlash(`${workspaceActionLabel(ws)}: ${deleteFailureMessage(failure)}`, { tone: "danger" });
@@ -1604,9 +1617,10 @@
   // Deletes without force, so the server keeps any workspace with
   // uncommitted changes; those are reported rather than discarded. The
   // dialog closes at once and each row disappears as its delete finishes.
-  function confirmBulkDelete(): void {
+  function confirmBulkDelete(discardCommits = false, discardCommitIds?: readonly string[]): void {
     const targets = (bulkDeleteConfirm ?? []).filter(workspaceDeletable);
     if (targets.length === 0) return;
+    const allowedDiscardIds = discardCommitIds ? new Set(discardCommitIds) : null;
     bulkDeleteConfirm = null;
     clearMultiSelection();
     claimWorkspaceActions(targets, "delete");
@@ -1614,7 +1628,14 @@
     runtime.runCommand(
       Effect.forEach(
         targets,
-        (ws) => Effect.result(deleteWorkspaceFromList(ws, false)).pipe(Effect.map((result) => ({ ws, result }))),
+        (ws) =>
+          Effect.result(
+            deleteWorkspaceFromList(
+              ws,
+              false,
+              discardCommits && !isRemoteWorkspace(ws) && (allowedDiscardIds === null || allowedDiscardIds.has(ws.id)),
+            ),
+          ).pipe(Effect.map((result) => ({ ws, result }))),
         { concurrency: 4 },
       ).pipe(
         Effect.flatMap((outcomes) =>
@@ -2295,6 +2316,7 @@
 
 <WorkspaceDeleteDialog
   workspaceIds={deleteConfirmWorkspace && !isRemoteWorkspace(deleteConfirmWorkspace) ? [deleteConfirmWorkspace.id] : []}
+  serverCommitCount={deleteConfirmCommitCount}
   open={deleteConfirmWorkspace !== null && hostVisible}
   title={
     deleteConfirmForce
@@ -2310,7 +2332,9 @@
   }
   hint={
     deleteConfirmForce
-      ? "This discards uncommitted changes and removes the managed worktree and runtime sessions."
+      ? deleteConfirmWorkspace && isRemoteWorkspace(deleteConfirmWorkspace)
+        ? "This discards uncommitted changes and any commits that exist only in this remote workspace, and removes the managed worktree and runtime sessions."
+        : "This discards uncommitted changes and removes the managed worktree and runtime sessions."
       : (deleteConfirmWorkspace?.error_message ?? "This removes its managed worktree and runtime sessions.")
   }
   confirmLabel={
@@ -2323,7 +2347,7 @@
   tone="danger"
   frameId="workspace-sidebar-delete"
   onCancel={closeDeleteWorkspaceDialog}
-  onConfirm={() => void confirmDeleteWorkspaceFromList()}
+  onConfirm={(_event, { discardCommits }) => void confirmDeleteWorkspaceFromList(discardCommits)}
 />
 
 <WorkspaceDeleteDialog
@@ -2338,7 +2362,7 @@
   tone="danger"
   frameId="workspace-sidebar-bulk-delete"
   onCancel={closeBulkDeleteDialog}
-  onConfirm={() => void confirmBulkDelete()}
+  onConfirm={(_event, { discardCommits, discardCommitIds }) => void confirmBulkDelete(discardCommits, discardCommitIds)}
 />
 
 <ConfirmDialog

@@ -347,6 +347,104 @@ func TestDeleteWorkspaceReportsEditSavedDuringShutdown(t *testing.T) {
 	assert.NoDirExists(worktreePath)
 }
 
+func TestDeleteWorkspaceRefusesUnpushedCommitsUnlessConfirmed(t *testing.T) {
+	t.Parallel()
+	assert := assert.New(t)
+	require := require.New(t)
+	database := dbtest.Open(t)
+	base := t.TempDir()
+	repo := gitfixture.NewRepository(t, false)
+	gitfixture.Run(t, repo.Dir, "remote", "add", "origin", "https://github.com/acme/widget.git")
+	worktreePath := filepath.Join(base, "ws-unpushed")
+	gitfixture.Run(t, repo.Dir, "worktree", "add", worktreePath, "-b", "kenn-forge/pr-42", "HEAD")
+	gitfixture.Run(t, worktreePath, "commit", "--allow-empty", "-m", "unpushed one")
+	gitfixture.Run(t, worktreePath, "commit", "--allow-empty", "-m", "unpushed two")
+	insertDeletionTestWorkspace(t, database, "ws-unpushed", worktreePath, "ready")
+
+	manager := workspacetest.NewManager(t, database, base)
+	manager.SetWorktreeBasePathResolver(func(context.Context, workspace.WorktreeBaseRepository) (string, bool, error) {
+		return repo.Dir, true, nil
+	})
+	handler := New(Deps{DB: database, Workspaces: manager})
+
+	_, err := handler.DeleteWorkspace(t.Context(), &DeleteWorkspaceInput{ID: "ws-unpushed"})
+	problem, ok := errors.AsType[*httpapi.ProblemError](err)
+	require.True(ok, "want *ProblemError, got %T", err)
+	assert.Equal(http.StatusConflict, problem.Status)
+	assert.Equal(httpapi.CodeWorkspaceHasLocalCommits, problem.Code)
+	assert.Equal(2, problem.Details["commitCount"])
+	assert.DirExists(worktreePath)
+
+	got, err := database.GetWorkspace(t.Context(), "ws-unpushed")
+	require.NoError(err)
+	require.NotNil(got)
+	assert.Equal("ready", got.Status)
+	assert.Nil(got.ErrorMessage)
+
+	_, err = handler.DeleteWorkspace(t.Context(), &DeleteWorkspaceInput{
+		ID:             "ws-unpushed",
+		DiscardCommits: true,
+	})
+	require.NoError(err)
+	assert.NoDirExists(worktreePath)
+	got, err = database.GetWorkspace(t.Context(), "ws-unpushed")
+	require.NoError(err)
+	assert.Nil(got)
+}
+
+// When the last other reference to a commit disappears while sessions stop,
+// deletion refuses after admission and marks the workspace deletion_failed so
+// other checks still treat it as holding the commit.
+func TestDeleteWorkspaceReportsLocalCommitsAppearingDuringShutdown(t *testing.T) {
+	t.Parallel()
+	assert := assert.New(t)
+	require := require.New(t)
+	database := dbtest.Open(t)
+	base := t.TempDir()
+	repo := gitfixture.NewRepository(t, false)
+	gitfixture.Run(t, repo.Dir, "remote", "add", "origin", "https://github.com/acme/widget.git")
+	worktreePath := filepath.Join(base, "ws-late-commit-risk")
+	gitfixture.Run(t, repo.Dir, "worktree", "add", worktreePath, "-b", "kenn-forge/pr-42", "HEAD")
+	gitfixture.Run(t, worktreePath, "commit", "--allow-empty", "-m", "shared")
+	gitfixture.Run(t, repo.Dir, "branch", "backup", "kenn-forge/pr-42")
+	insertDeletionTestWorkspace(t, database, "ws-late-commit-risk", worktreePath, "ready")
+
+	script := filepath.Join(base, "drop-backup-tmux")
+	require.NoError(os.WriteFile(
+		script,
+		[]byte("#!/bin/sh\ngit -C "+shellquote.Join(repo.Dir)+" branch -D backup >/dev/null 2>&1\n"),
+		0o755,
+	))
+	manager := workspacetest.NewManager(t, database, base)
+	manager.SetTmuxCommand([]string{script})
+	manager.SetWorktreeBasePathResolver(func(context.Context, workspace.WorktreeBaseRepository) (string, bool, error) {
+		return repo.Dir, true, nil
+	})
+	handler := New(Deps{DB: database, Workspaces: manager})
+
+	_, err := handler.DeleteWorkspace(t.Context(), &DeleteWorkspaceInput{ID: "ws-late-commit-risk"})
+	problem, ok := errors.AsType[*httpapi.ProblemError](err)
+	require.True(ok, "want *ProblemError, got %T", err)
+	assert.Equal(http.StatusConflict, problem.Status)
+	assert.Equal(httpapi.CodeWorkspaceHasLocalCommits, problem.Code)
+	assert.Equal(1, problem.Details["commitCount"])
+	assert.DirExists(worktreePath)
+
+	got, err := database.GetWorkspace(t.Context(), "ws-late-commit-risk")
+	require.NoError(err)
+	require.NotNil(got)
+	assert.Equal("deletion_failed", got.Status)
+	require.NotNil(got.ErrorMessage)
+	assert.Contains(*got.ErrorMessage, "1 commit")
+
+	_, err = handler.DeleteWorkspace(t.Context(), &DeleteWorkspaceInput{
+		ID:             "ws-late-commit-risk",
+		DiscardCommits: true,
+	})
+	require.NoError(err)
+	assert.NoDirExists(worktreePath)
+}
+
 func TestDeleteWorkspacePersistsFailureAfterAdmission(t *testing.T) {
 	t.Parallel()
 	assert := assert.New(t)

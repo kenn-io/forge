@@ -5,4 +5,6 @@
 export type DeleteFleetWorkspaceParams = {
   /** Forward force deletion to the owning host. */
   force?: boolean;
+  /** Forward discard_commits confirmation to the owning host. */
+  discard_commits?: boolean;
 };

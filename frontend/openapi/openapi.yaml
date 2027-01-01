@@ -6146,6 +6146,11 @@ components:
           format: uri
           readOnly: true
           type: string
+        checked_ids:
+          description: Requested workspace IDs included in the count (excluding workspaces skipped as dirty).
+          items:
+            type: string
+          type: array
         count:
           description: Commits that deleting these workspaces would leave unreachable.
           format: int64
@@ -7701,6 +7706,7 @@ components:
             - workspaceAlreadyExists
             - workspaceDeletionInProgress
             - workspaceDirectoryNotReusable
+            - workspaceHasLocalCommits
             - workspaceNotFound
             - workspaceSetupInProgress
             - worktreeDirty
@@ -16108,6 +16114,13 @@ paths:
           name: force
           schema:
             type: boolean
+        - description: Allow deleting a clean workspace when commits exist only in it.
+          explode: false
+          in: query
+          name: discard_commits
+          schema:
+            description: Allow deleting a clean workspace when commits exist only in it.
+            type: boolean
         - in: path
           name: connection_id
           required: true
@@ -19357,6 +19370,11 @@ paths:
         - description: Forward force deletion to the owning host.
           in: query
           name: force
+          schema:
+            type: boolean
+        - description: Forward discard_commits confirmation to the owning host.
+          in: query
+          name: discard_commits
           schema:
             type: boolean
       responses:
@@ -32400,6 +32418,13 @@ paths:
           in: query
           name: force
           schema:
+            type: boolean
+        - description: Allow deleting a clean workspace when commits exist only in it.
+          explode: false
+          in: query
+          name: discard_commits
+          schema:
+            description: Allow deleting a clean workspace when commits exist only in it.
             type: boolean
       responses:
         "204":

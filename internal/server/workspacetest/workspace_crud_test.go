@@ -725,3 +725,47 @@ func TestWorkspaceCreatePRAndIssueCanCoexistForSameRepoNumber(t *testing.T) {
 	require.NotNil(listResp.JSON200.Workspaces)
 	require.Len(listResp.JSON200.Workspaces, 2)
 }
+
+func TestDeleteWorkspaceAPIRefusesUnpushedCommitsUntilDiscardCommits(t *testing.T) {
+	runParallelWorkspaceGitTest(t)
+
+	assert := assert.New(t)
+	require := require.New(t)
+
+	fixture := setupWorkspaceServerFixture(t, nil)
+	ctx := t.Context()
+
+	seedIssueOnHost(t, fixture.database, "github.com", "acme", "widget", 9, "open", "Unpushed Commits")
+	createResp, err := fixture.client.HTTP.CreateIssueWorkspaceWithResponse(ctx, &generated.CreateIssueWorkspaceRequestOptions{
+		PathParams: &generated.CreateIssueWorkspacePath{Provider: "gh", Owner: "acme", Name: "widget", Number: 9},
+		Body:       &generated.CreateIssueWorkspaceInputBody{},
+	})
+	require.NoError(err)
+	require.Equal(http.StatusAccepted, createResp.StatusCode)
+	require.NotNil(createResp.JSON202)
+	ready := waitForWorkspaceReady(t, ctx, fixture.client, createResp.JSON202.ID)
+
+	workspaceGitOutput(t, ready.WorktreePath, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "local work")
+
+	// DELETE without force or discard_commits refuses with 409 application/problem+json.
+	refusedRR := testutil.DoJSON(t, fixture.server, http.MethodDelete, "/api/v1/workspaces/"+ready.ID, nil)
+	require.Equal(http.StatusConflict, refusedRR.Code, refusedRR.Body.String())
+	assert.Contains(refusedRR.Header().Get("Content-Type"), "application/problem+json")
+
+	var problem generated.ProblemError
+	require.NoError(json.NewDecoder(refusedRR.Body).Decode(&problem))
+	assert.Equal(generated.ProblemErrorCodeWorkspaceHasLocalCommits, problem.Code)
+	require.NotNil(problem.Details)
+	assert.EqualValues(1, problem.Details["commitCount"])
+	assert.DirExists(ready.WorktreePath)
+
+	// DELETE with discard_commits=true removes the clean workspace and its branch.
+	discard := true
+	delResp, err := fixture.client.HTTP.DeleteWorkspaceWithResponse(ctx, &generated.DeleteWorkspaceRequestOptions{
+		PathParams: &generated.DeleteWorkspacePath{ID: ready.ID},
+		Query:      &generated.DeleteWorkspaceQuery{DiscardCommits: &discard},
+	})
+	require.NoError(err)
+	require.Equal(http.StatusNoContent, delResp.StatusCode)
+	assert.NoDirExists(ready.WorktreePath)
+}

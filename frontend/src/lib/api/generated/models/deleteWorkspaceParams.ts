@@ -4,4 +4,6 @@
 
 export type DeleteWorkspaceParams = {
   force?: boolean;
+  /** Allow deleting a clean workspace when commits exist only in it. */
+  discard_commits?: boolean;
 };

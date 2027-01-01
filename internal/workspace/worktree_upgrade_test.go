@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -509,8 +510,17 @@ func TestDeleteKeepsCommitsMadeDuringShutdown(t *testing.T) {
 			require.NoError(err)
 			require.NotNil(stored)
 
-			// The commit now predates the delete, so a second one goes ahead.
-			dirty, err = manager.Delete(t.Context(), ws.ID, false, nil)
+			// The commit now predates the delete, so an unconfirmed retry refuses
+			// when it would discard the commit, and a confirmed retry goes ahead.
+			if tt.after == nil {
+				dirty, err = manager.Delete(t.Context(), ws.ID, false, nil)
+				localErr, ok := errors.AsType[*LocalOnlyCommitsError](err)
+				require.True(ok, "want *LocalOnlyCommitsError, got %T (%v)", err, err)
+				require.Equal(1, localErr.Count)
+				require.Empty(dirty)
+				require.DirExists(ws.WorktreePath)
+			}
+			dirty, err = manager.DeleteWithOptions(t.Context(), ws.ID, DeleteOptions{DiscardCommits: true}, nil)
 			require.NoError(err)
 			require.Empty(dirty)
 			require.NoDirExists(ws.WorktreePath)
@@ -526,7 +536,7 @@ func TestDeleteKeepsMovedBranchWhenCheckoutVanishes(t *testing.T) {
 	manager, ws, root := lateDeleteFixture(t)
 	var commit string
 
-	dirty, err := manager.Delete(t.Context(), ws.ID, false, func(context.Context) error {
+	dirty, err := manager.DeleteWithOptions(t.Context(), ws.ID, DeleteOptions{DiscardCommits: true}, func(context.Context) error {
 		runWorkspaceTestGit(t, ws.WorktreePath, "commit", "--allow-empty", "-m", "Save on exit")
 		commit = string(runWorkspaceTestGit(t, ws.WorktreePath, "rev-parse", "HEAD"))
 		return os.RemoveAll(ws.WorktreePath)
@@ -535,6 +545,101 @@ func TestDeleteKeepsMovedBranchWhenCheckoutVanishes(t *testing.T) {
 	require.NoError(err)
 	require.Empty(dirty)
 	require.Equal(commit, string(runWorkspaceTestGit(t, root, "rev-parse", "refs/heads/kenn-forge/issue-7")))
+}
+
+// A dirty nested worktree added after the final dirty check must not be
+// authorized for removal.
+func TestDeleteRefusesNestedWorktreeCreatedAfterFinalDirtyCheck(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	manager, ws, root := lateDeleteFixture(t)
+	exclude := filepath.Join(root, ".git", "info", "exclude")
+	require.NoError(os.MkdirAll(filepath.Dir(exclude), 0o755))
+	require.NoError(os.WriteFile(exclude, []byte(".claude/\n"), 0o644))
+	nested := filepath.Join(ws.WorktreePath, ".claude", "worktrees", "late")
+	note := filepath.Join(nested, "note.txt")
+
+	manager.beforeLockedWorktreeRemove = func() {
+		runWorkspaceTestGit(t, ws.WorktreePath, "worktree", "add", nested, "-b", "nested-late")
+		require.NoError(os.WriteFile(note, []byte("keep me\n"), 0o600))
+	}
+
+	dirty, err := manager.Delete(t.Context(), ws.ID, false, nil)
+
+	require.NoError(err)
+	require.Len(dirty, 1)
+	require.FileExists(note)
+	require.DirExists(ws.WorktreePath)
+}
+
+// Renaming the workspace's branch and recreating its old name at the same
+// commit after final inspection must not delete the unrelated branch.
+func TestDeleteKeepsReusedBranchCreatedAfterFinalCheck(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	manager, ws, root := lateDeleteFixture(t)
+
+	manager.beforeLockedWorktreeRemove = func() {
+		runWorkspaceTestGit(t, ws.WorktreePath, "branch", "-m", "kept")
+		runWorkspaceTestGit(t, root, "branch", "kenn-forge/issue-7", "kept")
+	}
+
+	dirty, err := manager.Delete(t.Context(), ws.ID, false, nil)
+
+	require.Error(err)
+	require.Empty(dirty)
+	require.NotEmpty(runWorkspaceTestGit(t, root, "branch", "--list", "kenn-forge/issue-7"))
+	require.NotEmpty(runWorkspaceTestGit(t, root, "branch", "--list", "kept"))
+	require.DirExists(ws.WorktreePath)
+}
+
+// Pruning a registration after its checkout disappeared during shutdown would
+// drop its detached HEAD and per-worktree submodule gitdirs, so late commits
+// or submodule stashes must still refuse even with DiscardCommits.
+func TestDeleteConfirmedRefusesLateWorkWhenCheckoutVanishes(t *testing.T) {
+	t.Parallel()
+	t.Run("late detached commit", func(t *testing.T) {
+		t.Parallel()
+		require := require.New(t)
+		manager, ws, _ := lateDeleteFixture(t)
+		runWorkspaceTestGit(t, ws.WorktreePath, "checkout", "--detach")
+		var commit string
+
+		dirty, err := manager.DeleteWithOptions(t.Context(), ws.ID, DeleteOptions{DiscardCommits: true}, func(context.Context) error {
+			runWorkspaceTestGit(t, ws.WorktreePath, "commit", "--allow-empty", "-m", "Save on exit")
+			commit = strings.TrimSpace(string(runWorkspaceTestGit(t, ws.WorktreePath, "rev-parse", "HEAD")))
+			return os.RemoveAll(ws.WorktreePath)
+		})
+
+		require.NoError(err)
+		require.Len(dirty, 1)
+		require.Contains(dirty[0], "HEAD moved to "+commit[:7])
+		stored, getErr := manager.Get(t.Context(), ws.ID)
+		require.NoError(getErr)
+		require.NotNil(stored)
+	})
+
+	t.Run("late submodule stash", func(t *testing.T) {
+		t.Parallel()
+		require := require.New(t)
+		manager, ws, _ := lateDeleteFixture(t)
+		subDir := filepath.Join(ws.WorktreePath, "lib")
+		var stashSHA string
+
+		dirty, err := manager.DeleteWithOptions(t.Context(), ws.ID, DeleteOptions{DiscardCommits: true}, func(context.Context) error {
+			require.NoError(os.WriteFile(filepath.Join(subDir, "tracked.txt"), []byte("late edit\n"), 0o600))
+			runWorkspaceTestGit(t, subDir, "-c", "user.name=Test", "-c", "user.email=test@example.com", "stash")
+			stashSHA = strings.TrimSpace(string(runWorkspaceTestGit(t, subDir, "rev-parse", "refs/stash")))
+			return os.RemoveAll(ws.WorktreePath)
+		})
+
+		require.NoError(err)
+		require.Len(dirty, 1)
+		require.Contains(dirty[0], "submodule lib:refs/stash moved to "+stashSHA[:7])
+		stored, getErr := manager.Get(t.Context(), ws.ID)
+		require.NoError(getErr)
+		require.NotNil(stored)
+	})
 }
 
 // Renaming or deleting the branch puts no commit at risk while HEAD stays put,
@@ -631,8 +736,16 @@ func TestDeleteKeepsSubmoduleCommitsMadeDuringShutdown(t *testing.T) {
 			require.NoError(err)
 			require.NotNil(stored)
 
-			// Once the commit predates the delete, a confirmed delete goes ahead.
+			// Once the commit predates the delete, an unconfirmed delete still
+			// refuses the unpushed submodule commit, and a confirmed delete goes ahead.
 			dirty, err = manager.Delete(t.Context(), ws.ID, false, nil)
+			localErr, ok := errors.AsType[*LocalOnlyCommitsError](err)
+			require.True(ok, "want *LocalOnlyCommitsError, got %T (%v)", err, err)
+			require.Equal(1, localErr.Count)
+			require.Empty(dirty)
+			require.DirExists(ws.WorktreePath)
+
+			dirty, err = manager.DeleteWithOptions(t.Context(), ws.ID, DeleteOptions{DiscardCommits: true}, nil)
 			require.NoError(err)
 			require.Empty(dirty)
 			require.NoDirExists(ws.WorktreePath)

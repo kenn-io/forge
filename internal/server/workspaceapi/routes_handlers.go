@@ -142,7 +142,8 @@ type getWorkspaceLocalOnlyCommitsInput struct {
 }
 
 type localOnlyCommitsResponse struct {
-	Count int `json:"count" doc:"Commits that deleting these workspaces would leave unreachable."`
+	Count      int      `json:"count" doc:"Commits that deleting these workspaces would leave unreachable."`
+	CheckedIDs []string `json:"checked_ids,omitempty" doc:"Requested workspace IDs included in the count (excluding workspaces skipped as dirty)."`
 }
 
 type retryWorkspaceInput struct {
@@ -191,8 +192,9 @@ type getWorkspaceRuntimeSessionAttachSpecInput struct {
 }
 
 type DeleteWorkspaceInput struct {
-	ID    string `path:"id"`
-	Force bool   `query:"force"`
+	ID             string `path:"id"`
+	Force          bool   `query:"force"`
+	DiscardCommits bool   `query:"discard_commits" doc:"Allow deleting a clean workspace when commits exist only in it."`
 }
 
 type listWorkspacesOutputBody struct {
@@ -1188,13 +1190,13 @@ func (s *Handler) getWorkspaceLocalOnlyCommits(
 	if s.workspaces == nil {
 		return nil, httpapi.ServiceUnavailable("workspace manager not configured")
 	}
-	count, err := s.workspaces.LocalOnlyCommits(ctx, input.ID, input.SkipDirty)
+	count, checkedIDs, err := s.workspaces.LocalOnlyCommitsChecked(ctx, input.ID, input.SkipDirty)
 	if err != nil {
 		slog.Error("failed to count local-only commits", "workspace_ids", input.ID, "err", err)
 		return nil, httpapi.Internal("count local-only commits failed")
 	}
 	return &httpapi.BodyOutput[localOnlyCommitsResponse]{
-		Body: localOnlyCommitsResponse{Count: count},
+		Body: localOnlyCommitsResponse{Count: count, CheckedIDs: checkedIDs},
 	}, nil
 }
 
@@ -3587,7 +3589,10 @@ func (s *Handler) DeleteWorkspace(
 	stopOnDisconnect := context.AfterFunc(ctx, cancel)
 	defer stopOnDisconnect()
 	admitted := false
-	err = s.runWorkspaceDeletion(deleteCtx, input.ID, nil, workspace.DeleteOptions{Force: input.Force}, func(admitCtx context.Context) error {
+	err = s.runWorkspaceDeletion(deleteCtx, input.ID, nil, workspace.DeleteOptions{
+		Force:          input.Force,
+		DiscardCommits: input.DiscardCommits,
+	}, func(admitCtx context.Context) error {
 		if !stopOnDisconnect() {
 			return ctx.Err()
 		}
@@ -3618,6 +3623,23 @@ func (s *Handler) DeleteWorkspace(
 				return nil, problem
 			}
 			return nil, httpapi.Conflict(httpapi.CodeWorktreeDirty, err.Error(), nil)
+		}
+		if localCommitsErr, ok := errors.AsType[*workspace.LocalOnlyCommitsError](err); ok {
+			current, getErr := s.db.GetWorkspace(ctx, input.ID)
+			if getErr != nil {
+				return nil, httpapi.Internal("recheck workspace before local-commits response: " + getErr.Error())
+			}
+			if current == nil {
+				return nil, httpapi.NotFound(httpapi.CodeWorkspaceNotFound, "workspace not found", nil)
+			}
+			if problem := workspaceDeletionLifecycleProblem(current.Status); problem != nil {
+				return nil, problem
+			}
+			return nil, httpapi.Conflict(
+				httpapi.CodeWorkspaceHasLocalCommits,
+				localCommitsErr.Error(),
+				map[string]any{"commitCount": localCommitsErr.Count},
+			)
 		}
 		if errors.Is(err, errWorkspaceDeletionInProgress) {
 			return nil, httpapi.Conflict(httpapi.CodeWorkspaceDeletionInProgress, err.Error(), nil)

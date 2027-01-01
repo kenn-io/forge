@@ -25,7 +25,7 @@
   import { onMount, untrack } from "svelte";
   import { apiErrorMessage } from "../../api/runtime.js";
   import { ApiProblemError } from "../../api/effect-errors.js";
-  import { ProblemCodes } from "../../api/problems.js";
+  import { ProblemCodes, problemLocalCommitCount } from "../../api/problems.js";
   import { executeGeneratedApiRequest, executeOpaqueGeneratedApiRequest } from "../../api/generated-api.js";
   import { loadFleetSnapshot } from "../../api/fleet-snapshot.js";
   import type { HostSummary as GeneratedHostSummary } from "../../api/generated/models/index.js";
@@ -103,6 +103,7 @@
   let actionsWorkspace = $state<WorkspaceListItem | null>(null);
   let deleteWorkspace = $state<WorkspaceListItem | null>(null);
   let deleteForce = $state(false);
+  let deleteCommitCount = $state<number | undefined>(undefined);
   // Why the last delete was refused, which the force prompt repeats.
   let deleteDetail = $state<string | null | undefined>(null);
   // The action running in each busy row, so one row's work never blocks another's.
@@ -435,7 +436,7 @@
 
   // The confirmation closes as soon as the delete starts so other rows stay
   // usable; the row shows that it is deleting until the server answers.
-  function confirmDelete(): void {
+  function confirmDelete(_event: MouseEvent, { discardCommits }: { discardCommits: boolean }): void {
     const workspace = deleteWorkspace;
     if (!workspace || rowBusy(workspace) || !workspaceOperationAvailable(workspace, "workspaceWrite")) return;
     const force = deleteForce;
@@ -443,7 +444,7 @@
     closeDeleteConfirmation();
     const hostKey = workspace.fleet_host_key;
     appRuntime.runCommand(
-      deleteMobileWorkspace(workspace, force).pipe(
+      deleteMobileWorkspace(workspace, force, discardCommits).pipe(
         Effect.tap(() =>
           Effect.sync(() => {
             workspaces = workspaces.filter(
@@ -459,11 +460,24 @@
         safeContext: { workspaceId: workspace.id, remote: Boolean(hostKey) },
         onFailure: (failure) => {
           const problem = failure instanceof ApiProblemError ? failure.problem : undefined;
-          // Offer force only when no other confirmation is open, so a late
-          // refusal never swaps the workspace a pending confirmation names.
+          // Offer retry prompts only when no other confirmation is open, so a
+          // late refusal never swaps the workspace a pending confirmation names.
           if (!force && problem?.code === ProblemCodes.worktreeDirty && deleteWorkspace === null) {
             deleteWorkspace = workspace;
             deleteForce = true;
+            deleteCommitCount = undefined;
+            deleteDetail = failureMessage(failure, "Delete failed.");
+            return;
+          }
+          if (
+            !force &&
+            !discardCommits &&
+            problem?.code === ProblemCodes.workspaceHasLocalCommits &&
+            deleteWorkspace === null
+          ) {
+            deleteWorkspace = workspace;
+            deleteForce = false;
+            deleteCommitCount = problemLocalCommitCount(problem) ?? 1;
             deleteDetail = failureMessage(failure, "Delete failed.");
             return;
           }
@@ -517,6 +531,7 @@
   function promptSheetDelete(force = false): void {
     deleteWorkspace = actionsWorkspace;
     deleteForce = force;
+    deleteCommitCount = undefined;
     deleteDetail = actionsWorkspace?.error_message;
     actionsWorkspace = null;
   }
@@ -524,6 +539,7 @@
   function closeDeleteConfirmation(): void {
     deleteWorkspace = null;
     deleteForce = false;
+    deleteCommitCount = undefined;
   }
 
   $effect(() => {
@@ -905,6 +921,7 @@
 
 <WorkspaceDeleteDialog
   workspaceIds={deleteWorkspace && !deleteWorkspace.fleet_host_key ? [deleteWorkspace.id] : []}
+  serverCommitCount={deleteCommitCount}
   open={deleteWorkspace !== null}
   title={
     deleteForce
@@ -920,7 +937,9 @@
   }
   hint={
     deleteForce
-      ? "This discards uncommitted changes and removes the managed worktree and runtime sessions."
+      ? deleteWorkspace?.fleet_host_key
+        ? "This discards uncommitted changes and any commits that exist only in this remote workspace, and removes the managed worktree and runtime sessions."
+        : "This discards uncommitted changes and removes the managed worktree and runtime sessions."
       : (deleteWorkspace?.error_message ?? "This removes its managed worktree and runtime sessions.")
   }
   confirmLabel={

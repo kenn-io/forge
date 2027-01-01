@@ -711,7 +711,8 @@ func TestOrgChangesArchiveOnly(t *testing.T) {
 }
 
 func TestOrgChangesQuietDetails(t *testing.T) {
-	for _, mode := range []string{"old", "pending", "recent fetch", "comment", "truncated"} {
+	const spare = "read an old unfetched issue with spare quota"
+	for _, mode := range []string{"old", "pending", spare, "comment", "truncated"} {
 		t.Run(mode, func(t *testing.T) {
 			h := newDrainFreshnessHarness(t)
 			budget := NewSyncBudget(10000)
@@ -720,12 +721,12 @@ func TestOrgChangesQuietDetails(t *testing.T) {
 			now := time.Now().UTC()
 			old := now.Add(-48 * time.Hour)
 			lastRead := old
-			if mode == "pending" || mode == "recent fetch" {
+			if mode == "pending" || mode == spare {
 				lastRead = now.Add(-time.Hour)
 			}
 			_, err := h.syncer.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_merge_requests SET ci_had_pending=?,updated_at=?,detail_fetched_at=?", mode == "pending", old, lastRead)
 			require.NoError(t, err)
-			if mode != "recent fetch" {
+			if mode != spare {
 				_, ok := budget.TrySpendEssential(budget.spare())
 				require.True(t, ok)
 			}
@@ -751,8 +752,8 @@ func TestOrgChangesQuietDetails(t *testing.T) {
 			require.Zero(t, h.gql.probedPRs.Load())
 			require.Zero(t, h.client.conditionalCalls.Load())
 			require.Equal(t, mode == "comment", h.client.issue.conditionalCalls.Load() > 0)
-			require.Equal(t, mode == "truncated" || mode == "recent fetch", unconditional.Load())
-			if mode == "recent fetch" {
+			require.Equal(t, mode == "truncated" || mode == spare, unconditional.Load())
+			if mode == spare {
 				issue, err := h.syncer.db.GetIssueByRepoIDAndNumber(t.Context(), h.repoID, 8)
 				require.NoError(t, err)
 				require.NotNil(t, issue.DetailFetchedAt)
@@ -1025,8 +1026,9 @@ func TestOrgChangesRotatePendingChecks(t *testing.T) {
 				require.NoError(t, err)
 			}
 			// PR 1 has the newer edit, but PR 2 has waited longer for a check.
-			s.drainDetailQueue(WithSyncBudget(ctx), map[string]bool{"github.com": true}, repos, repos...)
+			failed := s.drainDetailQueue(WithSyncBudget(ctx), map[string]bool{"github.com": true}, repos, repos...)
 			require.Equal(t, []int{2, 1}, reads)
+			require.Equal(t, tc.fail, len(failed) > 0)
 		})
 	}
 }

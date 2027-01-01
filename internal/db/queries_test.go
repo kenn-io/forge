@@ -7272,10 +7272,13 @@ func TestDueRepoChecks(t *testing.T) {
 	pre := insertTestRepo(t, d, "acme", "preview")
 	insertTestIssue(t, d, id, 1, "open", now)
 	insertTestMR(t, d, id, 2, "open", now)
-	insertTestMR(t, d, id, 3, "removed", now)
+	// Both rows are still open locally. Only the archive records their removal.
+	insertTestMR(t, d, id, 3, "Removed pull request", now)
+	insertTestIssue(t, d, id, 4, "Removed issue", now)
 	_, err := d.WriteDB().ExecContext(ctx, `INSERT INTO forge_archive_items
  (repo_id,item_type,item_number,provider_item_id,provider_created_at,provider_updated_at,lifecycle_state)
- VALUES (?, 'merge_request', 3, 'pr-3', ?, ?, 'removed_upstream')`, id, now, now)
+ VALUES (?, 'merge_request', 3, 'pr-3', ?, ?, 'removed_upstream'),
+        (?, 'issue', 4, 'issue-4', ?, ?, 'removed_upstream')`, id, now, now, id, now, now)
 	require.NoError(t, err)
 	require.NoError(t, d.UpsertRepoOverview(ctx, id, RepoOverview{LatestRelease: &RepoRelease{TagName: "v1", PublishedAt: &now}}))
 	require.NoError(t, d.UpsertRepoOverview(ctx, tag, RepoOverview{LatestRelease: &RepoRelease{TagName: "v1"}}))

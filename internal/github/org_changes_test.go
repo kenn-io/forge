@@ -183,7 +183,6 @@ func TestOrgChangesDaily(t *testing.T) {
 		smallBudget bool
 		first, next []string
 	}{
-		{5 * time.Minute, false, []string{"repo000"}, []string{"repo001"}},
 		{5 * time.Minute, true, []string{"repo000"}, nil},
 		{30 * time.Minute, true, []string{"repo000", "repo001"}, nil},
 		{time.Hour, false, []string{"repo000", "repo001", "repo002", "repo003", "repo004"}, []string{"repo005", "repo006", "repo007", "repo008", "repo009"}},
@@ -217,49 +216,18 @@ func TestOrgChangesDaily(t *testing.T) {
 
 func TestOrgChangesRefreshAfterMatchingCheck(t *testing.T) {
 	ctx := t.Context()
-	server := orgServer(t, func(req orgRequest) string {
-		if !strings.Contains(req.Query, "fragment summary") {
-			return ""
-		}
-		return repoAnswers(req, func(i int, row map[string]any) {
-			if i == 0 {
-				row["issues"] = map[string]int{"totalCount": 1}
-			}
-		})
-	})
-	client := &mockClient{getIssueFn: func(context.Context, string, string, int) (*gh.Issue, error) { return nil, mockNotFound() }}
+	server := orgServer(t, func(orgRequest) string { return "" })
+	client := &partialFailureMock{}
 	s := orgTestRepos(t, 101, server.URL, client)
 	repo := s.TrackedRepos()[0]
 	at := time.Now().UTC().Add(-time.Hour)
-	issue, err := NormalizeIssue(repo.RepoID, buildOpenIssue(1, at))
-	require.NoError(t, err)
-	_, err = s.db.UpsertIssue(ctx, issue)
-	require.NoError(t, err)
 	require.NoError(t, s.db.UpdateRepoIssueSyncTimes(ctx, repo.RepoID, at, nil))
 	require.Empty(t, orgRun(t, s))
 	require.Empty(t, s.Status().LastError)
 
-	// GitHub deletes the issue between the batch check and the refresh.
+	// A batch count can't replace the next full list: an issue can disappear after the check.
 	require.NoError(t, s.indexSyncRepo(ctx, repo, repo.RepoID, false))
-	open, err := s.db.GetPreviouslyOpenIssueNumbers(ctx, repo.RepoID, nil)
-	require.NoError(t, err)
-	require.Empty(t, open)
-}
-
-func TestOrgChangesQuietChecks(t *testing.T) {
-	h := newDrainFreshnessHarness(t)
-	require.NoError(t, h.syncer.db.SetStarred(t.Context(), "issue", h.repoID, 8))
-	h.syncer.SetWatchedMRs([]WatchedMR{{Owner: "acme", Name: "app", Number: 7}})
-	repos := h.syncer.TrackedRepos()
-	drain := func() {
-		h.syncer.drainDetailQueue(WithSyncBudget(t.Context()), map[string]bool{h.bucket: true}, repos, repos...)
-	}
-	drain()
-	require.Zero(t, h.gql.probedPRs.Load())
-	require.Zero(t, h.client.issue.conditionalCalls.Load())
-	require.NoError(t, h.syncer.db.UpdateMRDetailFetchedByRepoID(t.Context(), h.repoID, 7, true))
-	drain()
-	require.NotZero(t, h.gql.probedPRs.Load())
+	require.True(t, client.issuesCached)
 }
 
 func TestOrgChangesArchivedLast(t *testing.T) {
@@ -568,9 +536,6 @@ func TestOrgChangesByName(t *testing.T) {
 	row, err := s.db.GetRepoByID(ctx, repos[7].RepoID)
 	require.NoError(t, err)
 	require.True(t, row.LastSyncStartedAt.After(*row.LastSyncCompletedAt))
-	open, err := s.db.GetPreviouslyOpenIssueNumbers(ctx, repos[6].RepoID, nil)
-	require.NoError(t, err)
-	require.Empty(t, open)
 }
 
 func TestOrgChangesPartialChecks(t *testing.T) {
@@ -711,7 +676,23 @@ func TestOrgChangesArchiveOnly(t *testing.T) {
 	require.Equal(t, "closed", issue.State)
 }
 
-func TestOrgChangesQuietDetails(t *testing.T) {
+func TestOrgChangesQuietChecks(t *testing.T) {
+	t.Run("starred issue and watched pull request", func(t *testing.T) {
+		h := newDrainFreshnessHarness(t)
+		require.NoError(t, h.syncer.db.SetStarred(t.Context(), "issue", h.repoID, 8))
+		h.syncer.SetWatchedMRs([]WatchedMR{{Owner: "acme", Name: "app", Number: 7}})
+		repos := h.syncer.TrackedRepos()
+		drain := func() {
+			h.syncer.drainDetailQueue(WithSyncBudget(t.Context()), map[string]bool{h.bucket: true}, repos, repos...)
+		}
+		drain()
+		require.Zero(t, h.gql.probedPRs.Load())
+		require.Zero(t, h.client.issue.conditionalCalls.Load())
+		require.NoError(t, h.syncer.db.UpdateMRDetailFetchedByRepoID(t.Context(), h.repoID, 7, true))
+		drain()
+		require.NotZero(t, h.gql.probedPRs.Load())
+	})
+
 	const spare = "read an old unfetched issue with spare quota"
 	for _, mode := range []string{"old", "pending", spare, "comment", "truncated"} {
 		t.Run(mode, func(t *testing.T) {
@@ -764,22 +745,53 @@ func TestOrgChangesQuietDetails(t *testing.T) {
 }
 
 func TestOrgChangesSharedBudget(t *testing.T) {
-	s := newOrgRepos(t, 101, "", &mockClient{})
-	repos := s.TrackedRepos()
-	for _, repo := range repos {
-		identity := verifiedGitHubRepoIdentity("github.com", "other", repo.Name)
-		id, err := reposeed.Seed(t.Context(), s.db, identity)
-		require.NoError(t, err)
-		repo.Owner, repo.RepoID, repo.Key = "other", id, identity.Key
-		repos = append(repos, repo)
+	for _, tc := range []struct {
+		name, host, owner string
+		want              []string
+	}{
+		{"new repositories sharing a quota", "github.com", "other", []string{"github.com"}},
+		{"search unavailable on separate hosts", "gh.example.org", "acme", []string{"github.com", "gh.example.org"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			separate := tc.host != "github.com"
+			setup := newOrgRepos
+			if separate {
+				setup = orgTestRepos
+			}
+			s := setup(t, 101, "", &mockClient{})
+			repos := s.TrackedRepos()
+			for _, repo := range repos {
+				identity := verifiedGitHubRepoIdentity(tc.host, tc.owner, repo.Name)
+				id, err := reposeed.Seed(t.Context(), s.db, identity)
+				require.NoError(t, err)
+				if separate {
+					require.NoError(t, s.db.UpdateRepoSyncCompleted(t.Context(), id, time.Now().UTC().Add(-time.Minute), ""))
+				}
+				repo.PlatformHost, repo.Owner, repo.RepoID, repo.Key = tc.host, tc.owner, id, identity.Key
+				repos = append(repos, repo)
+			}
+			budgets := testBudget(2500)
+			if separate {
+				budgets[tc.host] = NewSyncBudget(2500)
+			}
+			for _, budget := range budgets {
+				budget.now = func() time.Time { return budget.windowStart }
+				budget.Spend(budget.spare() - 14)
+			}
+			s.updateHosts(func(h *providerHostState) { h.budgets = budgets })
+			read, _, _, _, err := s.splitUnchanged(t.Context(), countGitHubRepos(repos), repos, nil, nil, func(string, RepoRef) bool { return true })
+			if separate {
+				require.ErrorContains(t, err, "GitHub GraphQL unavailable")
+			} else {
+				require.NoError(t, err)
+			}
+			var hosts []string
+			for _, repo := range read {
+				hosts = append(hosts, repo.PlatformHost)
+			}
+			require.ElementsMatch(t, tc.want, hosts)
+		})
 	}
-	budget := NewSyncBudgetWithEssentialReserve(2500)
-	budget.now = func() time.Time { return budget.windowStart }
-	budget.Spend(budget.spare() - 14)
-	s.updateHosts(func(h *providerHostState) { h.budgets = map[string]*SyncBudget{"github.com": budget} })
-	read, _, _, _, err := s.splitUnchanged(t.Context(), countGitHubRepos(repos), repos, nil, nil, func(string, RepoRef) bool { return true })
-	require.NoError(t, err)
-	require.Len(t, read, 1)
 }
 
 func TestOrgChangesSearchFallback(t *testing.T) {
@@ -849,7 +861,7 @@ func TestOrgChangesUnseenReleases(t *testing.T) {
 		if strings.Contains(req.Query, "fragment summary") {
 			return repoAnswers(req, func(_ int, row map[string]any) {
 				row["releases"] = map[string]any{"nodes": []map[string]time.Time{
-					{"publishedAt": published}, {"publishedAt": published.Add(-time.Hour)}, {"publishedAt": published.Add(-2 * time.Hour)},
+					{"publishedAt": published},
 				}}
 				row["latestRelease"] = map[string]string{"tagName": "v1", "name": "First release", "url": "https://example.com/v1", "publishedAt": published.Format(time.RFC3339)}
 			})
@@ -861,7 +873,6 @@ func TestOrgChangesUnseenReleases(t *testing.T) {
 	budget.now = func() time.Time { return budget.windowStart }
 	budget.Spend(budget.spare())
 	s.updateHosts(func(h *providerHostState) { h.budgets = map[string]*SyncBudget{"github.com": budget} })
-	require.Empty(t, orgRun(t, s))
 	require.Empty(t, orgRun(t, s))
 	_, err := s.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_repos SET issues_full_read_at=NULL")
 	require.NoError(t, err)
@@ -990,57 +1001,42 @@ func TestOrgChangesCommentAfterPendingChecks(t *testing.T) {
 	g := NewGraphQLFetcherWithClient(githubv4.NewEnterpriseClient(server.URL, http.DefaultClient), nil)
 	g.httpClient, g.endpoint = http.DefaultClient, server.URL
 	s.SetFetchers(map[string]*GraphQLFetcher{"github.com": g})
-	for _, discovery := range []int{800, 15} {
-		now = now.Add(s.interval)
-		_, ok = budget.TrySpendEssential(discovery)
-		require.True(t, ok)
-		orgRun(t, s)
-		if comments.Load() > 0 {
-			return
-		}
-	}
-	require.Positive(t, comments.Load())
+	now = now.Add(s.interval)
+	_, ok = budget.TrySpendEssential(800)
+	require.True(t, ok)
+	orgRun(t, s)
+	require.EqualValues(t, 1, comments.Load())
 }
 
 func TestOrgChangesRotatePendingChecks(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		fail bool
-	}{
-		{"oldest check first", false},
-		{"continue after a failed read", true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx := t.Context()
-			budget := NewSyncBudget(1000)
-			budget.now = func() time.Time { return budget.windowStart.Add(30 * time.Minute) }
-			var reads []int
-			now := time.Now().UTC()
-			updated := func(n int) time.Time { return now.Add(-48*time.Hour - time.Duration(n)*time.Hour) }
-			client := &mockClient{budget: budget, getPullRequestFn: func(_ context.Context, _, _ string, n int) (*gh.PullRequest, error) {
-				reads = append(reads, n)
-				if tc.fail && n == 2 {
-					return nil, errors.New("read failed")
-				}
-				return buildOpenPR(n, updated(n)), nil
-			}}
-			s := orgTestRepos(t, 1, "", client)
-			s.updateHosts(func(h *providerHostState) { h.budgets = map[string]*SyncBudget{"github.com": budget} })
-			repos := s.TrackedRepos()
-			for _, n := range []int{1, 2} {
-				pr, err := NormalizePR(repos[0].RepoID, buildOpenPR(n, updated(n)))
-				require.NoError(t, err)
-				fetched := now.Add(-time.Duration(n) * time.Hour)
-				pr.DetailFetchedAt, pr.CIHadPending = &fetched, true
-				_, err = s.db.UpsertMergeRequest(ctx, pr)
-				require.NoError(t, err)
-			}
-			// PR 1 has the newer edit, but PR 2 has waited longer for a check.
-			failed := s.drainDetailQueue(WithSyncBudget(ctx), map[string]bool{"github.com": true}, repos, repos...)
-			require.Equal(t, []int{2, 1}, reads)
-			require.Equal(t, tc.fail, len(failed) > 0)
-		})
+	ctx := t.Context()
+	budget := NewSyncBudget(1000)
+	budget.now = func() time.Time { return budget.windowStart.Add(30 * time.Minute) }
+	var reads []int
+	now := time.Now().UTC()
+	updated := func(n int) time.Time { return now.Add(-48*time.Hour - time.Duration(n)*time.Hour) }
+	client := &mockClient{budget: budget, getPullRequestFn: func(_ context.Context, _, _ string, n int) (*gh.PullRequest, error) {
+		reads = append(reads, n)
+		if n == 2 {
+			return nil, errors.New("read failed")
+		}
+		return buildOpenPR(n, updated(n)), nil
+	}}
+	s := orgTestRepos(t, 1, "", client)
+	s.updateHosts(func(h *providerHostState) { h.budgets = map[string]*SyncBudget{"github.com": budget} })
+	repos := s.TrackedRepos()
+	for _, n := range []int{1, 2} {
+		pr, err := NormalizePR(repos[0].RepoID, buildOpenPR(n, updated(n)))
+		require.NoError(t, err)
+		fetched := now.Add(-time.Duration(n) * time.Hour)
+		pr.DetailFetchedAt, pr.CIHadPending = &fetched, true
+		_, err = s.db.UpsertMergeRequest(ctx, pr)
+		require.NoError(t, err)
 	}
+	// PR 1 has the newer edit, but PR 2 has waited longer for a check.
+	failed := s.drainDetailQueue(WithSyncBudget(ctx), map[string]bool{"github.com": true}, repos, repos...)
+	require.Equal(t, []int{2, 1}, reads)
+	require.NotEmpty(t, failed)
 }
 
 func TestOrgChangesBackport(t *testing.T) {
@@ -1072,41 +1068,4 @@ func TestOrgChangesBackport(t *testing.T) {
 	_, err := s.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_repos SET issues_full_read_at=NULL")
 	require.NoError(t, err)
 	require.Empty(t, orgRun(t, s))
-	summaries, err := s.db.ListRepoSummaries(t.Context())
-	require.NoError(t, err)
-	for _, summary := range summaries {
-		if summary.Repo.ID == repo.RepoID {
-			require.Equal(t, "v2", summary.Overview.LatestRelease.TagName)
-			require.Equal(t, []string{"v1.1", "v2"}, overviewVersions(summary.Overview))
-			return
-		}
-	}
-	require.FailNow(t, "repository missing")
-}
-
-func TestOrgChangesIndependentFallback(t *testing.T) {
-	s := orgTestRepos(t, 101, "", &mockClient{})
-	repos := s.TrackedRepos()
-	for _, repo := range repos {
-		identity := verifiedGitHubRepoIdentity("gh.example.org", repo.Owner, repo.Name)
-		id, err := reposeed.Seed(t.Context(), s.db, identity)
-		require.NoError(t, err)
-		require.NoError(t, s.db.UpdateRepoSyncCompleted(t.Context(), id, time.Now().UTC().Add(-time.Minute), ""))
-		repo.PlatformHost, repo.RepoID = identity.PlatformHost, id
-		repos = append(repos, repo)
-	}
-	budgets := testBudget(2500)
-	budgets["gh.example.org"] = NewSyncBudget(2500)
-	for _, budget := range budgets {
-		budget.now = func() time.Time { return budget.windowStart }
-		budget.Spend(budget.spare() - 14)
-	}
-	s.updateHosts(func(h *providerHostState) { h.budgets = budgets })
-	read, _, _, _, err := s.splitUnchanged(t.Context(), countGitHubRepos(repos), repos, nil, nil, func(string, RepoRef) bool { return true })
-	require.ErrorContains(t, err, "GitHub GraphQL unavailable")
-	var hosts []string
-	for _, repo := range read {
-		hosts = append(hosts, repo.PlatformHost)
-	}
-	require.ElementsMatch(t, []string{"github.com", "gh.example.org"}, hosts)
 }

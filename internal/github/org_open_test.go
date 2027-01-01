@@ -399,7 +399,7 @@ func TestOrgOpenCredentialQuota(t *testing.T) {
 				s.updateHosts(func(state *providerHostState) {
 					state.budgets = map[string]*SyncBudget{bucket: testBudget(16)["github.com"]}
 				})
-				require.Empty(t, orgRun(t, s))
+				require.Len(t, orgRun(t, s), 1)
 				require.EqualValues(t, 1, searches.Load())
 				return
 			}

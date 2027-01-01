@@ -184,7 +184,8 @@ func TestOrgChangesDaily(t *testing.T) {
 		first, next []string
 	}{
 		{5 * time.Minute, false, []string{"repo000"}, []string{"repo001"}},
-		{30 * time.Minute, true, []string{"repo000"}, nil},
+		{5 * time.Minute, true, []string{"repo000"}, nil},
+		{30 * time.Minute, true, []string{"repo000", "repo001"}, nil},
 		{time.Hour, false, []string{"repo000", "repo001", "repo002", "repo003", "repo004"}, []string{"repo005", "repo006", "repo007", "repo008", "repo009"}},
 	} {
 		t.Run(tc.interval.String(), func(t *testing.T) {
@@ -802,7 +803,7 @@ func TestOrgChangesSearchFallback(t *testing.T) {
 	require.Contains(t, s.Status().LastError, "0 of 1")
 	require.False(t, s.TrackedRepos()[0].Archived)
 	require.NotEmpty(t, first)
-	require.LessOrEqual(t, len(first)*14, budget.spare())
+	require.LessOrEqual(t, len(first)*14, budget.spare()+13)
 	second := orgRun(t, s)
 	require.NotEmpty(t, second)
 	for _, name := range second {
@@ -837,24 +838,33 @@ func TestOrgChangesKeepsRefreshedOverview(t *testing.T) {
 	s.syncRepoOverview(ctx, client, repo, repo.RepoID, false)
 	before := storedOverview(t, s.db)
 	require.Len(t, before.Releases, 2)
-	checked, _, _ := s.checkRepoBatch(ctx, g, due, map[int64]RepoRef{repo.RepoID: repo})
+	checked, _, _ := s.checkRepoBatch(ctx, g, due, map[int64]orgCandidate{repo.RepoID: {ref: repo}})
 	require.Equal(t, []int64{repo.RepoID}, checked)
 	require.Equal(t, before, storedOverview(t, s.db))
 }
 
 func TestOrgChangesUnseenReleases(t *testing.T) {
-	published := time.Now().UTC().Truncate(time.Second)
+	published := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 	server := orgServer(t, func(req orgRequest) string {
 		if strings.Contains(req.Query, "fragment summary") {
 			return repoAnswers(req, func(_ int, row map[string]any) {
+				row["releases"] = map[string]any{"nodes": []map[string]time.Time{
+					{"publishedAt": published}, {"publishedAt": published.Add(-time.Hour)}, {"publishedAt": published.Add(-2 * time.Hour)},
+				}}
 				row["latestRelease"] = map[string]string{"tagName": "v1", "name": "First release", "url": "https://example.com/v1", "publishedAt": published.Format(time.RFC3339)}
 			})
 		}
 		return ""
 	})
 	s := newOrgRepos(t, 101, server.URL, &mockClient{})
-	s.updateHosts(func(h *providerHostState) { h.budgets = map[string]*SyncBudget{"github.com": NewSyncBudget(100)} })
+	budget := NewSyncBudget(100)
+	budget.now = func() time.Time { return budget.windowStart }
+	budget.Spend(budget.spare())
+	s.updateHosts(func(h *providerHostState) { h.budgets = map[string]*SyncBudget{"github.com": budget} })
 	require.Empty(t, orgRun(t, s))
+	require.Empty(t, orgRun(t, s))
+	_, err := s.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_repos SET issues_full_read_at=NULL")
+	require.NoError(t, err)
 	require.Empty(t, orgRun(t, s))
 	summaries, err := s.db.ListRepoSummaries(t.Context())
 	require.NoError(t, err)
@@ -1034,7 +1044,8 @@ func TestOrgChangesRotatePendingChecks(t *testing.T) {
 }
 
 func TestOrgChangesBackport(t *testing.T) {
-	published := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	published := time.Now().UTC().Add(-24 * time.Hour).Truncate(time.Second)
+	backport := published.Add(23 * time.Hour)
 	server := orgServer(t, func(req orgRequest) string {
 		if !strings.Contains(req.Query, "fragment summary") {
 			return ""
@@ -1045,19 +1056,22 @@ func TestOrgChangesBackport(t *testing.T) {
 			}
 			row["latestRelease"] = map[string]string{"tagName": "v2", "publishedAt": published.Format(time.RFC3339)}
 			if strings.Contains(req.Query, "releases(") {
-				row["releases"] = map[string]any{"nodes": []map[string]string{{"tagName": "v1.1"}, {"tagName": "v2"}}}
+				row["releases"] = map[string]any{"nodes": []map[string]time.Time{{"publishedAt": backport}, {"publishedAt": published}}}
 			}
 		})
 	})
 	client := &mockClient{
 		latestRelease: &gh.RepositoryRelease{TagName: "v2", PublishedAt: makeTimestamp(published)},
-		listReleases:  []*gh.RepositoryRelease{{TagName: "v1.1"}, {TagName: "v2"}},
+		listReleases:  []*gh.RepositoryRelease{{TagName: "v1.1", PublishedAt: makeTimestamp(backport)}, {TagName: "v2", PublishedAt: makeTimestamp(published)}},
 	}
 	s := orgTestRepos(t, 101, server.URL, client)
 	repo := s.TrackedRepos()[0]
 	latest := db.RepoRelease{TagName: "v2", PublishedAt: &published}
 	require.NoError(t, s.db.UpsertRepoOverview(t.Context(), repo.RepoID, db.RepoOverview{LatestRelease: &latest, Releases: []db.RepoRelease{latest}}))
-	orgRun(t, s)
+	require.Equal(t, []string{repo.Name}, orgRun(t, s))
+	_, err := s.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_repos SET issues_full_read_at=NULL")
+	require.NoError(t, err)
+	require.Empty(t, orgRun(t, s))
 	summaries, err := s.db.ListRepoSummaries(t.Context())
 	require.NoError(t, err)
 	for _, summary := range summaries {

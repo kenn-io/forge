@@ -1438,7 +1438,6 @@ type RepoCheck struct {
 	ID                   int64
 	Issues, PullRequests int
 	LatestRelease        *string
-	ReleaseTags          string // space-separated; Git tag names have no spaces
 }
 
 func (d *DB) DueRepoChecks(ctx context.Context, ids []int64, before time.Time, limit int) ([]RepoCheck, error) {
@@ -1455,9 +1454,7 @@ func (d *DB) DueRepoChecks(ctx context.Context, ids []int64, before time.Time, l
           AND NOT EXISTS (SELECT 1 FROM forge_archive_items ai
             WHERE ai.repo_id = r.id AND ai.item_type = 'merge_request'
               AND ai.item_number = mr.number AND ai.lifecycle_state = 'removed_upstream')),
-        CASE WHEN o.repo_id IS NULL THEN NULL WHEN o.latest_release_published_at IS NOT NULL AND NOT o.latest_release_prerelease THEN o.latest_release_tag ELSE '' END,
-        coalesce((SELECT group_concat(json_extract(value, '$.tag_name'), ' ') FROM json_each(o.releases_json)
-          WHERE json_extract(value, '$.published_at') IS NOT NULL), '')
+        CASE WHEN o.repo_id IS NULL THEN NULL WHEN o.latest_release_published_at IS NOT NULL AND NOT o.latest_release_prerelease THEN o.latest_release_tag ELSE '' END
         FROM forge_repos r LEFT JOIN forge_repo_overviews o ON o.repo_id = r.id
         WHERE r.id IN (SELECT value FROM json_each(?)) AND (issues_full_read_at IS NULL OR issues_full_read_at <= ?)
         ORDER BY issues_full_read_at, r.id LIMIT ?`, string(payload), canonicalUTCTime(before), limit)
@@ -1468,7 +1465,7 @@ func (d *DB) DueRepoChecks(ctx context.Context, ids []int64, before time.Time, l
 	var result []RepoCheck
 	for rows.Next() {
 		var row RepoCheck
-		if err := rows.Scan(&row.ID, &row.Issues, &row.PullRequests, &row.LatestRelease, &row.ReleaseTags); err != nil {
+		if err := rows.Scan(&row.ID, &row.Issues, &row.PullRequests, &row.LatestRelease); err != nil {
 			return nil, err
 		}
 		result = append(result, row)

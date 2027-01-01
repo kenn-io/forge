@@ -164,7 +164,8 @@ func (s *Syncer) drainDetailQueue(
 	exhausted := make(map[string]bool)
 	repoResolutions := make(repoResolutionCache)
 
-	failed, batched := make(map[string]bool), make(map[string]bool)
+	failed := make(map[string]bool)
+	batched := make(map[string]bool)
 	for i := range queue {
 		if ctx.Err() != nil {
 			return nil

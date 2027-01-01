@@ -289,7 +289,7 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 			runErr = errors.Join(runErr, err)
 		}
 		if budget := s.hosts().budgets[key.bucket]; budget != nil {
-			share = min(share, budget.spare()/14-len(owed)-planned[key.bucket])
+			share = min(share, (budget.spare()+13)/14-len(owed)-planned[key.bucket])
 		}
 		before := len(first)
 		fresh = slices.DeleteFunc(fresh, func(c orgCandidate) bool {
@@ -354,10 +354,10 @@ func (s *Syncer) checkRepos(ctx context.Context, g *GraphQLFetcher, candidates [
 	const batchSize = 50
 	const period = 6 * time.Hour
 	before := at.Add(-12*time.Hour - issueFullReadInterval)
-	refs := make(map[int64]RepoRef, len(candidates))
+	refs := make(map[int64]orgCandidate, len(candidates))
 	ids := make([]int64, 0, len(candidates))
 	for _, c := range candidates {
-		refs[c.row.ID] = c.ref
+		refs[c.row.ID] = c
 		ids = append(ids, c.row.ID)
 	}
 	batches := (time.Duration(len(ids))*s.interval + batchSize*period - 1) / (batchSize * period)
@@ -396,40 +396,40 @@ type repoCheckAnswer struct {
 	Release  platform.Release `json:"latestRelease"`
 	Releases struct {
 		Nodes []struct {
-			TagName string
-			IsDraft bool
+			PublishedAt time.Time
 		}
 	} `json:"releases"`
 }
 
 // differs reports whether the answer disagrees with what is stored.
-func (r repoCheckAnswer) differs(row db.RepoCheck, ref RepoRef) bool {
+func (r repoCheckAnswer) differs(row db.RepoCheck, c orgCandidate, interval time.Duration) bool {
+	ref := c.ref
 	id, _ := ref.Key.ID()
 	if r.ID != id || !strings.EqualFold(r.Name, ref.Owner+"/"+ref.Name) || r.Archived != ref.Archived ||
 		r.Issues.Total != row.Issues || r.PRs.Total != row.PullRequests {
 		return true
 	}
-	if r.Archived || row.LatestRelease == nil {
+	if r.Archived {
 		return false
 	}
 	// A backport or prerelease can appear without moving the latest release.
-	stored := strings.Fields(row.ReleaseTags)
+	since := cmp.Or(c.lastRead(), c.row.CreatedAt).Add(-interval)
 	for _, release := range r.Releases.Nodes {
-		if !release.IsDraft && !slices.Contains(stored, release.TagName) {
+		if release.PublishedAt.After(since) {
 			return true
 		}
 	}
-	return r.Release.TagName != *row.LatestRelease
+	return row.LatestRelease != nil && r.Release.TagName != *row.LatestRelease
 }
 
-func (s *Syncer) checkRepoBatch(ctx context.Context, g *GraphQLFetcher, batch []db.RepoCheck, refs map[int64]RepoRef) (checked, changed, failed []int64) {
-	owner := refs[batch[0].ID].Owner
+func (s *Syncer) checkRepoBatch(ctx context.Context, g *GraphQLFetcher, batch []db.RepoCheck, refs map[int64]orgCandidate) (checked, changed, failed []int64) {
+	owner := refs[batch[0].ID].ref.Owner
 	var query strings.Builder
 	query.WriteString("query {")
 	for _, row := range batch {
-		fmt.Fprintf(&query, "r%d:repository(owner:%q,name:%q){...summary} ", row.ID, owner, refs[row.ID].Name)
+		fmt.Fprintf(&query, "r%d:repository(owner:%q,name:%q){...summary} ", row.ID, owner, refs[row.ID].ref.Name)
 	}
-	query.WriteString("} fragment summary on Repository {databaseId nameWithOwner isArchived issues(states:OPEN){totalCount} pullRequests(states:OPEN){totalCount} latestRelease{tagName name url publishedAt} releases(first:3,orderBy:{field:CREATED_AT,direction:DESC}){nodes{tagName isDraft}}}")
+	query.WriteString("} fragment summary on Repository {databaseId nameWithOwner isArchived issues(states:OPEN){totalCount} pullRequests(states:OPEN){totalCount} latestRelease{tagName name url publishedAt} releases(first:10,orderBy:{field:CREATED_AT,direction:DESC}){nodes{publishedAt}}}")
 	result, err := g.fetchBatch(tokenauth.WithGitHubOwner(ctx, owner), query.String(), nil)
 	missing, unknown := map[string]bool{}, map[string]bool{}
 	for _, problem := range result.Errors {
@@ -450,7 +450,6 @@ func (s *Syncer) checkRepoBatch(ctx context.Context, g *GraphQLFetcher, batch []
 	}
 	for _, row := range batch {
 		alias := "r" + strconv.FormatInt(row.ID, 10)
-		ref := refs[row.ID]
 		var repo repoCheckAnswer
 		switch {
 		case err != nil || unknown[alias]:
@@ -459,7 +458,7 @@ func (s *Syncer) checkRepoBatch(ctx context.Context, g *GraphQLFetcher, batch []
 			changed = append(changed, row.ID)
 		case json.Unmarshal(result.Data[alias], &repo, json.MatchCaseInsensitiveNames(true)) != nil:
 			failed = append(failed, row.ID)
-		case repo.differs(row, ref):
+		case repo.differs(row, refs[row.ID], s.interval):
 			changed = append(changed, row.ID)
 		default:
 			if !repo.Archived && row.LatestRelease == nil && repo.Release.TagName != "" {

@@ -3118,7 +3118,8 @@ test.describe("diff view", () => {
 
     const file = page.locator('[data-file-path="internal/server/config.go"]');
     await expect(file.getByText("No textual changes")).toBeVisible();
-    await expect(file.getByRole("status")).toHaveCount(0);
+    await expect(file.getByRole("status", { name: "Loading diff" })).toHaveCount(0);
+    await expect(file.getByRole("status")).toHaveText("");
   });
 
   test("empty added files with no hunk lines show empty state", async ({ page }) => {
@@ -3130,7 +3131,8 @@ test.describe("diff view", () => {
     await expect(treeFileItem(page, "fixtures/.gitkeep")).toHaveAttribute("data-item-git-status", "added");
     const file = page.locator('[data-file-path="fixtures/.gitkeep"]');
     await expect(file.getByText("No textual changes")).toBeVisible();
-    await expect(file.getByRole("status")).toHaveCount(0);
+    await expect(file.getByRole("status", { name: "Loading diff" })).toHaveCount(0);
+    await expect(file.getByRole("status")).toHaveText("");
     await expectPierreDiffCount(file, diffAdditionsSelector, 0);
     await expectPierreDiffCount(file, diffDeletionsSelector, 0);
     await expectPierreDiffCount(file, diffContextSelector, 0);

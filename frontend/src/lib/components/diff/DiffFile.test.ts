@@ -540,7 +540,8 @@ describe("DiffFile", () => {
     );
 
     await waitFor(() => {
-      expect(screen.queryByRole("status")).toBeNull();
+      expect(screen.queryByRole("status", { name: "Loading diff" })).toBeNull();
+      expect(screen.getByRole("status").textContent).toBe("");
       expect(screen.getByText("No textual changes")).toBeTruthy();
     });
   });
@@ -556,7 +557,8 @@ describe("DiffFile", () => {
     );
 
     await waitFor(() => {
-      expect(screen.queryByRole("status")).toBeNull();
+      expect(screen.queryByRole("status", { name: "Loading diff" })).toBeNull();
+      expect(screen.getByRole("status").textContent).toBe("");
       expect(screen.getByText("No textual changes")).toBeTruthy();
     });
   });

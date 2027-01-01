@@ -549,3 +549,24 @@ func TestOrgOpenArchiveBeforeDeadline(t *testing.T) {
 	}
 	require.EqualValues(t, 1, lookups.Load())
 }
+
+func TestOrgOpenIdleAdditionWithoutSpare(t *testing.T) {
+	ctx := t.Context()
+	var read atomic.Bool
+	server := orgServer(t, func(orgRequest) string { return "" })
+	s := orgTestRepos(t, 102, server.URL, &mockClient{listOpenPRsFn: func(_ context.Context, _, name string) ([]*gh.PullRequest, error) {
+		if name == "repo101" {
+			read.Store(true)
+		}
+		return nil, nil
+	}})
+	repos := s.TrackedRepos()
+	_, err := s.db.WriteDB().ExecContext(ctx, "UPDATE forge_repos SET last_sync_started_at=NULL,last_sync_completed_at=NULL WHERE id=?", repos[101].RepoID)
+	require.NoError(t, err)
+	budget := NewSyncBudget(2500)
+	budget.Spend(budget.spare())
+	s.updateHosts(func(h *providerHostState) { h.budgets = map[string]*SyncBudget{"github.com": budget} })
+	s.TriggerRunForAdded(ctx, repos[101:])
+	require.Eventually(t, func() bool { return !s.Syncing() }, 5*time.Second, 10*time.Millisecond)
+	require.True(t, read.Load())
+}

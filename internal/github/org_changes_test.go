@@ -42,6 +42,8 @@ func orgTestRepos(t *testing.T, n int, serverURL string, client Client) *Syncer 
 		require.NoError(t, d.UpdateRepoSyncCompleted(ctx, id, time.Now().UTC().Add(-time.Minute), ""))
 		repos = append(repos, RepoRef{Owner: "acme", Name: name, PlatformHost: "github.com", RepoID: id, Key: identity.Key})
 	}
+	_, err := d.WriteDB().ExecContext(ctx, "UPDATE forge_repos SET is_private=0")
+	require.NoError(t, err)
 	s := NewSyncer(map[string]Client{"github.com": client}, d, nil, repos, 5*time.Minute, nil, nil)
 	t.Cleanup(s.Stop)
 	if serverURL != "" {
@@ -485,6 +487,9 @@ func repoAnswers(req orgRequest, edit func(int, map[string]any)) string {
 		name := match[2]
 		n, _ := strconv.Atoi(name[4:])
 		row := map[string]any{"databaseId": testRepoID("acme", name), "nameWithOwner": "acme/" + name, "isArchived": false, "issues": map[string]int{"totalCount": 0}, "pullRequests": map[string]int{"totalCount": 0}, "latestRelease": nil}
+		if strings.Contains(req.Query, "visibility") {
+			row["visibility"] = "PUBLIC"
+		}
 		if edit != nil {
 			edit(n, row)
 		}
@@ -600,6 +605,36 @@ func TestOrgChangesPartialChecks(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestOrgChangesArchivedPrivacy(t *testing.T) {
+	server := orgServer(t, func(req orgRequest) string {
+		if !strings.Contains(req.Query, "fragment summary") {
+			return ""
+		}
+		return repoAnswers(req, func(i int, row map[string]any) {
+			row["isArchived"] = true
+			if _, ok := row["visibility"]; ok && i == 0 {
+				row["visibility"] = "PRIVATE"
+			}
+		})
+	})
+	client := &mockClient{getRepositoryFn: func(_ context.Context, owner, name string) (*gh.Repository, error) {
+		assert.Equal(t, "repo000", name)
+		return &gh.Repository{ID: new(testRepoID(owner, name)), Owner: &gh.User{Login: &owner}, Name: &name, Archived: new(true), Visibility: new("private")}, nil
+	}}
+	s := orgTestRepos(t, 101, server.URL, client)
+	repos := s.TrackedRepos()
+	for i := range repos {
+		repos[i].Archived = true
+	}
+	s.SetRepos(repos)
+	s.interval = 6 * time.Hour
+	orgRun(t, s)
+	row, err := s.db.GetRepoByID(t.Context(), repos[0].RepoID)
+	require.NoError(t, err)
+	require.NotNil(t, row.Private)
+	require.True(t, *row.Private)
 }
 
 func TestOrgChangesArchiveOnly(t *testing.T) {
@@ -850,7 +885,7 @@ func TestOrgChangesKeepsRefreshedOverview(t *testing.T) {
 	s.syncRepoOverview(ctx, client, repo, repo.RepoID, false)
 	before := storedOverview(t, s.db)
 	require.Len(t, before.Releases, 2)
-	checked, _, _ := s.checkRepoBatch(ctx, g, due, map[int64]orgCandidate{repo.RepoID: {ref: repo}})
+	checked, _, _ := s.checkRepoBatch(ctx, g, due, map[int64]orgCandidate{repo.RepoID: {ref: repo, row: db.Repo{Private: new(false)}}})
 	require.Equal(t, []int64{repo.RepoID}, checked)
 	require.Equal(t, before, storedOverview(t, s.db))
 }

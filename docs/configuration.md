@@ -1232,8 +1232,8 @@ base_path = "/"
   organization, Forge checks for new pushes, issues, pull requests, and comments
   across the account each sync. If GitHub can’t report changes, Forge reads
   repositories individually as spare requests allow, starting with the ones
-  it read least recently. Deleted issues and new releases can take up to a
-  day to appear. In repositories with no new activity, Forge refreshes checks
+  it read least recently. Deleted issues and new or deleted releases can take up
+  to a day to appear. In repositories with no new activity, Forge refreshes checks
   on pull requests with no edits for a day only when requests are spare,
   starting with the pull request it read least recently. Open a pull request
   or refresh a repository to check it right away.

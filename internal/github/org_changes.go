@@ -388,13 +388,14 @@ type repoCheckCount struct {
 }
 
 type repoCheckAnswer struct {
-	ID       int64            `json:"databaseId"`
-	Name     string           `json:"nameWithOwner"`
-	Archived bool             `json:"isArchived"`
-	Issues   repoCheckCount   `json:"issues"`
-	PRs      repoCheckCount   `json:"pullRequests"`
-	Release  platform.Release `json:"latestRelease"`
-	Releases struct {
+	ID         int64                         `json:"databaseId"`
+	Name       string                        `json:"nameWithOwner"`
+	Archived   bool                          `json:"isArchived"`
+	Visibility githubv4.RepositoryVisibility `json:"visibility"`
+	Issues     repoCheckCount                `json:"issues"`
+	PRs        repoCheckCount                `json:"pullRequests"`
+	Release    platform.Release              `json:"latestRelease"`
+	Releases   struct {
 		Nodes []struct {
 			PublishedAt time.Time
 		}
@@ -406,6 +407,7 @@ func (r repoCheckAnswer) differs(row db.RepoCheck, c orgCandidate, interval time
 	ref := c.ref
 	id, _ := ref.Key.ID()
 	if r.ID != id || !strings.EqualFold(r.Name, ref.Owner+"/"+ref.Name) || r.Archived != ref.Archived ||
+		c.row.Private == nil || *c.row.Private != (r.Visibility == githubv4.RepositoryVisibilityPrivate) ||
 		r.Issues.Total != row.Issues || r.PRs.Total != row.PullRequests {
 		return true
 	}
@@ -429,7 +431,7 @@ func (s *Syncer) checkRepoBatch(ctx context.Context, g *GraphQLFetcher, batch []
 	for _, row := range batch {
 		fmt.Fprintf(&query, "r%d:repository(owner:%q,name:%q){...summary} ", row.ID, owner, refs[row.ID].ref.Name)
 	}
-	query.WriteString("} fragment summary on Repository {databaseId nameWithOwner isArchived issues(states:OPEN){totalCount} pullRequests(states:OPEN){totalCount} latestRelease{tagName name url publishedAt} releases(first:10,orderBy:{field:CREATED_AT,direction:DESC}){nodes{publishedAt}}}")
+	query.WriteString("} fragment summary on Repository {databaseId nameWithOwner isArchived visibility issues(states:OPEN){totalCount} pullRequests(states:OPEN){totalCount} latestRelease{tagName name url publishedAt} releases(first:10,orderBy:{field:CREATED_AT,direction:DESC}){nodes{publishedAt}}}")
 	result, err := g.fetchBatch(tokenauth.WithGitHubOwner(ctx, owner), query.String(), nil)
 	missing, unknown := map[string]bool{}, map[string]bool{}
 	for _, problem := range result.Errors {

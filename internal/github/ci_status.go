@@ -269,10 +269,14 @@ func (s *Syncer) fetchGitHubCIStatus(
 
 	workflowRuns, err := client.ListAllWorkflowRunsForHeadSHA(ctx, repo.Owner, repo.Name, headSHA)
 	switch {
+	case err == nil:
+		if fetcher := s.fetcherForContext(ctx, repo); fetcher != nil {
+			fetcher.ClearWorkflowRunsRefused(repo.Owner, repo.Name)
+		}
 	case platformgithub.IsAccessRefusal(err):
 		// A refused list says nothing about which required workflows ran.
 		required.WorkflowPaths = nil
-	case err != nil:
+	default:
 		s.observeSync(ctx, repo, telemetry.SyncSourceChecks, err)
 		logSyncFailure(ctx, slog.LevelWarn, "list workflow runs for CI failed", err,
 			"repo", repo.Owner+"/"+repo.Name,

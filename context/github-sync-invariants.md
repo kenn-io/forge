@@ -94,8 +94,8 @@ live in [`notifications-in-activity.md`](./notifications-in-activity.md).
   then attempt (not check run ID alone), but only within one workflow and
   trigger, because workflows share job names. A check whose workflow run is
   unknown collapses by app and name, except that a newer suite's GitHub Actions
-  job never hides an older one that failed or still runs. Drop jobs of a
-  cancelled run replaced on the same commit (`WithoutReplacedRuns`), keep failed
+  job never hides an older one with an identifiable check suite that failed or
+  still runs. Drop jobs of a cancelled run replaced on the same commit (`WithoutReplacedRuns`), keep failed
   runs and unresolved
   required workflows, and preserve them across GraphQL rollups on the same head
   and base, along with any required check the rollup leaves out. After a new base

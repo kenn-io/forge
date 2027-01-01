@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/shurcooL/githubv4"
@@ -18,7 +17,6 @@ import (
 	"go.kenn.io/forge/internal/tokenauth"
 	"go.kenn.io/forge/platform"
 	platformgithub "go.kenn.io/forge/platform/github"
-	"golang.org/x/sync/errgroup"
 )
 
 type orgItem struct {
@@ -352,21 +350,14 @@ func (s *Syncer) checkRepos(ctx context.Context, g *GraphQLFetcher, candidates [
 		return nil, err
 	}
 	owed := make(map[int64]bool)
-	var reads errgroup.Group
-	reads.SetLimit(max(1, int(s.parallelism.Load())))
-	var mu sync.Mutex
 	for batch := range slices.Chunk(due, batchSize) {
-		reads.Go(func() error {
-			checked, changed, failed := s.checkRepoBatch(ctx, g, batch, refs)
-			mu.Lock()
-			for _, id := range changed {
-				owed[id] = true
-			}
-			mu.Unlock()
-			return errors.Join(s.db.MarkReposChecked(ctx, checked, at, nil), s.db.MarkReposChecked(ctx, changed, at.Add(-issueFullReadInterval), &at), s.db.MarkReposChecked(ctx, failed, before, nil))
-		})
+		checked, changed, failed := s.checkRepoBatch(ctx, g, batch, refs)
+		for _, id := range changed {
+			owed[id] = true
+		}
+		err = errors.Join(err, s.db.MarkReposChecked(ctx, checked, at, nil), s.db.MarkReposChecked(ctx, changed, at.Add(-issueFullReadInterval), &at), s.db.MarkReposChecked(ctx, failed, before, nil))
 	}
-	return owed, reads.Wait()
+	return owed, err
 }
 
 type repoCheckCount struct {

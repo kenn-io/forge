@@ -1232,10 +1232,12 @@ base_path = "/"
   organization, Forge checks for new pushes, issues, pull requests, and comments
   across the account each sync. If GitHub can’t report changes, Forge reads
   repositories individually as spare requests allow, starting with the ones
-  it read least recently. Forge refreshes running checks each sync. Deleted issues,
-  new releases, and checks that start or rerun after the last read can take
-  up to a day to appear. Open a pull request or refresh a repository to check
-  it right away.
+  it read least recently. When Forge has no spare requests, it refreshes
+  running checks on at most one pull request per account each sync among
+  those with no edits for a day in repositories with no new activity.
+  Deleted issues, new releases, and checks that start or rerun after the last
+  read can take up to a day to appear. Open a pull request or refresh a
+  repository to check it right away.
   When you add more than 100 repositories at once with one account and token,
   Forge lists open issues and pull requests first. Open one to load its details.
   Forge fetches comments, reviews, and checks for the rest over about a day,

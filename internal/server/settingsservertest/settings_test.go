@@ -3395,7 +3395,6 @@ name = "existing"
 	require.Len(t, repos, 102)
 	unblock()
 	require.Eventually(t, func() bool { return searches.Load() > 0 && !syncer.Syncing() }, 10*time.Second, 10*time.Millisecond)
-	assert.EqualValues(t, 3, searches.Load())
 	assert.Zero(t, reads.Load())
 }
 

@@ -21,10 +21,14 @@ type RequiredChecks struct {
 	// WorkflowPaths are workflow files that must run on the pull request. A path
 	// appears once for each repository whose file of that path is required.
 	WorkflowPaths []string
-	// MergeRulesComplete is true when GitHub branch rulesets were readable
-	// (not refused), so all three forbid flags below are authoritative and may
-	// replace previously stored restrictions.
-	MergeRulesComplete bool
+	// RulesetsComplete is true when GitHub branch rulesets were readable
+	// (not refused), making ForbidSquashMerge and ForbidRebaseMerge
+	// authoritative.
+	RulesetsComplete bool
+	// ProtectionComplete is true when classic branch protection was readable
+	// (not refused). Together with RulesetsComplete, this makes
+	// ForbidMergeCommit authoritative as well.
+	ProtectionComplete bool
 	ForbidMergeCommit  bool
 	ForbidSquashMerge  bool
 	ForbidRebaseMerge  bool
@@ -52,7 +56,7 @@ func (c *Client) GetRequiredChecks(ctx context.Context, owner, repo, branch stri
 		return RequiredChecks{}, err
 	}
 	if err == nil {
-		required.MergeRulesComplete = true
+		required.RulesetsComplete = true
 	}
 	for _, page := range pages {
 		for _, rule := range page.RequiredStatusChecks {
@@ -102,6 +106,9 @@ func (c *Client) GetRequiredChecks(ctx context.Context, owner, repo, branch stri
 	protection, err := c.getBranchProtection(ctx, owner, repo, branch)
 	if err != nil && !IsAccessRefusal(err) {
 		return RequiredChecks{}, err
+	}
+	if err == nil {
+		required.ProtectionComplete = true
 	}
 	if protection != nil {
 		if checks := protection.RequiredStatusChecks; checks != nil {

@@ -86,4 +86,15 @@ func TestBranchMergeRulesAndRepoMergeDialogFieldsRoundTrip(t *testing.T) {
 	updated, err := database.GetBranchMergeRules(ctx, repoID, "dev")
 	require.NoError(err)
 	assert.Equal([]string{"merge"}, updated.DisallowedMethods())
+
+	// Readable rulesets with refused classic branch protection update squash/rebase
+	// restrictions while preserving an existing forbid_merge_commit restriction.
+	require.NoError(database.UpsertBranchRulesetMergeRules(ctx, repoID, "dev", db.BranchMergeRules{
+		ForbidMergeCommit: false,
+		ForbidSquashMerge: true,
+		ForbidRebaseMerge: false,
+	}))
+	partial, err := database.GetBranchMergeRules(ctx, repoID, "dev")
+	require.NoError(err)
+	assert.Equal([]string{"merge", "squash"}, partial.DisallowedMethods())
 }

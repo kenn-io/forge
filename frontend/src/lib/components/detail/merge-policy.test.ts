@@ -126,14 +126,24 @@ describe("defaultMergeCommit", () => {
     expect(defaultMergeCommit({ ...base, body: mixedSignedOff }).message).toBe(
       `Summary.\n\nnot a trailer\nSigned-off-by: Alice <alice@example.com>\n${coAuthor}`,
     );
+
+    const underMarkdownHeading = "Summary.\n\n## Credits\nCo-authored-by: Alice <alice@example.com>";
+    expect(defaultMergeCommit({ ...base, body: underMarkdownHeading }).message).toBe(
+      `Summary.\n\n## Credits\nCo-authored-by: Alice <alice@example.com>\n${coAuthor}`,
+    );
   });
 
-  it("keeps a blank line after prose or bare URLs", () => {
+  it("keeps a blank line after prose, headings without trailers, or bare URLs", () => {
     expect(defaultMergeCommit({ ...base, body: "See https://example.com/pr/1" }).message).toBe(
       `See https://example.com/pr/1\n\n${coAuthor}`,
     );
     expect(defaultMergeCommit({ ...base, body: "https://example.com/pr/1" }).message).toBe(
       `https://example.com/pr/1\n\n${coAuthor}`,
     );
+    expect(defaultMergeCommit({ ...base, body: "## Summary" }).message).toBe(`## Summary\n\n${coAuthor}`);
+    expect(
+      defaultMergeCommit({ ...base, body: "Summary.\n\nProse line\n## Credits\nCo-authored-by: Alice <a@b.c>" })
+        .message,
+    ).toBe(`Summary.\n\nProse line\n## Credits\nCo-authored-by: Alice <a@b.c>\n\n${coAuthor}`);
   });
 });

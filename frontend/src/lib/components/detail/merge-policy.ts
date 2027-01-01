@@ -154,6 +154,10 @@ function endsWithGitTrailerBlock(message: string): boolean {
   let inTrailer = false;
   for (let i = start; i < lines.length; i += 1) {
     const line = lines[i]!;
+    if (line.startsWith("#")) {
+      inTrailer = false;
+      continue;
+    }
     if (GIT_CHERRY_PICK_LINE.test(line)) {
       trailerLines += 1;
       hasGitGenerated = true;

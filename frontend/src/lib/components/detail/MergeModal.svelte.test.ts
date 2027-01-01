@@ -235,25 +235,40 @@ describe("MergeModal default commit message", () => {
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Merge now" }).disabled).toBe(true);
   });
 
-  it("drops methods that become disallowed while the modal is open", async () => {
+  it("blocks submission until the user confirms an allowed method after rules change", async () => {
     const { rerender } = render(MergeModal, {
       props: {
         ...baseProps,
+        deferUntilChecksPass: true,
         allowSquash: true,
         allowMerge: true,
         allowRebase: false,
       },
     });
-    expect(screen.getByRole("button", { name: "Squash and merge" })).toBeTruthy();
+    await fireEvent.click(screen.getByRole("radio", { name: "Create a merge commit" }));
 
     await rerender({
       ...baseProps,
-      allowSquash: false,
-      allowMerge: true,
+      deferUntilChecksPass: true,
+      allowSquash: true,
+      allowMerge: false,
       allowRebase: false,
     });
-    expect(screen.queryByRole("radio", { name: "Squash and merge" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Create a merge commit" })).toBeTruthy();
+    expect(screen.queryByRole("radio", { name: "Create a merge commit" })).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("Selected merge method is no longer allowed");
+    const mergeNow = screen.getByRole<HTMLButtonElement>("button", { name: "Merge now" });
+    const mergeAfterCI = screen.getByRole<HTMLButtonElement>("button", { name: "Merge after CI" });
+    expect(mergeNow.disabled).toBe(true);
+    expect(mergeAfterCI.disabled).toBe(true);
+    await fireEvent.click(mergeNow);
+    expect(mockMergePull).not.toHaveBeenCalled();
+
+    // Selecting the remaining allowed method re-enables merge and submits it.
+    await fireEvent.click(screen.getByRole("radio", { name: "Squash and merge" }));
+    expect(mergeNow.disabled).toBe(false);
+    await fireEvent.click(mergeNow);
+    expect(mockMergePull).toHaveBeenCalledOnce();
+    expect(mockMergePull.mock.calls[0]?.[2]).toMatchObject({ method: "squash" });
   });
 
   it("keeps default commit text on merge queue submissions in case of direct fallback", async () => {

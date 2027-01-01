@@ -200,8 +200,9 @@ const ciRefreshCalls = 5
 const ciRefreshWarning = "Could not refresh CI checks; showing last known status."
 
 type branchMergeRulesObservation struct {
-	rules    db.BranchMergeRules
-	complete bool
+	rules              db.BranchMergeRules
+	rulesetsComplete   bool
+	protectionComplete bool
 }
 
 type ciStatusFetchResult struct {
@@ -223,7 +224,8 @@ func (s *Syncer) persistBranchMergeRules(
 	if obs == nil || branch == "" {
 		return
 	}
-	if obs.complete {
+	switch {
+	case obs.rulesetsComplete && obs.protectionComplete:
 		if err := s.db.UpsertBranchMergeRules(ctx, repoID, branch, obs.rules); err != nil {
 			slog.Warn("persist branch merge rules failed",
 				"repo_id", repoID,
@@ -231,9 +233,15 @@ func (s *Syncer) persistBranchMergeRules(
 				"err", err,
 			)
 		}
-		return
-	}
-	if obs.rules.ForbidMergeCommit {
+	case obs.rulesetsComplete:
+		if err := s.db.UpsertBranchRulesetMergeRules(ctx, repoID, branch, obs.rules); err != nil {
+			slog.Warn("persist branch ruleset merge rules failed",
+				"repo_id", repoID,
+				"branch", branch,
+				"err", err,
+			)
+		}
+	case obs.rules.ForbidMergeCommit:
 		if err := s.db.RecordBranchLinearHistory(ctx, repoID, branch); err != nil {
 			slog.Warn("record branch linear history failed",
 				"repo_id", repoID,
@@ -306,14 +314,15 @@ func (s *Syncer) fetchGitHubCIStatus(
 			)
 			return ciStatusFetchResult{Warning: ciRefreshWarning}, nil
 		}
-		if required.MergeRulesComplete || required.ForbidMergeCommit {
+		if required.RulesetsComplete || required.ForbidMergeCommit {
 			branchMergeRules = &branchMergeRulesObservation{
 				rules: db.BranchMergeRules{
 					ForbidMergeCommit: required.ForbidMergeCommit,
 					ForbidSquashMerge: required.ForbidSquashMerge,
 					ForbidRebaseMerge: required.ForbidRebaseMerge,
 				},
-				complete: required.MergeRulesComplete,
+				rulesetsComplete:   required.RulesetsComplete,
+				protectionComplete: required.ProtectionComplete,
 			}
 		}
 	}

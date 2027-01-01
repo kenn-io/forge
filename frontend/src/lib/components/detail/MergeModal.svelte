@@ -239,14 +239,20 @@
     return out;
   });
 
-  let chosenMethod = $state<Method | undefined>(undefined);
+  // Captured at open so a background rule update cannot silently switch the
+  // active merge method; if the active choice becomes disallowed, the user
+  // must explicitly select a remaining allowed method before submitting.
+  let chosenMethod = $state<Method | undefined>(untrack(() => methods[0]?.value));
+  const chosenMethodDisallowed = $derived(
+    !mergeQueue && chosenMethod !== undefined && !methods.some((m) => m.value === chosenMethod),
+  );
   const selectedMethod = $derived<Method>(
     chosenMethod !== undefined && methods.some((m) => m.value === chosenMethod)
       ? chosenMethod
       : (methods[0]?.value ?? "squash"),
   );
   const noMergeMethod = $derived(!mergeQueue && methods.length === 0);
-  const mergeBlocked = $derived(headPinMissing || targetDraft || noMergeMethod);
+  const mergeBlocked = $derived(headPinMissing || targetDraft || noMergeMethod || chosenMethodDisallowed);
   let bypassRules = $state(false);
   const immediateAllowed = $derived(!targetImmediateBlocked || (targetCanBypass && bypassRules));
   // Only Forge's worker merges over the rules; GitHub auto-merge cannot.
@@ -266,7 +272,9 @@
 
   // The primary action merges immediately unless it queues a deferred merge.
   const primaryBlocked = $derived(mergeBlocked || (!offerDeferredMerge && !immediateAllowed));
-  const fastForwardSelected = $derived(!mergeQueue && fastForwardMerge && selectedMethod === "merge");
+  const fastForwardSelected = $derived(
+    !mergeQueue && !chosenMethodDisallowed && fastForwardMerge && selectedMethod === "merge",
+  );
   const hideCommitMessage = $derived(mergeQueue || fastForwardSelected);
   const initialCommit = untrack(() =>
     defaultMergeCommit({
@@ -373,6 +381,7 @@
   }
 
   function methodLabel(): string {
+    if (chosenMethodDisallowed) return "Merge";
     return methods.find((m) => m.value === selectedMethod)?.label ?? "Merge";
   }
 
@@ -431,18 +440,22 @@
     {:else if stackNote}
       <p class="stack-note">{stackNote}</p>
     {/if}
-    {#if !mergeQueue && methods.length > 1}
+    {#if !mergeQueue && (methods.length > 1 || (chosenMethodDisallowed && methods.length > 0))}
       <div class="field">
         <span class="field-label">Merge method</span>
         <SegmentedControl
           ariaLabel="Merge method"
           options={methods}
-          value={selectedMethod}
+          value={chosenMethodDisallowed ? "" : selectedMethod}
           onchange={(value) => {
             chosenMethod = value as Method;
           }}
         />
       </div>
+    {/if}
+
+    {#if chosenMethodDisallowed && methods.length > 0}
+      <div class="ci-defer-note" role="alert">Selected merge method is no longer allowed on this branch.</div>
     {/if}
 
     {#if !mergeQueue && squashOnMerge}

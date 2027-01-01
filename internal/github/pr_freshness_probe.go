@@ -66,7 +66,7 @@ const prCompleteFreshnessFields = prCommonFreshnessFields + `
   reviewThreads(first: 25) {
     totalCount
     nodes {
-      isResolved isOutdated path line startLine originalLine originalStartLine diffSide
+      isResolved isOutdated path line startLine originalLine originalStartLine diffSide startDiffSide
       comments(first: 100) {
         totalCount
         nodes { updatedAt isMinimized minimizedReason }

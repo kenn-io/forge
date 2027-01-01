@@ -219,6 +219,70 @@ func TestConvertGQLPRIncludesReviewThreads(t *testing.T) {
 	assert.JSONEq(`{"provider_hidden":true,"provider_hidden_reason":"ABUSE"}`, thread.MetadataJSON)
 }
 
+func TestConvertGQLPRPreservesStartDiffSideAndOutdatedCommit(t *testing.T) {
+	t.Parallel()
+
+	assert := assert.New(t)
+	require := require.New(t)
+	startLine := 48
+	startSide := "LEFT"
+	input := platformgithub.GraphQLPR{}
+	crossSide := platformgithub.GraphQLReviewThread{
+		ID:            githubv4.ID("PRRT_cross"),
+		Path:          "src/main.go",
+		Line:          51,
+		OriginalLine:  51,
+		StartLine:     &startLine,
+		DiffSide:      "RIGHT",
+		StartDiffSide: &startSide,
+	}
+	crossSide.Comments.Nodes = []platformgithub.GraphQLReviewThreadComment{{
+		ID:          githubv4.ID("PRRC_cross"),
+		DatabaseId:  201,
+		Body:        "spans removed to added",
+		Path:        "src/main.go",
+		Line:        51,
+		SubjectType: "LINE",
+		Commit: &struct {
+			OID string `graphql:"oid"`
+		}{OID: "head-sha"},
+		OriginalCommit: &struct {
+			OID string `graphql:"oid"`
+		}{OID: "head-sha"},
+	}}
+	outdated := platformgithub.GraphQLReviewThread{
+		ID:           githubv4.ID("PRRT_outdated"),
+		IsOutdated:   true,
+		Path:         "src/main.go",
+		Line:         0,
+		OriginalLine: 113,
+		DiffSide:     "RIGHT",
+	}
+	outdated.Comments.Nodes = []platformgithub.GraphQLReviewThreadComment{{
+		ID:           githubv4.ID("PRRC_outdated"),
+		DatabaseId:   202,
+		Body:         "```suggestion\nreplacement\n```",
+		Path:         "src/main.go",
+		OriginalLine: 113,
+		SubjectType:  "LINE",
+		Commit: &struct {
+			OID string `graphql:"oid"`
+		}{OID: "new-head"},
+		OriginalCommit: &struct {
+			OID string `graphql:"oid"`
+		}{OID: "old-head"},
+	}}
+	input.ReviewThreads.Nodes = []platformgithub.GraphQLReviewThread{crossSide, outdated}
+
+	bulk := convertGQLPR(&input)
+	require.Len(bulk.ReviewThreads, 2)
+	assert.Equal("left", bulk.ReviewThreads[0].Range.StartSide)
+	assert.Equal("right", bulk.ReviewThreads[0].Range.Side)
+	assert.Equal(113, bulk.ReviewThreads[1].Range.Line)
+	assert.Equal("old-head", bulk.ReviewThreads[1].Range.DiffHeadSHA)
+	assert.Equal("old-head", bulk.ReviewThreads[1].Range.CommitSHA)
+}
+
 func TestReviewThreadActivityStartsAtPublication(t *testing.T) {
 	t.Parallel()
 	drafted := time.Date(2026, 5, 27, 16, 0, 0, 0, time.UTC)

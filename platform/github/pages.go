@@ -36,6 +36,7 @@ type githubArchiveReviewThreadCursor struct {
 	IsOutdated        bool   `json:"is_outdated,omitempty"`
 	Path              string `json:"path,omitempty"`
 	Side              string `json:"side,omitempty"`
+	StartSide         string `json:"start_side,omitempty"`
 	StartLine         *int   `json:"start_line,omitempty"`
 	OriginalStartLine *int   `json:"original_start_line,omitempty"`
 	Line              int    `json:"line,omitempty"`
@@ -50,7 +51,7 @@ query($owner: String!, $repo: String!, $number: Int!, $cursor: String) {
         edges {
           cursor
           node {
-            id isResolved isOutdated path line originalLine startLine originalStartLine diffSide
+            id isResolved isOutdated path line originalLine startLine originalStartLine diffSide startDiffSide
             comments(first: 100) {
               nodes { id databaseId fullDatabaseId pullRequestReview { databaseId fullDatabaseId } subjectType body author { login __typename } authorAssociation path line originalLine diffHunk url commit { oid } originalCommit { oid } isMinimized minimizedReason state publishedAt createdAt updatedAt }
               pageInfo { hasNextPage endCursor }
@@ -279,6 +280,7 @@ func (c *Client) ListInventoryReviewThreadsPage(
 								StartLine         *int                                 `json:"startLine"`
 								OriginalStartLine *int                                 `json:"originalStartLine"`
 								Side              string                               `json:"diffSide"`
+								StartSide         string                               `json:"startDiffSide"`
 								Comments          graphQLReviewThreadCommentConnection `json:"comments"`
 							} `json:"node"`
 						} `json:"edges"`
@@ -310,7 +312,7 @@ func (c *Client) ListInventoryReviewThreadsPage(
 		node := edge.Node
 		thread := PullRequestReviewThread{
 			NodeID: node.NodeID, IsResolved: node.IsResolved, IsOutdated: node.IsOutdated,
-			Path: node.Path, Side: node.Side, StartLine: node.StartLine,
+			Path: node.Path, Side: node.Side, StartSide: node.StartSide, StartLine: node.StartLine,
 			OriginalStartLine: node.OriginalStartLine, Line: node.Line, OriginalLine: node.OriginalLine,
 		}
 		for _, comment := range node.Comments.Nodes {
@@ -494,7 +496,7 @@ func encodeGitHubArchiveReviewCursor(cursor githubArchiveReviewCursor) (string, 
 func archiveReviewThreadCursor(thread PullRequestReviewThread) githubArchiveReviewThreadCursor {
 	return githubArchiveReviewThreadCursor{
 		NodeID: thread.NodeID, IsResolved: thread.IsResolved, IsOutdated: thread.IsOutdated,
-		Path: thread.Path, Side: thread.Side, StartLine: thread.StartLine,
+		Path: thread.Path, Side: thread.Side, StartSide: thread.StartSide, StartLine: thread.StartLine,
 		OriginalStartLine: thread.OriginalStartLine, Line: thread.Line, OriginalLine: thread.OriginalLine,
 	}
 }
@@ -502,7 +504,7 @@ func archiveReviewThreadCursor(thread PullRequestReviewThread) githubArchiveRevi
 func (cursor githubArchiveReviewThreadCursor) thread() PullRequestReviewThread {
 	return PullRequestReviewThread{
 		NodeID: cursor.NodeID, IsResolved: cursor.IsResolved, IsOutdated: cursor.IsOutdated,
-		Path: cursor.Path, Side: cursor.Side, StartLine: cursor.StartLine,
+		Path: cursor.Path, Side: cursor.Side, StartSide: cursor.StartSide, StartLine: cursor.StartLine,
 		OriginalStartLine: cursor.OriginalStartLine, Line: cursor.Line, OriginalLine: cursor.OriginalLine,
 	}
 }

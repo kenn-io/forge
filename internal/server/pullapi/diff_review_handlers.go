@@ -295,7 +295,11 @@ func validateReviewSuggestionThread(thread db.MRReviewThread, expectedHeadSHA st
 	if strings.TrimSpace(lineRange.Path) == "" {
 		return huma.Error400BadRequest("review thread path is missing")
 	}
-	if strings.ToLower(strings.TrimSpace(lineRange.Side)) != "right" {
+	if strings.EqualFold(strings.TrimSpace(lineRange.LineType), "file") {
+		return huma.Error400BadRequest("suggestions on file comments cannot be applied")
+	}
+	if strings.ToLower(strings.TrimSpace(lineRange.Side)) != "right" ||
+		(lineRange.StartLine != nil && strings.ToLower(strings.TrimSpace(lineRange.StartSide)) == "left") {
 		return huma.Error400BadRequest("suggestions on removed lines cannot be applied")
 	}
 	if lineRange.Line <= 0 {

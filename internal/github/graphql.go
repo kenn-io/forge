@@ -340,12 +340,17 @@ func platformReviewThreadsFromGQL(threads []platformgithub.GraphQLReviewThread) 
 	var out []platform.MergeRequestReviewThread
 	for i := range threads {
 		thread := &threads[i]
+		startSide := ""
+		if thread.StartDiffSide != nil {
+			startSide = *thread.StartDiffSide
+		}
 		normalizedThread := platformgithub.PullRequestReviewThread{
 			NodeID:            fmt.Sprint(thread.ID),
 			IsResolved:        thread.IsResolved,
 			IsOutdated:        thread.IsOutdated,
 			Path:              thread.Path,
 			Side:              thread.DiffSide,
+			StartSide:         startSide,
 			StartLine:         thread.StartLine,
 			OriginalStartLine: thread.OriginalStartLine,
 			Line:              thread.Line,

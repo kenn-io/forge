@@ -1695,7 +1695,7 @@ func TestListPullRequestReviewThreads(t *testing.T) {
 		queries = append(queries, request.Query)
 		w.Header().Set("Content-Type", "application/json")
 		if calls == 1 {
-			_, _ = w.Write([]byte(`{"data":{"repository":{"pullRequest":{"reviewThreads":{"edges":[{"cursor":"thread-1","node":{"id":"PRRT_1","isResolved":false,"isOutdated":false,"path":"src/main.go","line":12,"originalLine":12,"startLine":10,"originalStartLine":10,"diffSide":"RIGHT","comments":{"nodes":[{"id":"PRRC_1","databaseId":101,"fullDatabaseId":"3312100450","body":"inline note","path":"src/main.go","line":12,"originalLine":12,"subjectType":"LINE","diffHunk":"@@","url":"https://github.example/pr#discussion_r101","author":{"login":"reviewer"},"commit":{"oid":"head-sha"},"originalCommit":{"oid":"original-sha"},"pullRequestReview":{"databaseId":201},"isMinimized":true,"minimizedReason":"OFF_TOPIC","createdAt":"2026-05-27T16:01:31Z","updatedAt":"2026-05-27T16:02:31Z"}],"pageInfo":{"hasNextPage":true,"endCursor":"comment-cursor-1"}}}}],"pageInfo":{"hasNextPage":true,"endCursor":"cursor-1"}}}}}}`))
+			_, _ = w.Write([]byte(`{"data":{"repository":{"pullRequest":{"reviewThreads":{"edges":[{"cursor":"thread-1","node":{"id":"PRRT_1","isResolved":false,"isOutdated":false,"path":"src/main.go","line":12,"originalLine":12,"startLine":10,"originalStartLine":10,"diffSide":"RIGHT","startDiffSide":"LEFT","comments":{"nodes":[{"id":"PRRC_1","databaseId":101,"fullDatabaseId":"3312100450","body":"inline note","path":"src/main.go","line":12,"originalLine":12,"subjectType":"LINE","diffHunk":"@@","url":"https://github.example/pr#discussion_r101","author":{"login":"reviewer"},"commit":{"oid":"head-sha"},"originalCommit":{"oid":"original-sha"},"pullRequestReview":{"databaseId":201},"isMinimized":true,"minimizedReason":"OFF_TOPIC","createdAt":"2026-05-27T16:01:31Z","updatedAt":"2026-05-27T16:02:31Z"}],"pageInfo":{"hasNextPage":true,"endCursor":"comment-cursor-1"}}}}],"pageInfo":{"hasNextPage":true,"endCursor":"cursor-1"}}}}}}`))
 			return
 		}
 		if calls == 2 {
@@ -1721,6 +1721,7 @@ func TestListPullRequestReviewThreads(t *testing.T) {
 	assert.False(threads[0].IsOutdated)
 	assert.Equal("src/main.go", threads[0].Path)
 	assert.Equal("RIGHT", threads[0].Side)
+	assert.Equal("LEFT", threads[0].StartSide)
 	require.NotNil(threads[0].StartLine)
 	assert.Equal(10, *threads[0].StartLine)
 	assert.Equal(12, threads[0].Line)
@@ -1747,6 +1748,7 @@ func TestListPullRequestReviewThreads(t *testing.T) {
 	assert.Equal([]string{http.MethodPost, http.MethodPost, http.MethodPost}, methods)
 	assert.Equal([]string{"application/json", "application/json", "application/json"}, contentTypes)
 	require.Len(queries, 3)
+	assert.Contains(queries[0], "startDiffSide")
 	for _, query := range queries {
 		assert.Contains(query, "isMinimized")
 		assert.Contains(query, "minimizedReason")

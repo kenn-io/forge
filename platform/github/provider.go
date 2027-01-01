@@ -1612,15 +1612,36 @@ func GithubReviewLineRange(
 	if side != "left" {
 		side = "right"
 	}
-	line := FirstPositive(thread.Line, thread.OriginalLine, comment.Line, comment.OriginalLine)
-	startLine := thread.StartLine
-	if startLine == nil {
+	isFile := strings.EqualFold(comment.SubjectType, "FILE")
+	currentLine := FirstPositive(thread.Line, comment.Line)
+	outdated := !isFile && (thread.IsOutdated || currentLine == 0)
+
+	var line int
+	var startLine *int
+	var commitSHA string
+	if outdated {
+		// GitHub can leave comment.CommitID on the newest head even when a
+		// thread is outdated or has no current line; keep the original line
+		// bound to the original commit so outdated threads never attach or
+		// apply to unrelated lines on the current head.
+		line = FirstPositive(thread.OriginalLine, comment.OriginalLine, currentLine)
 		startLine = thread.OriginalStartLine
+		if startLine == nil {
+			startLine = thread.StartLine
+		}
+		commitSHA = comment.OriginalCommitID
+	} else {
+		line = FirstPositive(currentLine, thread.OriginalLine, comment.OriginalLine)
+		startLine = thread.StartLine
+		if startLine == nil {
+			startLine = thread.OriginalStartLine
+		}
+		commitSHA = FirstNonEmpty(comment.CommitID, comment.OriginalCommitID)
 	}
 	lineType := "add"
 	var oldLine *int
 	var newLine *int
-	if strings.EqualFold(comment.SubjectType, "FILE") {
+	if isFile {
 		lineType = "file"
 	} else if side == "left" {
 		lineType = "delete"
@@ -1628,11 +1649,10 @@ func GithubReviewLineRange(
 	} else {
 		newLine = &line
 	}
-	commitSHA := FirstNonEmpty(comment.CommitID, comment.OriginalCommitID)
 	return platform.DiffReviewLineRange{
 		Path:        FirstNonEmpty(thread.Path, comment.Path),
 		Side:        side,
-		StartSide:   GithubReviewStartSide(side, startLine),
+		StartSide:   GithubReviewStartSide(side, thread.StartSide, startLine),
 		StartLine:   startLine,
 		Line:        line,
 		OldLine:     oldLine,
@@ -1643,11 +1663,18 @@ func GithubReviewLineRange(
 	}
 }
 
-func GithubReviewStartSide(side string, startLine *int) string {
+func GithubReviewStartSide(side, startSide string, startLine *int) string {
 	if startLine == nil {
 		return ""
 	}
-	return side
+	switch strings.ToLower(startSide) {
+	case "left":
+		return "left"
+	case "right":
+		return "right"
+	default:
+		return side
+	}
 }
 
 func GithubInt64ID(id int64) string {

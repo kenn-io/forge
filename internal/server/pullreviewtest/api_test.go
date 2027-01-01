@@ -28,6 +28,7 @@ import (
 	servertest "go.kenn.io/forge/internal/testutil/servertest"
 
 	ghclient "go.kenn.io/forge/internal/github"
+	"go.kenn.io/forge/internal/platformdb"
 	"go.kenn.io/forge/internal/server"
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/server/pullapi"
@@ -3251,6 +3252,131 @@ func TestAPIApplyReviewSuggestionPassesHeadRepoToGitHubProvider(t *testing.T) {
 		"https://github.example.com/fork/widget.git",
 		provider.AppliedSuggestions[0].HeadRepoCloneURL,
 	)
+}
+
+func TestAPIApplyReviewSuggestionRejectsOutdatedGitHubSuggestionAndCrossSideRange(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	assert := assert.New(t)
+	require := require.New(t)
+	caps := platform.Capabilities{
+		ReadRepositories:            true,
+		ReadMergeRequests:           true,
+		ReadIssues:                  true,
+		ReadComments:                true,
+		ReviewSuggestionApplication: true,
+		MutationHeadBinding:         true,
+		ReadReviewThreads:           true,
+	}
+	srv, database, provider := setupGitHubCapabilityServerWithProvider(
+		t, &caps, "https://github.example.com/acme/widget.git",
+	)
+	ctx := t.Context()
+
+	repo, err := database.GetRepoByIdentity(ctx, db.RepoIdentity{
+		Platform:     "github",
+		PlatformHost: "github.example.com",
+		RepoPath:     "acme/widget",
+	})
+	require.NoError(err)
+	require.NotNil(repo)
+	mr, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repo.ID, 7)
+	require.NoError(err)
+	require.NotNil(mr)
+
+	now := time.Date(2026, 5, 27, 16, 1, 31, 0, time.UTC)
+	outdatedConverted := platformgithub.GithubReviewThreadComment(
+		platformgithub.PullRequestReviewThread{
+			NodeID:       "PRRT_outdated",
+			IsOutdated:   true,
+			Path:         "pkg/service.go",
+			Side:         "RIGHT",
+			Line:         0,
+			OriginalLine: 113,
+		},
+		platformgithub.PullRequestReviewThreadComment{
+			NodeID:           "PRRC_outdated",
+			DatabaseID:       9101,
+			SubjectType:      "LINE",
+			Body:             "```suggestion\nreturn updated()\n```",
+			AuthorLogin:      "reviewer",
+			OriginalLine:     113,
+			CommitID:         "abc123",
+			OriginalCommitID: "old000",
+			CreatedAt:        now,
+			UpdatedAt:        now,
+		},
+	)
+	startLine := 48
+	crossSideConverted := platformgithub.GithubReviewThreadComment(
+		platformgithub.PullRequestReviewThread{
+			NodeID:       "PRRT_cross",
+			Path:         "pkg/service.go",
+			Side:         "RIGHT",
+			StartSide:    "LEFT",
+			StartLine:    &startLine,
+			Line:         51,
+			OriginalLine: 51,
+		},
+		platformgithub.PullRequestReviewThreadComment{
+			NodeID:           "PRRC_cross",
+			DatabaseID:       9102,
+			SubjectType:      "LINE",
+			Body:             "```suggestion\nreturn updated()\n```",
+			AuthorLogin:      "reviewer",
+			Line:             51,
+			OriginalLine:     51,
+			CommitID:         "abc123",
+			OriginalCommitID: "abc123",
+			CreatedAt:        now,
+			UpdatedAt:        now,
+		},
+	)
+	_, reviewThreads := platformdb.DBReviewThreads([]platform.MergeRequestReviewThread{
+		outdatedConverted,
+		crossSideConverted,
+	})
+	require.NoError(database.UpsertMRReviewThreads(ctx, mr.ID, reviewThreads))
+	stored, err := database.ListMRReviewThreads(ctx, mr.ID)
+	require.NoError(err)
+	require.Len(stored, 2)
+
+	byNode := make(map[string]db.MRReviewThread, len(stored))
+	for _, thread := range stored {
+		byNode[thread.ProviderThreadID] = thread
+	}
+
+	rrOutdated := testutil.DoJSON(
+		t,
+		srv,
+		http.MethodPost,
+		"/api/v1/host/github.example.com/pulls/gh/acme/widget/7/review-suggestions/apply",
+		map[string]any{
+			"expected_head_sha": "abc123",
+			"suggestions": []map[string]any{{
+				"thread_id":   strconv.FormatInt(byNode["PRRT_outdated"].ID, 10),
+				"replacement": "return updated()",
+			}},
+		})
+	require.Equal(http.StatusConflict, rrOutdated.Code, rrOutdated.Body.String())
+	var outdatedProblem serverfake.RawProblemDetail
+	require.NoError(json.NewDecoder(rrOutdated.Body).Decode(&outdatedProblem))
+	assert.Equal("stale_state", outdatedProblem.Details["reason"])
+	assert.Empty(provider.AppliedSuggestions)
+
+	rrCross := testutil.DoJSON(
+		t,
+		srv,
+		http.MethodPost,
+		"/api/v1/host/github.example.com/pulls/gh/acme/widget/7/review-suggestions/apply",
+		map[string]any{
+			"expected_head_sha": "abc123",
+			"suggestions": []map[string]any{{
+				"thread_id":   strconv.FormatInt(byNode["PRRT_cross"].ID, 10),
+				"replacement": "return updated()",
+			}},
+		})
+	require.Equal(http.StatusBadRequest, rrCross.Code, rrCross.Body.String())
+	assert.Empty(provider.AppliedSuggestions)
 }
 
 func TestAPIApplyReviewSuggestionMapsProviderConflictReason(t *testing.T) {

@@ -5,6 +5,7 @@ import { reviewComment } from "../../testing/api-fixtures.js";
 import {
   reviewThreadContext,
   reviewThreadSnapshotState,
+  reviewThreadStartSide,
   reviewThreadsFromEvents,
   type ReviewThread,
 } from "./review-thread-context.js";
@@ -151,5 +152,63 @@ describe("reviewThreadContext", () => {
 
     expect(context.path).toBe(expected);
     expect(context.lines.map((line) => line.content)).toEqual([`line of ${expected}`]);
+  });
+
+  it("includes removed start lines through added end lines for cross-side ranges", () => {
+    const diff: DiffResult = {
+      stale: false,
+      whitespace_only_count: 0,
+      diff_head_sha: "head-sha",
+      files: [
+        {
+          path: "src/app.ts",
+          old_path: "src/app.ts",
+          status: "modified",
+          is_binary: false,
+          is_generated: false,
+          is_whitespace_only: false,
+          additions: 2,
+          deletions: 2,
+          patch: "",
+          hunks: [
+            {
+              old_start: 47,
+              old_count: 4,
+              new_start: 49,
+              new_count: 4,
+              lines: [
+                { type: "context", content: "before", old_num: 47, new_num: 49 },
+                { type: "delete", content: "old 48", old_num: 48 },
+                { type: "delete", content: "old 49", old_num: 49 },
+                { type: "add", content: "new 50", new_num: 50 },
+                { type: "add", content: "new 51", new_num: 51 },
+                { type: "context", content: "after", old_num: 50, new_num: 52 },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const thread = makeThread({
+      path: "src/app.ts",
+      side: "right",
+      start_side: "left",
+      start_line: 48,
+      line: 51,
+      new_line: 51,
+      diff_head_sha: "head-sha",
+    });
+
+    expect(reviewThreadStartSide(thread)).toBe("left");
+    expect(reviewThreadStartSide(makeThread({ side: "left", start_side: "right" }))).toBe("right");
+
+    const context = reviewThreadContext(diff, thread);
+    expect(context.outdated).toBe(false);
+    expect(context.lines.filter((line) => line.target).map((line) => line.content)).toEqual([
+      "old 48",
+      "old 49",
+      "new 50",
+      "new 51",
+    ]);
   });
 });

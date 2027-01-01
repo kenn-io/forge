@@ -89,7 +89,7 @@ export function reviewThreadTargetSide(thread: ReviewThread): "left" | "right" {
 }
 
 export function reviewThreadStartSide(thread: ReviewThread): "left" | "right" {
-  return thread.start_side?.toLowerCase() === "left" ? "left" : reviewThreadTargetSide(thread);
+  return thread.start_side ? reviewSideFromValue(thread.start_side) : reviewThreadTargetSide(thread);
 }
 
 export function reviewThreadVersionPlacement(
@@ -147,7 +147,8 @@ export function reviewThreadContext(diff: DiffResult | null | undefined, thread:
     diff.files.find((item) => oldPathMatches(thread, item.old_path));
   if (!file || file.is_binary) return fallback;
 
-  const side = reviewThreadTargetSide(thread);
+  const startSide = reviewThreadStartSide(thread);
+  const endSide = reviewThreadTargetSide(thread);
   const startLine = reviewThreadStartLine(thread);
   const endLine = reviewThreadTargetLine(thread);
   const minLine = Math.min(startLine, endLine);
@@ -155,31 +156,41 @@ export function reviewThreadContext(diff: DiffResult | null | undefined, thread:
 
   for (const hunk of file.hunks ?? []) {
     const targetIndexes: number[] = [];
-    for (let index = 0; index < hunk.lines.length; index++) {
-      const lineNumber = lineNumberForSide(hunk.lines[index]!, side);
-      if (lineNumber != null && lineNumber >= minLine && lineNumber <= maxLine) {
-        targetIndexes.push(index);
+    if (startSide === endSide) {
+      for (let index = 0; index < hunk.lines.length; index++) {
+        const lineNumber = lineNumberForSide(hunk.lines[index]!, endSide);
+        if (lineNumber != null && lineNumber >= minLine && lineNumber <= maxLine) {
+          targetIndexes.push(index);
+        }
+      }
+    } else {
+      const startIndex = hunk.lines.findIndex((line) => lineNumberForSide(line, startSide) === startLine);
+      const endIndex = hunk.lines.findIndex((line) => lineNumberForSide(line, endSide) === endLine);
+      if (startIndex !== -1 && endIndex !== -1) {
+        const lo = Math.min(startIndex, endIndex);
+        const hi = Math.max(startIndex, endIndex);
+        for (let index = lo; index <= hi; index++) {
+          targetIndexes.push(index);
+        }
       }
     }
     if (targetIndexes.length === 0) continue;
 
+    const targetSet = new Set(targetIndexes);
     const first = Math.max(0, targetIndexes[0]! - 1);
     const last = Math.min(hunk.lines.length - 1, targetIndexes.at(-1)! + 1);
     return {
       path: file.path,
       lineLabel: reviewThreadLineLabel(thread),
       outdated: false,
-      lines: hunk.lines.slice(first, last + 1).map((line, offset) => {
-        const lineNumber = lineNumberForSide(line, side);
-        return {
-          key: `${first + offset}:${line.old_num ?? ""}:${line.new_num ?? ""}`,
-          type: line.type,
-          oldNum: line.old_num,
-          newNum: line.new_num,
-          content: line.content,
-          target: lineNumber != null && lineNumber >= minLine && lineNumber <= maxLine,
-        };
-      }),
+      lines: hunk.lines.slice(first, last + 1).map((line, offset) => ({
+        key: `${first + offset}:${line.old_num ?? ""}:${line.new_num ?? ""}`,
+        type: line.type,
+        oldNum: line.old_num,
+        newNum: line.new_num,
+        content: line.content,
+        target: targetSet.has(first + offset),
+      })),
     };
   }
 

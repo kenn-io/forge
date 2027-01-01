@@ -109,7 +109,7 @@ func TestAPIReviewActionReturnsBeforePostMutationSync(t *testing.T) {
 				},
 			}
 			srv, database := servertest.SetupTestServerWithMock(t, mock)
-			serverfake.SeedPR(t, database, "acme", "widget", 1)
+			serverfake.SeedPR(t, database, "acme", "widget", 1, serverfake.WithSeedPRHeadSHA("initial-head"))
 			client := servertest.SetupTestClient(t, srv)
 			events, _ := srv.Hub().Subscribe(ctx, false)
 
@@ -185,7 +185,7 @@ func TestAPIReviewActionReturnsProviderRejection(t *testing.T) {
 				},
 			}
 			srv, database := servertest.SetupTestServerWithMock(t, mock)
-			serverfake.SeedPR(t, database, "acme", "widget", 1)
+			serverfake.SeedPR(t, database, "acme", "widget", 1, serverfake.WithSeedPRHeadSHA("initial-head"))
 			client := servertest.SetupTestClient(t, srv)
 
 			// A provider rejection is still the request's answer, not a

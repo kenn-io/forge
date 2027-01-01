@@ -35,11 +35,13 @@
   const file = $derived(buildSuggestionDiffFile(thread, context, replacement));
   const reviewedHeadSHA = $derived(thread.diff_head_sha ?? "");
   const showActions = $derived(onCommit !== undefined || onToggleBatch !== undefined);
+  const onFileComment = $derived(thread.line_type.toLowerCase() === "file");
   const onRemovedLines = $derived(
     thread.side.toLowerCase() === "left" || (thread.start_line != null && thread.start_side?.toLowerCase() === "left"),
   );
   const canApply = $derived(
     !context.outdated &&
+      !onFileComment &&
       !onRemovedLines &&
       reviewedHeadSHA !== "" &&
       currentHeadSHA !== "" &&
@@ -47,6 +49,7 @@
       onCommit !== undefined,
   );
   const disabledReason = $derived.by(() => {
+    if (onFileComment) return "Suggestions on file comments cannot be applied";
     if (onRemovedLines) return "Suggestions on removed lines cannot be applied";
     if (reviewedHeadSHA === "") return "The suggestion is missing a reviewed head commit";
     if (currentHeadSHA === "") return "The current pull request head is not known yet";

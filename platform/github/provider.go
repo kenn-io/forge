@@ -1586,6 +1586,11 @@ func GithubReviewThreadComment(
 	if updatedAt.IsZero() {
 		updatedAt = createdAt
 	}
+	outdated := githubReviewThreadOutdated(thread, comment)
+	metadataJSON := WithActorAccountType(NormalizeCommentVisibilityMetadata(CommentVisibility{
+		Hidden: comment.IsMinimized, Reason: comment.MinimizedReason,
+	}), comment.AuthorAccountType)
+	metadataJSON = WithProviderOutdated(metadataJSON, outdated)
 	return platform.MergeRequestReviewThread{
 		ProviderThreadID:  thread.NodeID,
 		ProviderReviewID:  GithubInt64ID(comment.ReviewDatabaseID),
@@ -1596,12 +1601,26 @@ func GithubReviewThreadComment(
 		DirectURL:         comment.URL,
 		Range:             GithubReviewLineRange(thread, comment),
 		Resolved:          thread.IsResolved,
-		MetadataJSON: WithActorAccountType(NormalizeCommentVisibilityMetadata(CommentVisibility{
-			Hidden: comment.IsMinimized, Reason: comment.MinimizedReason,
-		}), comment.AuthorAccountType),
-		CreatedAt: createdAt,
-		UpdatedAt: updatedAt,
+		MetadataJSON:      metadataJSON,
+		CreatedAt:         createdAt,
+		UpdatedAt:         updatedAt,
 	}
+}
+
+func githubReviewThreadOutdated(
+	thread PullRequestReviewThread,
+	comment PullRequestReviewThreadComment,
+) bool {
+	if strings.EqualFold(comment.SubjectType, "FILE") {
+		return false
+	}
+	currentLine := FirstPositive(thread.Line, comment.Line)
+	if thread.IsOutdated || currentLine == 0 {
+		return true
+	}
+	// A multi-line thread whose current start line disappeared cannot be mixed
+	// with originalStartLine on the current revision.
+	return thread.StartLine == nil && thread.OriginalStartLine != nil
 }
 
 func GithubReviewLineRange(
@@ -1614,7 +1633,7 @@ func GithubReviewLineRange(
 	}
 	isFile := strings.EqualFold(comment.SubjectType, "FILE")
 	currentLine := FirstPositive(thread.Line, comment.Line)
-	outdated := !isFile && (thread.IsOutdated || currentLine == 0)
+	outdated := githubReviewThreadOutdated(thread, comment)
 
 	var line int
 	var startLine *int
@@ -1624,18 +1643,17 @@ func GithubReviewLineRange(
 		// thread is outdated or has no current line; keep the original line
 		// bound to the original commit so outdated threads never attach or
 		// apply to unrelated lines on the current head.
-		line = FirstPositive(thread.OriginalLine, comment.OriginalLine, currentLine)
-		startLine = thread.OriginalStartLine
-		if startLine == nil {
+		if originalLine := FirstPositive(thread.OriginalLine, comment.OriginalLine); originalLine > 0 {
+			line = originalLine
+			startLine = thread.OriginalStartLine
+		} else {
+			line = currentLine
 			startLine = thread.StartLine
 		}
 		commitSHA = comment.OriginalCommitID
 	} else {
 		line = FirstPositive(currentLine, thread.OriginalLine, comment.OriginalLine)
 		startLine = thread.StartLine
-		if startLine == nil {
-			startLine = thread.OriginalStartLine
-		}
 		commitSHA = FirstNonEmpty(comment.CommitID, comment.OriginalCommitID)
 	}
 	lineType := "add"

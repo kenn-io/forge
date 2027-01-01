@@ -128,6 +128,31 @@ func TestGithubReviewLineRangeOutdatedAndCrossSide(t *testing.T) {
 			wantDiffHeadSHA: "head-sha",
 			wantCommitSHA:   "head-sha",
 		},
+		{
+			name: "missing current start line does not mix originalStartLine with current line",
+			thread: PullRequestReviewThread{
+				IsOutdated:        false,
+				Path:              "app.go",
+				Side:              "RIGHT",
+				Line:              123,
+				OriginalLine:      113,
+				StartLine:         nil,
+				OriginalStartLine: intPtr(110),
+			},
+			comment: PullRequestReviewThreadComment{
+				SubjectType:      "LINE",
+				Line:             123,
+				OriginalLine:     113,
+				CommitID:         "head-sha",
+				OriginalCommitID: "old-head",
+			},
+			wantLine:        113,
+			wantStartLine:   intPtr(110),
+			wantSide:        "right",
+			wantStartSide:   "right",
+			wantDiffHeadSHA: "old-head",
+			wantCommitSHA:   "old-head",
+		},
 	}
 
 	for _, tt := range tests {
@@ -143,4 +168,26 @@ func TestGithubReviewLineRangeOutdatedAndCrossSide(t *testing.T) {
 			assert.Equal(tt.wantCommitSHA, got.CommitSHA)
 		})
 	}
+
+	t.Run("outdated metadata preserved when original and current commit match", func(t *testing.T) {
+		t.Parallel()
+		converted := GithubReviewThreadComment(
+			PullRequestReviewThread{
+				NodeID:       "PRRT_base_moved",
+				IsOutdated:   true,
+				Path:         "app.go",
+				Side:         "RIGHT",
+				Line:         0,
+				OriginalLine: 113,
+			},
+			PullRequestReviewThreadComment{
+				NodeID:           "PRRC_base_moved",
+				SubjectType:      "LINE",
+				OriginalLine:     113,
+				CommitID:         "same-head",
+				OriginalCommitID: "same-head",
+			},
+		)
+		assert.JSONEq(t, `{"provider_outdated":true}`, converted.MetadataJSON)
+	})
 }

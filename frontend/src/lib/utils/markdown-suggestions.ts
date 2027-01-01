@@ -188,12 +188,10 @@ export function buildSuggestionDiffFile(
   const targets = targetLines(context);
   const replacementLines = suggestionLines(replacement);
   const replacementDelta = replacementLines.length - targets.length;
-  const before = context.lines.filter(
-    (line) => !line.target && (originalLineNumber(line) ?? 0) < reviewThreadStartLine(thread),
-  );
-  const after = context.lines.filter(
-    (line) => !line.target && (originalLineNumber(line) ?? 0) > reviewThreadTargetLine(thread),
-  );
+  const firstTargetIndex = context.lines.findIndex((line) => line.target);
+  const lastTargetIndex = context.lines.findLastIndex((line) => line.target);
+  const before = firstTargetIndex > 0 ? context.lines.slice(0, firstTargetIndex).filter((line) => !line.target) : [];
+  const after = lastTargetIndex >= 0 ? context.lines.slice(lastTargetIndex + 1).filter((line) => !line.target) : [];
   const oldStart = before[0]
     ? (originalLineNumber(before[0]) ?? reviewThreadStartLine(thread))
     : reviewThreadStartLine(thread);

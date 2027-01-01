@@ -73,6 +73,16 @@ describe("reviewThreadContext", () => {
     ).toBe(expected);
   });
 
+  it("marks provider_outdated threads stale even when head matches or is missing", () => {
+    const outdatedMeta = JSON.stringify({ provider_outdated: true });
+    expect(reviewThreadSnapshotState(makeThread({ diff_head_sha: "head", metadata_json: outdatedMeta }), "head")).toBe(
+      "stale",
+    );
+    expect(reviewThreadSnapshotState(makeThread({ diff_head_sha: "", metadata_json: outdatedMeta }), "head")).toBe(
+      "stale",
+    );
+  });
+
   it("extracts review threads from generated client event casing", () => {
     const thread = makeThread({ id: "thread-pascal" });
     const event = { DiffThread: thread } as unknown as PREvent;

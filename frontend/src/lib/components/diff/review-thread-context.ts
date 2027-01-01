@@ -11,9 +11,10 @@ export type ReviewThreadSnapshotState = "fresh" | "stale" | "head-unknown";
 export type ReviewThreadCardPlacement = "inline" | "file" | "outdated" | "another-version" | "unavailable";
 
 export function reviewThreadSnapshotState(
-  thread: Pick<ReviewThread, "diff_head_sha">,
+  thread: Pick<ReviewThread, "diff_head_sha"> & { metadata_json?: string | undefined },
   diffHeadSHA: string | undefined,
 ): ReviewThreadSnapshotState {
+  if (reviewThreadProviderOutdated(thread)) return "stale";
   if (!thread.diff_head_sha || !diffHeadSHA) return "head-unknown";
   return thread.diff_head_sha === diffHeadSHA ? "fresh" : "stale";
 }
@@ -37,6 +38,17 @@ export type ReviewThreadContext = {
 export type ReviewThreadProviderHiddenState = {
   reason: string | null;
 };
+
+export function reviewThreadProviderOutdated(thread: { metadata_json?: string | undefined }): boolean {
+  if (!thread.metadata_json) return false;
+  try {
+    const metadata = JSON.parse(thread.metadata_json) as unknown;
+    if (metadata === null || typeof metadata !== "object" || Array.isArray(metadata)) return false;
+    return (metadata as Record<string, unknown>).provider_outdated === true;
+  } catch {
+    return false;
+  }
+}
 
 export function reviewThreadProviderHiddenState(thread: {
   metadata_json?: string | undefined;

@@ -62,3 +62,24 @@ func WithActorAccountType(metadataJSON, account string) string {
 	}
 	return string(encoded)
 }
+
+func WithProviderOutdated(metadataJSON string, outdated bool) string {
+	if !outdated {
+		return metadataJSON
+	}
+	metadata := map[string]any{}
+	if metadataJSON != "" {
+		if err := json.Unmarshal([]byte(metadataJSON), &metadata); err != nil {
+			return metadataJSON
+		}
+	}
+	if metadata == nil {
+		metadata = map[string]any{}
+	}
+	metadata["provider_outdated"] = true
+	encoded, err := json.Marshal(metadata, json.Deterministic(true))
+	if err != nil {
+		return metadataJSON
+	}
+	return string(encoded)
+}

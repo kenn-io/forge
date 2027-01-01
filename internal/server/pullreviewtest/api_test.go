@@ -3331,37 +3331,89 @@ func TestAPIApplyReviewSuggestionRejectsOutdatedGitHubSuggestionAndCrossSideRang
 			UpdatedAt:        now,
 		},
 	)
+	origStart := 110
+	sameHeadOutdated := platformgithub.GithubReviewThreadComment(
+		platformgithub.PullRequestReviewThread{
+			NodeID:       "PRRT_base_moved",
+			IsOutdated:   true,
+			Path:         "pkg/service.go",
+			Side:         "RIGHT",
+			Line:         0,
+			OriginalLine: 113,
+		},
+		platformgithub.PullRequestReviewThreadComment{
+			NodeID:           "PRRC_base_moved",
+			DatabaseID:       9103,
+			SubjectType:      "LINE",
+			Body:             "```suggestion\nreturn updated()\n```",
+			AuthorLogin:      "reviewer",
+			OriginalLine:     113,
+			CommitID:         "abc123",
+			OriginalCommitID: "abc123",
+			CreatedAt:        now,
+			UpdatedAt:        now,
+		},
+	)
+	mixedMultiline := platformgithub.GithubReviewThreadComment(
+		platformgithub.PullRequestReviewThread{
+			NodeID:            "PRRT_mixed",
+			IsOutdated:        false,
+			Path:              "pkg/service.go",
+			Side:              "RIGHT",
+			Line:              123,
+			OriginalLine:      113,
+			StartLine:         nil,
+			OriginalStartLine: &origStart,
+		},
+		platformgithub.PullRequestReviewThreadComment{
+			NodeID:           "PRRC_mixed",
+			DatabaseID:       9104,
+			SubjectType:      "LINE",
+			Body:             "```suggestion\nreturn updated()\n```",
+			AuthorLogin:      "reviewer",
+			Line:             123,
+			OriginalLine:     113,
+			CommitID:         "abc123",
+			OriginalCommitID: "abc123",
+			CreatedAt:        now,
+			UpdatedAt:        now,
+		},
+	)
 	_, reviewThreads := platformdb.DBReviewThreads([]platform.MergeRequestReviewThread{
 		outdatedConverted,
 		crossSideConverted,
+		sameHeadOutdated,
+		mixedMultiline,
 	})
 	require.NoError(database.UpsertMRReviewThreads(ctx, mr.ID, reviewThreads))
 	stored, err := database.ListMRReviewThreads(ctx, mr.ID)
 	require.NoError(err)
-	require.Len(stored, 2)
+	require.Len(stored, 4)
 
 	byNode := make(map[string]db.MRReviewThread, len(stored))
 	for _, thread := range stored {
 		byNode[thread.ProviderThreadID] = thread
 	}
 
-	rrOutdated := testutil.DoJSON(
-		t,
-		srv,
-		http.MethodPost,
-		"/api/v1/host/github.example.com/pulls/gh/acme/widget/7/review-suggestions/apply",
-		map[string]any{
-			"expected_head_sha": "abc123",
-			"suggestions": []map[string]any{{
-				"thread_id":   strconv.FormatInt(byNode["PRRT_outdated"].ID, 10),
-				"replacement": "return updated()",
-			}},
-		})
-	require.Equal(http.StatusConflict, rrOutdated.Code, rrOutdated.Body.String())
-	var outdatedProblem serverfake.RawProblemDetail
-	require.NoError(json.NewDecoder(rrOutdated.Body).Decode(&outdatedProblem))
-	assert.Equal("stale_state", outdatedProblem.Details["reason"])
-	assert.Empty(provider.AppliedSuggestions)
+	for _, nodeID := range []string{"PRRT_outdated", "PRRT_base_moved", "PRRT_mixed"} {
+		rrOutdated := testutil.DoJSON(
+			t,
+			srv,
+			http.MethodPost,
+			"/api/v1/host/github.example.com/pulls/gh/acme/widget/7/review-suggestions/apply",
+			map[string]any{
+				"expected_head_sha": "abc123",
+				"suggestions": []map[string]any{{
+					"thread_id":   strconv.FormatInt(byNode[nodeID].ID, 10),
+					"replacement": "return updated()",
+				}},
+			})
+		require.Equal(http.StatusConflict, rrOutdated.Code, nodeID+": "+rrOutdated.Body.String())
+		var outdatedProblem serverfake.RawProblemDetail
+		require.NoError(json.NewDecoder(rrOutdated.Body).Decode(&outdatedProblem))
+		assert.Equal("stale_state", outdatedProblem.Details["reason"])
+		assert.Empty(provider.AppliedSuggestions)
+	}
 
 	rrCross := testutil.DoJSON(
 		t,

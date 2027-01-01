@@ -253,4 +253,30 @@ describe("buildSuggestionDiffFile", () => {
       { type: "add", new_num: 11, content: "" },
     ]);
   });
+
+  test("does not duplicate trailing context for cross-side ranges where start line exceeds end line", () => {
+    const crossThread: ReviewThread = {
+      ...thread,
+      side: "right",
+      start_side: "left",
+      start_line: 15,
+      line: 11,
+      new_line: 11,
+    };
+    const crossContext: ReviewThreadContext = {
+      path: "src/review.ts",
+      lineLabel: "src/review.ts:15-11",
+      outdated: false,
+      lines: [
+        { key: "0", type: "context", oldNum: 14, newNum: 10, content: "before()", target: false },
+        { key: "1", type: "delete", oldNum: 15, content: "oldLine()", target: true },
+        { key: "2", type: "add", newNum: 11, content: "newLine()", target: true },
+        { key: "3", type: "context", oldNum: 16, newNum: 12, content: "after()", target: false },
+      ],
+    };
+
+    const file = buildSuggestionDiffFile(crossThread, crossContext, "replacement()");
+    const contextContents = file.hunks[0]?.lines.filter((line) => line.type === "context").map((line) => line.content);
+    expect(contextContents).toEqual(["before()", "after()"]);
+  });
 });

@@ -4772,7 +4772,7 @@
                       {jumpToReviewThread}
                     />
                   {/key}
-                {:else if detailStore.isDetailSyncing()}
+                {:else if detailStore.isDetailSyncing() || detailStore.isDetailLoading()}
                   <div class="loading-placeholder">
                     <Spinner size={14} label="Syncing" />
                     Loading discussion...

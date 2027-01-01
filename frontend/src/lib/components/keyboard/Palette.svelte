@@ -93,6 +93,7 @@
   const NUMBER_SEARCH_DEBOUNCE_MS = 20;
   const TEXT_SEARCH_DEBOUNCE_MS = 60;
   const MODE_SEARCH_DEBOUNCE_MS = 150;
+  const PULL_PREVIEW_DELAY_MS = 100;
   // Each semantic query embeds the text on the server, so wait for a pause
   // in typing.
   const SEMANTIC_SEARCH_DEBOUNCE_MS = 300;
@@ -951,6 +952,28 @@
   const highlighted = $derived<FlatResult | null>(flatResults[highlightIndex] ?? null);
   const activeOptionId = $derived(highlighted !== null ? `palette-option-${highlightIndex}` : undefined);
 
+  const highlightedPull = $derived(pullOf(highlighted));
+
+  function pullOf(result: FlatResult | null): PullRequest | undefined {
+    if (result?.kind === "pull") return result.item;
+    return result?.kind === "recent-pr" ? (loadedItemFor(result) as PullRequest | undefined) : undefined;
+  }
+
+  // Read the highlighted pull request ahead, so it is often here by Enter.
+  $effect(() => {
+    const pull = highlightedPull;
+    if (!isPaletteOpen() || !pull) return;
+    const execution = untrack(() =>
+      runtime.runCommand(
+        Effect.sleep(`${PULL_PREVIEW_DELAY_MS} millis`).pipe(
+          Effect.andThen(Effect.sync(() => stores?.detail?.previewPull(pull))),
+        ),
+        { operation: "preview highlighted pull request", safeContext: {}, onFailure: () => {} },
+      ),
+    );
+    return execution.interrupt;
+  });
+
   function isSameResult(a: FlatResult, b: FlatResult): boolean {
     if (a.kind !== b.kind) return false;
     if (a.kind === "pull" && b.kind === "pull") return paletteItemKey(a.item) === paletteItemKey(b.item);
@@ -1067,11 +1090,12 @@
     return ref.itemType === "pr" ? buildPullRequestRoute(ref) : buildIssueRoute(ref);
   }
 
-  function openItem(ref: RoutedItemRef, newTab = false): void {
+  function openItem(ref: RoutedItemRef, newTab = false, pull?: PullRequest): void {
     if (newTab) {
       window.open(withBasePath(routeForItem(ref)), "_blank", "noopener");
       return;
     }
+    if (pull) stores?.detail?.previewPull(pull);
     if (onOpenItem) {
       onOpenItem(ref);
       return;
@@ -1162,7 +1186,7 @@
         state: recentItemState(pr),
       });
       closePalette();
-      openItem(ref, secondary);
+      openItem(ref, secondary, pr);
       return;
     }
     if (result.kind === "issue") {
@@ -1219,12 +1243,13 @@
       else navigate(href);
       return;
     }
+    const pull = pullOf(result);
     writeRecent(result.ref.itemType, result.ref, {
       title: recentTitle(result),
       state: recentState(result),
     });
     closePalette();
-    openItem(result.ref, secondary);
+    openItem(result.ref, secondary, pull);
   }
 
   function openSearchByMeaningSettings(): void {

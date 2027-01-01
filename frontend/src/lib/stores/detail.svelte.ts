@@ -15,6 +15,7 @@ import type {
   MergeParams,
   PREvent,
   PullDetail,
+  PullRequest,
   RequestChangesPRInputBody,
   UnsetStarredParams,
 } from "../api/types.js";
@@ -232,6 +233,30 @@ function needsWorkflowApprovalSync(detail: PullDetail | null, enabled: boolean):
   );
 }
 
+interface SavedDetail {
+  readonly detail: PullDetail;
+  readonly envelopeTick: number;
+  readonly loaded: boolean;
+  readonly discussionLoaded: boolean;
+  readonly observedFetchedAt: string | undefined;
+}
+
+function detailFromRow(row: PullRequest): PullDetail {
+  const { stack: _placement, ...shared } = row;
+  return {
+    ...shared,
+    merge_request: { ...shared, DetailFetchedAt: null },
+    events: [],
+    platform_head_sha: row.platform_head_sha ?? "",
+    platform_base_sha: row.platform_base_sha ?? "",
+    reviewed_head_sha: "",
+    diff_head_sha: "",
+    merge_base_sha: "",
+    workflow_approval: row.workflow_approval ?? { checked: false, required: false, count: 0 },
+    deferred_merge_pending: row.deferred_merge_pending ?? false,
+  };
+}
+
 export function createDetailStore(opts: DetailStoreOptions) {
   const runtime = opts.runtime;
   const getPage = opts.getPage ?? (() => "");
@@ -299,13 +324,10 @@ export function createDetailStore(opts: DetailStoreOptions) {
   // make the previous cycle's sync look like this cycle's completion and
   // end the convergence loop before the new sync has landed.
   let lastObservedFetchedAt: string | undefined;
-  const recentDetails = createRecentDetails<{
-    detail: PullDetail;
-    envelopeTick: number;
-    loaded: boolean;
-    discussionLoaded: boolean;
-    observedFetchedAt: string | undefined;
-  }>(100);
+  const recentDetails = createRecentDetails<SavedDetail>(100);
+  // The pull request last highlighted or chosen in search.
+  let previewRef: DetailRequestRef | null = null;
+  let previewRead: AppExecution<PullDetail, DetailReadError> | null = null;
   // Provider synchronization is eventually complete. Keep a successfully
   // deleted comment hidden locally until an ordinary sync no longer returns it.
   const hiddenDeletedCommentIDs: Record<string, number[]> = {};
@@ -1180,12 +1202,90 @@ export function createDetailStore(opts: DetailStoreOptions) {
 
   // --- writes ---
 
+  function savedDetailKey(ref: DetailRequestRef): string {
+    return JSON.stringify([prKey(ref), ref.repoPath]);
+  }
+
+  // A selection made from a URL may not know the repository ID.
+  function isSelected(ref: DetailRequestRef): boolean {
+    return activeSelectionKey === prKey(ref) || activeSelectionKey === prKey({ ...ref, repositoryKey: undefined });
+  }
+
+  // The caller marks the view as cached; it stays read-only until revalidated.
+  function showSavedDetail(saved: SavedDetail): void {
+    // Do not rebase mutations or advance workspace freshness from a saved view.
+    detail = withPreservedLocalBody(saved.detail);
+    detailEnvelopeTick = saved.envelopeTick;
+    detailLoaded = saved.loaded;
+    discussionLoaded = saved.discussionLoaded;
+    lastObservedFetchedAt = saved.observedFetchedAt;
+  }
+
+  // Saves what search already knows about a pull request and reads the rest, so
+  // opening it has something to show before its own read finishes.
+  function previewPull(row: PullRequest): void {
+    const ref: DetailRequestRef = {
+      provider: row.repo.provider,
+      platformHost: row.repo.platform_host,
+      repositoryKey: repositoryKeyFromWire(row.repo),
+      owner: row.repo.owner,
+      name: row.repo.name,
+      repoPath: row.repo.repo_path,
+      number: row.Number,
+    };
+    if (!ref.repositoryKey) return;
+    const key = savedDetailKey(ref);
+    // Rows built from activity have no description, which would read as an empty one.
+    if (!recentDetails.get(key) && row.Body !== undefined) {
+      recentDetails.remember(key, {
+        detail: detailFromRow(row),
+        envelopeTick: 0,
+        loaded: false,
+        discussionLoaded: false,
+        observedFetchedAt: undefined,
+      });
+    }
+    if (previewRef && savedDetailKey(previewRef) === key) return;
+    previewRef = ref;
+    previewRead?.interrupt();
+    const envelopeTick = nextWorkspaceLifecycleTick();
+    previewRead = runtime.runCommand(
+      executeGeneratedApiRequest("GET pull request preview", (client, signal) => {
+        // A plain read would count as a view and change which pull requests the
+        // server keeps fresh from the provider.
+        const init = { signal, headers: { "Cache-Control": "only-if-cached" } };
+        return providerUsesHostRoute(ref)
+          ? client.PullRequestsService.getPullOnHost({ ...providerHostRouteParams(ref), number: ref.number }, init)
+          : client.PullRequestsService.getPull({ ...providerRouteParams(ref), number: ref.number }, init);
+      }).pipe(
+        Effect.tap((data) =>
+          Effect.sync(() => {
+            if (!sameRepositoryKey(ref.repositoryKey, repositoryKeyFromWire(data.repo))) return;
+            const saved: SavedDetail = {
+              detail: { ...data, events: data.events ?? [] },
+              envelopeTick,
+              loaded: data.detail_loaded,
+              discussionLoaded: data.detail_loaded,
+              observedFetchedAt: data.detail_fetched_at,
+            };
+            recentDetails.remember(key, saved);
+            if (isSelected(ref) && isDetailFromCache()) showSavedDetail(saved);
+          }),
+        ),
+      ),
+      {
+        operation: "preview pull request detail",
+        safeContext: { provider: ref.provider, number: ref.number },
+        onFailure: () => {},
+      },
+    );
+  }
+
   function rememberDetail(): void {
     if (!detail) return;
     const ref = currentDetailRef(detail.repo_owner, detail.repo_name, detail.merge_request.Number);
-    if (!ref.repositoryKey) return;
-    if (activeSelectionKey !== prKey(ref) && activeSelectionKey !== prKey({ ...ref, repositoryKey: undefined })) return;
-    recentDetails.remember(JSON.stringify([prKey(ref), ref.repoPath]), {
+    if (!ref.repositoryKey || !isSelected(ref)) return;
+    recentDetails.remember(savedDetailKey(ref), {
       detail,
       envelopeTick: detailEnvelopeTick,
       loaded: detailLoaded,
@@ -1201,7 +1301,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
   ) {
     return mutations.submit(command).pipe(
       // A settled write may have updated or rolled back while this item was hidden.
-      Effect.ensuring(Effect.sync(() => recentDetails.delete(JSON.stringify([prKey(ref), ref.repoPath])))),
+      Effect.ensuring(Effect.sync(() => recentDetails.delete(savedDetailKey(ref)))),
     );
   }
 
@@ -1269,26 +1369,24 @@ export function createDetailStore(opts: DetailStoreOptions) {
     if (activeSelectionKey !== key) {
       acknowledgedMembership.clear();
       rememberDetail();
-      const previous = requestRef.repositoryKey
-        ? recentDetails.get(JSON.stringify([key, requestRef.repoPath]))
-        : undefined;
+      // A pull request URL has no repository ID, but the chosen search row does.
+      const savedRef =
+        previewRef && prKey({ ...previewRef, repositoryKey: undefined }) === key ? previewRef : requestRef;
+      const previous = savedRef.repositoryKey ? recentDetails.get(savedDetailKey(savedRef)) : undefined;
       detailCacheTick = previous ? nextWorkspaceLifecycleTick() : 0;
+      // The observed-timestamp baseline belongs to the previous selection;
+      // carrying it over would let another PR's sync clock gate this one.
+      lastObservedFetchedAt = undefined;
+      discussionLoaded = false;
       if (previous) {
-        // Do not rebase mutations or advance workspace freshness from a saved view.
-        detail = previous.detail;
-        detailEnvelopeTick = previous.envelopeTick;
-        detailLoaded = previous.loaded;
+        showSavedDetail(previous);
       } else if (isDetailShowingRef({ ...requestRef, repositoryKey: undefined })) {
         detail = null;
         detailLoaded = false;
         unsavedLocalBody = null;
       }
-      discussionLoaded = previous?.discussionLoaded ?? false;
       activeSelectionKey = key;
       ++selectionGeneration;
-      // The observed-timestamp baseline belongs to the previous selection;
-      // carrying it over would let another PR's sync clock gate this one.
-      lastObservedFetchedAt = previous?.observedFetchedAt;
     }
     if (loading && activeLoad?.key === key && activeLoad.execution !== null) {
       activeLoad.syncMode = strongerSyncMode(activeLoad.syncMode, syncMode);
@@ -2575,7 +2673,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
     envelopeTick = 0,
   ): void {
     const ref = detailRequestRef(routeRef.owner, routeRef.name, number, routeRef);
-    recentDetails.delete(JSON.stringify([prKey(ref), ref.repoPath]));
+    recentDetails.delete(savedDetailKey(ref));
     if (!isDetailShowingRef(ref) || detail === null) return;
     detail = { ...detail, merge_request: { ...detail.merge_request, Starred: starred } };
     detailEnvelopeTick = Math.max(detailEnvelopeTick, envelopeTick);
@@ -3023,9 +3121,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
             ),
       );
       const requestResult = yield* Effect.result(
-        request.pipe(
-          Effect.ensuring(Effect.sync(() => recentDetails.delete(JSON.stringify([prKey(ref), ref.repoPath])))),
-        ),
+        request.pipe(Effect.ensuring(Effect.sync(() => recentDetails.delete(savedDetailKey(ref))))),
       );
       if (requestSelectionGeneration !== selectionGeneration || !isDetailShowingRef(ref)) {
         if (
@@ -3115,6 +3211,7 @@ export function createDetailStore(opts: DetailStoreOptions) {
     endDetailVisit: () => {
       detailVisitKey = null;
     },
+    previewPull,
     loadDetail,
     refreshDetailOnly,
     refreshDetailOnlyEffect,

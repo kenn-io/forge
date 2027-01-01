@@ -106,6 +106,16 @@ func (s *Syncer) drainDetailQueue(
 	if len(queue) == 0 {
 		return nil
 	}
+	if len(quiet) > 0 {
+		// Rotate the single pending read behind active work, even when
+		// GitHub keeps reporting the same update time and CI state.
+		for i := range queue {
+			if qi := &queue[i]; !qi.dailyDue && old(qi) {
+				qi.Score = -float64(qi.DetailFetchedAt.Unix())
+			}
+		}
+		slices.SortFunc(queue, QueueItem.Compare)
+	}
 
 	var targets []freshnessTarget
 	var pacing freshnessProbePacing

@@ -3323,7 +3323,7 @@ func (d *DB) InsertNewMergeRequests(ctx context.Context, mrs []*MergeRequest) (i
 	var inserted int
 	err := d.Tx(ctx, func(tx *sql.Tx) error {
 		var err error
-		inserted, err = insertNewMergeRequests(ctx, tx, mrs, nil, false)
+		inserted, err = insertNewMergeRequests(ctx, tx, mrs, nil)
 		return err
 	})
 	if err != nil {
@@ -3332,13 +3332,13 @@ func (d *DB) InsertNewMergeRequests(ctx context.Context, mrs []*MergeRequest) (i
 	return inserted, nil
 }
 
-func insertNewMergeRequests(ctx context.Context, tx *sql.Tx, mrs []*MergeRequest, mergers map[*MergeRequest]*MREvent, reopen bool) (int, error) {
+func insertNewMergeRequests(ctx context.Context, tx *sql.Tx, mrs []*MergeRequest, mergers map[*MergeRequest]*MREvent) (int, error) {
 	inserted := 0
 	for _, mr := range mrs {
 		var exists bool
 		if err := tx.QueryRowContext(ctx,
-			`SELECT EXISTS (SELECT 1 FROM forge_merge_requests WHERE repo_id = ? AND number = ? AND NOT (state = 'closed' AND ?))`,
-			mr.RepoID, mr.Number, reopen && mr.State == MergeRequestStateOpen,
+			`SELECT EXISTS (SELECT 1 FROM forge_merge_requests WHERE repo_id = ? AND number = ?)`,
+			mr.RepoID, mr.Number,
 		).Scan(&exists); err != nil {
 			return 0, fmt.Errorf("find merge request #%d: %w", mr.Number, err)
 		}
@@ -3361,15 +3361,15 @@ func insertNewMergeRequests(ctx context.Context, tx *sql.Tx, mrs []*MergeRequest
 	return inserted, nil
 }
 
-// InsertNewItems publishes new and reopened items from a complete search.
+// InsertNewItems publishes a complete search without replacing direct reads.
 func (d *DB) InsertNewItems(ctx context.Context, ids []int64, at time.Time, mrs []*MergeRequest, issues []*Issue, mergers map[*MergeRequest]*MREvent) error {
 	return d.Tx(ctx, func(tx *sql.Tx) error {
-		if _, err := insertNewMergeRequests(ctx, tx, mrs, mergers, true); err != nil {
+		if _, err := insertNewMergeRequests(ctx, tx, mrs, mergers); err != nil {
 			return err
 		}
 		for _, issue := range issues {
 			var exists bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM forge_issues WHERE repo_id = ? AND number = ? AND NOT (state = 'closed' AND ?))`, issue.RepoID, issue.Number, issue.State == "open").Scan(&exists); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM forge_issues WHERE repo_id = ? AND number = ?)`, issue.RepoID, issue.Number).Scan(&exists); err != nil {
 				return err
 			}
 			if !exists {

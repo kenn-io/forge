@@ -813,7 +813,7 @@ func TestOrgChangesUnseenReleases(t *testing.T) {
 func TestOrgChangesArchivedListing(t *testing.T) {
 	for _, reuse := range []bool{false, true} {
 		t.Run(strconv.FormatBool(reuse), func(t *testing.T) {
-			now := time.Now().UTC()
+			now := time.Now().UTC().Truncate(time.Second)
 			var reads atomic.Int32
 			server := orgServer(t, func(req orgRequest) string {
 				if strings.Contains(req.Variables.Query, "repo:acme/repo000 ") {
@@ -840,10 +840,9 @@ func TestOrgChangesArchivedListing(t *testing.T) {
 			repos[0].Archived = true
 			s.SetRepos(repos)
 			id := repos[0].RepoID
-			old := now.Add(-time.Hour)
-			_, err := s.db.UpsertIssue(t.Context(), &db.Issue{RepoID: id, PlatformID: 1000, Number: 1, State: "closed", CreatedAt: old, UpdatedAt: old})
+			_, err := s.db.UpsertIssue(t.Context(), &db.Issue{RepoID: id, PlatformID: 1000, Number: 1, State: "closed", CreatedAt: now, UpdatedAt: now})
 			require.NoError(t, err)
-			_, err = s.db.UpsertMergeRequest(t.Context(), &db.MergeRequest{RepoID: id, PlatformID: 2000, Number: 2, State: "closed", CreatedAt: old, UpdatedAt: old})
+			_, err = s.db.UpsertMergeRequest(t.Context(), &db.MergeRequest{RepoID: id, PlatformID: 2000, Number: 2, State: "closed", CreatedAt: now, UpdatedAt: now})
 			require.NoError(t, err)
 			orgRun(t, s)
 			row, err := s.db.GetRepoByID(t.Context(), repos[0].RepoID)
@@ -858,8 +857,8 @@ func TestOrgChangesArchivedListing(t *testing.T) {
 				require.NoError(t, err)
 				pr, err := s.db.GetMergeRequestByRepoIDAndNumber(t.Context(), id, 2)
 				require.NoError(t, err)
-				assert.Equal(t, "open", issue.State)
-				assert.Equal(t, db.MergeRequestStateOpen, pr.State)
+				assert.Equal(t, "closed", issue.State)
+				assert.Equal(t, db.MergeRequestStateClosed, pr.State)
 			}
 		})
 	}

@@ -251,7 +251,16 @@ func (c *Client) ensureReviewSuggestionThreadsCurrent(
 		return fmt.Errorf("decode review thread check response for %s/%s#%d: %w", owner, repo, number, err)
 	}
 	if len(decoded.Errors) > 0 {
-		return githubCreateCommitGraphQLError(owner, repo, number, decoded.Errors)
+		for _, gqlErr := range decoded.Errors {
+			if strings.EqualFold(gqlErr.Type, "NOT_FOUND") ||
+				strings.Contains(gqlErr.Message, "Could not resolve") {
+				return c.githubSuggestionConflict("conflict", "this suggestion is outdated; refresh the pull request")
+			}
+		}
+		return fmt.Errorf(
+			"checking review suggestion threads on %s/%s#%d: graphql errors: %w",
+			owner, repo, number, joinGraphQLErrorMessages(decoded.Errors),
+		)
 	}
 
 	byID := make(map[string]*liveThreadNode, len(decoded.Data.Nodes))

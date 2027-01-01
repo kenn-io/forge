@@ -94,15 +94,12 @@ func (s *Syncer) drainDetailQueue(
 		return unchanged[detailRepoKey(qi.Platform, qi.PlatformHost, qi.RepoOwner, qi.RepoName)]
 	}
 	old := func(qi *QueueItem) bool {
-		return isQuiet(qi) && !updatedSinceLastFetch(qi) && probedAt.Sub(qi.UpdatedAt) >= dailyRefetchInterval
+		return isQuiet(qi) && !qi.CIHadPending && !qi.MergeabilityPending && !updatedSinceLastFetch(qi) && probedAt.Sub(qi.UpdatedAt) >= dailyRefetchInterval
 	}
 	for i := range items {
 		item := &items[i]
 		if isQuiet(item) {
 			item.LargeRepo, item.Starred, item.Watched = true, false, false
-			if old(item) {
-				item.CIHadPending, item.MergeabilityPending = false, false
-			}
 		}
 	}
 	queue := BuildQueue(items, time.Now())

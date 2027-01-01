@@ -35,7 +35,7 @@ live in [`notifications-in-activity.md`](./notifications-in-activity.md).
   Mark archived reads complete only after listing and revisiting open items.
   If the change search fails, treat every live repository as due and read the
   least recently read first with spare requests. Refresh pending checks each
-  sync for a day after the last pull request update, then on daily reads.
+  sync, even on older pull requests.
 
 - **Detail-fetched honesty:** marking an item detail-fetched requires comments,
   reviews, review threads, commits, and system timeline events to match that

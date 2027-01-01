@@ -688,7 +688,7 @@ func TestOrgChangesArchiveOnly(t *testing.T) {
 }
 
 func TestOrgChangesQuietDetails(t *testing.T) {
-	for _, mode := range []string{"old", "recent fetch", "comment", "truncated"} {
+	for _, mode := range []string{"old", "pending", "recent fetch", "comment", "truncated"} {
 		t.Run(mode, func(t *testing.T) {
 			h := newDrainFreshnessHarness(t)
 			budget := NewSyncBudget(10000)
@@ -696,12 +696,13 @@ func TestOrgChangesQuietDetails(t *testing.T) {
 			h.syncer.updateHosts(func(state *providerHostState) { state.budgets = map[string]*SyncBudget{h.bucket: budget} })
 			now := time.Now().UTC()
 			old := now.Add(-48 * time.Hour)
-			_, err := h.syncer.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_merge_requests SET ci_had_pending=1,updated_at=?,detail_fetched_at=?", old, old)
+			lastRead := old
+			if mode == "pending" || mode == "recent fetch" {
+				lastRead = now.Add(-time.Hour)
+			}
+			_, err := h.syncer.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_merge_requests SET ci_had_pending=?,updated_at=?,detail_fetched_at=?", mode == "pending", old, lastRead)
 			require.NoError(t, err)
-			if mode == "recent fetch" {
-				_, err = h.syncer.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_merge_requests SET detail_fetched_at=?", now.Add(-time.Hour))
-				require.NoError(t, err)
-			} else {
+			if mode != "recent fetch" {
 				_, ok := budget.TrySpendEssential(budget.spare())
 				require.True(t, ok)
 			}
@@ -724,8 +725,8 @@ func TestOrgChangesQuietDetails(t *testing.T) {
 			require.NoError(t, err)
 			repos := h.syncer.TrackedRepos()
 			h.syncer.drainDetailQueue(WithSyncBudget(t.Context()), map[string]bool{h.bucket: true}, repos, repos...)
-			require.Zero(t, h.gql.probedPRs.Load())
-			require.Zero(t, h.client.conditionalCalls.Load())
+			require.Equal(t, mode == "pending", h.gql.probedPRs.Load() > 0)
+			require.Equal(t, mode == "pending", h.client.conditionalCalls.Load() > 0)
 			require.Equal(t, mode == "comment", h.client.issue.conditionalCalls.Load() > 0)
 			require.Equal(t, mode == "truncated" || mode == "recent fetch", unconditional.Load())
 		})
@@ -805,7 +806,7 @@ func TestOrgChangesArchivedListing(t *testing.T) {
 					if reuse {
 						name = "replacement"
 					}
-					return fmt.Sprintf(`{"search":{"issueCount":1,"nodes":[%s]}}`, openNode("Issue", name, 1, now))
+					return fmt.Sprintf(`{"search":{"issueCount":2,"nodes":[%s,%s]}}`, openNode("Issue", name, 1, now), openNode("PullRequest", name, 2, now))
 				}
 				return ""
 			})
@@ -823,6 +824,12 @@ func TestOrgChangesArchivedListing(t *testing.T) {
 			repos := s.TrackedRepos()
 			repos[0].Archived = true
 			s.SetRepos(repos)
+			id := repos[0].RepoID
+			old := now.Add(-time.Hour)
+			_, err := s.db.UpsertIssue(t.Context(), &db.Issue{RepoID: id, PlatformID: 1000, Number: 1, State: "closed", CreatedAt: old, UpdatedAt: old})
+			require.NoError(t, err)
+			_, err = s.db.UpsertMergeRequest(t.Context(), &db.MergeRequest{RepoID: id, PlatformID: 2000, Number: 2, State: "closed", CreatedAt: old, UpdatedAt: old})
+			require.NoError(t, err)
 			orgRun(t, s)
 			row, err := s.db.GetRepoByID(t.Context(), repos[0].RepoID)
 			require.NoError(t, err)
@@ -832,6 +839,12 @@ func TestOrgChangesArchivedListing(t *testing.T) {
 			} else {
 				require.NotNil(t, row.LastSyncCompletedAt)
 				require.Zero(t, reads.Load())
+				issue, err := s.db.GetIssueByRepoIDAndNumber(t.Context(), id, 1)
+				require.NoError(t, err)
+				pr, err := s.db.GetMergeRequestByRepoIDAndNumber(t.Context(), id, 2)
+				require.NoError(t, err)
+				assert.Equal(t, "open", issue.State)
+				assert.Equal(t, db.MergeRequestStateOpen, pr.State)
 			}
 		})
 	}

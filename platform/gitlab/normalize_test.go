@@ -110,6 +110,42 @@ func TestNormalizeProjectMapsSquashAlwaysToMergeCommitDisallowed(t *testing.T) {
 	assert.False(repo.MergeSettings.AllowRebaseMerge)
 }
 
+func TestNormalizeProjectMapsFastForwardMergeMethod(t *testing.T) {
+	assert := assert.New(t)
+	ffRepo, err := NormalizeProject("gitlab.example.com", &gitlab.Project{
+		ID:                42,
+		Path:              "project",
+		PathWithNamespace: "group/project",
+		MergeMethod:       gitlab.FastForwardMerge,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, ffRepo.MergeSettings)
+	assert.True(ffRepo.MergeSettings.FastForwardMerge)
+
+	mergeRepo, err := NormalizeProject("gitlab.example.com", &gitlab.Project{
+		ID:                43,
+		Path:              "project",
+		PathWithNamespace: "group/project",
+		MergeMethod:       gitlab.NoFastForwardMerge,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, mergeRepo.MergeSettings)
+	assert.False(mergeRepo.MergeSettings.FastForwardMerge)
+}
+
+func TestNormalizeMergeRequestPreservesSquashOnMerge(t *testing.T) {
+	assert := assert.New(t)
+	ref := platform.RepoRef{Platform: platform.KindGitLab, Host: "gitlab.example.com", Owner: "group", Name: "project"}
+	mr := NormalizeMergeRequest(ref, &gitlab.BasicMergeRequest{ID: 1, IID: 7, State: "opened", Squash: true}, nil)
+	assert.True(mr.SquashOnMerge)
+
+	encouraged := NormalizeMergeRequest(ref, &gitlab.BasicMergeRequest{ID: 2, IID: 8, State: "opened", SquashOnMerge: true}, nil)
+	assert.True(encouraged.SquashOnMerge)
+
+	plain := NormalizeMergeRequest(ref, &gitlab.BasicMergeRequest{ID: 3, IID: 9, State: "opened"}, nil)
+	assert.False(plain.SquashOnMerge)
+}
+
 func TestNormalizeProjectUsesHighestGitLabAccessForMergePermission(t *testing.T) {
 	repo, err := NormalizeProject("gitlab.example.com", &gitlab.Project{
 		ID:                42,

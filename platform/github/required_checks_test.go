@@ -50,6 +50,88 @@ func TestGetRequiredChecksCombinesRulesetsAndBranchProtection(t *testing.T) {
 	require.NoError(err)
 	assert.Equal([]string{"build", "deploy-gate", "shared"}, required.Contexts)
 	assert.Equal([]string{".github/workflows/gate.yml"}, required.WorkflowPaths)
+	assert.True(required.MergeRulesKnown)
+	assert.False(required.ForbidMergeCommit)
+	assert.False(required.ForbidSquashMerge)
+	assert.False(required.ForbidRebaseMerge)
+}
+
+func TestGetRequiredChecksReadsBranchMergeMethodRules(t *testing.T) {
+	t.Run("ruleset allowed_merge_methods restricts to squash", func(t *testing.T) {
+		assert := assert.New(t)
+		client := requiredChecksClient(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/v3/repos/acme/widgets/rules/branches/dev" {
+				_, _ = w.Write([]byte(`[
+					{"type":"pull_request","ruleset_id":1,"parameters":{"allowed_merge_methods":["squash"]}}
+				]`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"name":"dev"}`))
+		})
+
+		required, err := client.GetRequiredChecks(t.Context(), "acme", "widgets", "dev")
+		require.NoError(t, err)
+		assert.True(required.MergeRulesKnown)
+		assert.True(required.ForbidMergeCommit)
+		assert.False(required.ForbidSquashMerge)
+		assert.True(required.ForbidRebaseMerge)
+	})
+
+	t.Run("multiple pull_request rules intersect allowed_merge_methods", func(t *testing.T) {
+		assert := assert.New(t)
+		client := requiredChecksClient(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/v3/repos/acme/widgets/rules/branches/dev" {
+				_, _ = w.Write([]byte(`[
+					{"type":"pull_request","ruleset_id":1,"parameters":{"allowed_merge_methods":["merge","squash"]}},
+					{"type":"pull_request","ruleset_id":2,"parameters":{"allowed_merge_methods":["squash","rebase"]}}
+				]`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"name":"dev"}`))
+		})
+
+		required, err := client.GetRequiredChecks(t.Context(), "acme", "widgets", "dev")
+		require.NoError(t, err)
+		assert.True(required.ForbidMergeCommit)
+		assert.False(required.ForbidSquashMerge)
+		assert.True(required.ForbidRebaseMerge)
+	})
+
+	t.Run("required_linear_history ruleset forbids merge commits", func(t *testing.T) {
+		assert := assert.New(t)
+		client := requiredChecksClient(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/v3/repos/acme/widgets/rules/branches/main" {
+				_, _ = w.Write([]byte(`[{"type":"required_linear_history","ruleset_id":1}]`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"name":"main"}`))
+		})
+
+		required, err := client.GetRequiredChecks(t.Context(), "acme", "widgets", "main")
+		require.NoError(t, err)
+		assert.True(required.MergeRulesKnown)
+		assert.True(required.ForbidMergeCommit)
+		assert.False(required.ForbidSquashMerge)
+		assert.False(required.ForbidRebaseMerge)
+	})
+
+	t.Run("classic branch protection linear history forbids merge commits", func(t *testing.T) {
+		assert := assert.New(t)
+		client := requiredChecksClient(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/v3/repos/acme/widgets/rules/branches/main" {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_, _ = w.Write([]byte(`{"name":"main","protected":true,"protection":{"required_linear_history":{"enabled":true}}}`))
+		})
+
+		required, err := client.GetRequiredChecks(t.Context(), "acme", "widgets", "main")
+		require.NoError(t, err)
+		assert.True(required.MergeRulesKnown)
+		assert.True(required.ForbidMergeCommit)
+		assert.False(required.ForbidSquashMerge)
+		assert.False(required.ForbidRebaseMerge)
+	})
 }
 
 // Rulesets can require files of one path from several repositories, and several

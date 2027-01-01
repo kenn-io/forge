@@ -343,6 +343,7 @@ func (s *Syncer) updateRepoSettingsFromProvider(
 			AllowSquashMerge: repo.MergeSettings.AllowSquashMerge,
 			AllowMergeCommit: repo.MergeSettings.AllowMergeCommit,
 			AllowRebaseMerge: repo.MergeSettings.AllowRebaseMerge,
+			FastForwardMerge: repo.MergeSettings.FastForwardMerge,
 		}
 	}
 	return s.db.UpdateRepoProviderObservation(

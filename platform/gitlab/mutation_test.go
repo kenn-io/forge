@@ -309,6 +309,10 @@ func TestGitLabMergeMergeRequestMapsMethods(t *testing.T) {
 			assert := assert.New(t)
 			require := require.New(t)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet && r.URL.EscapedPath() == "/api/v4/projects/42/merge_requests/7" {
+					writeJSON(w, `{"id": 7001, "iid": 7, "squash": false, "squash_on_merge": false}`)
+					return
+				}
 				if r.URL.EscapedPath() != "/api/v4/projects/42/merge_requests/7/merge" {
 					http.NotFound(w, r)
 					return
@@ -335,6 +339,94 @@ func TestGitLabMergeMergeRequestMapsMethods(t *testing.T) {
 			assert.Equal(tt.wantSHA, result.SHA)
 		})
 	}
+}
+
+func TestGitLabMergeCommitClearsMRSquashBeforeAccept(t *testing.T) {
+	t.Run("disables squash on MR before merging", func(t *testing.T) {
+		assert := assert.New(t)
+		require := require.New(t)
+		var steps []string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodGet && r.URL.EscapedPath() == "/api/v4/projects/42/merge_requests/7":
+				steps = append(steps, "get")
+				writeJSON(w, `{"id": 7001, "iid": 7, "squash": true, "squash_on_merge": true}`)
+			case r.Method == http.MethodPut && r.URL.EscapedPath() == "/api/v4/projects/42/merge_requests/7":
+				steps = append(steps, "update")
+				var payload map[string]any
+				decodeBody(t, r, &payload)
+				assert.Equal(false, payload["squash"])
+				writeJSON(w, `{"id": 7001, "iid": 7, "squash": false, "squash_on_merge": false}`)
+			case r.Method == http.MethodPut && r.URL.EscapedPath() == "/api/v4/projects/42/merge_requests/7/merge":
+				steps = append(steps, "merge")
+				writeJSON(w, `{"id": 7001, "iid": 7, "state": "merged", "merge_commit_sha": "merge-sha", "sha": "head-sha"}`)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer server.Close()
+
+		result, err := newTestClient(t, server.URL).MergeMergeRequest(
+			t.Context(), projectRef(), 7, "Merge title", "Merge body", "merge", "head-sha", false,
+		)
+		require.NoError(err)
+		assert.True(result.Merged)
+		assert.Equal("merge-sha", result.SHA)
+		assert.Equal([]string{"get", "update", "merge"}, steps)
+	})
+
+	t.Run("does not merge when disabling squash fails", func(t *testing.T) {
+		assert := assert.New(t)
+		require := require.New(t)
+		merged := false
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodGet && r.URL.EscapedPath() == "/api/v4/projects/42/merge_requests/7":
+				writeJSON(w, `{"id": 7001, "iid": 7, "squash": true, "squash_on_merge": true}`)
+			case r.Method == http.MethodPut && r.URL.EscapedPath() == "/api/v4/projects/42/merge_requests/7":
+				w.WriteHeader(http.StatusForbidden)
+				writeJSON(w, `{"message": "403 Forbidden"}`)
+			case r.URL.EscapedPath() == "/api/v4/projects/42/merge_requests/7/merge":
+				merged = true
+				writeJSON(w, `{"id": 7001, "iid": 7, "state": "merged"}`)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer server.Close()
+
+		_, err := newTestClient(t, server.URL).MergeMergeRequest(
+			t.Context(), projectRef(), 7, "Merge title", "Merge body", "merge", "head-sha", false,
+		)
+		require.Error(err)
+		assert.False(merged)
+	})
+
+	t.Run("does not merge when GitLab keeps squash enabled", func(t *testing.T) {
+		assert := assert.New(t)
+		require := require.New(t)
+		merged := false
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodGet && r.URL.EscapedPath() == "/api/v4/projects/42/merge_requests/7":
+				writeJSON(w, `{"id": 7001, "iid": 7, "squash": false, "squash_on_merge": true}`)
+			case r.Method == http.MethodPut && r.URL.EscapedPath() == "/api/v4/projects/42/merge_requests/7":
+				writeJSON(w, `{"id": 7001, "iid": 7, "squash": false, "squash_on_merge": true}`)
+			case r.URL.EscapedPath() == "/api/v4/projects/42/merge_requests/7/merge":
+				merged = true
+				writeJSON(w, `{"id": 7001, "iid": 7, "state": "merged"}`)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer server.Close()
+
+		_, err := newTestClient(t, server.URL).MergeMergeRequest(
+			t.Context(), projectRef(), 7, "Merge title", "Merge body", "merge", "head-sha", false,
+		)
+		require.Error(err)
+		assert.False(merged)
+	})
 }
 
 func TestGitLabMergeMergeRequestClassifies409s(t *testing.T) {

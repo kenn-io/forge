@@ -1244,6 +1244,7 @@
     allowSquash: boolean;
     allowMerge: boolean;
     allowRebase: boolean;
+    fastForwardMerge: boolean;
     viewerCanMerge: boolean;
     operations?: RepoOperations;
   };
@@ -1253,6 +1254,7 @@
       allowSquash: settings.AllowSquashMerge,
       allowMerge: settings.AllowMergeCommit,
       allowRebase: settings.AllowRebaseMerge,
+      fastForwardMerge: settings.FastForwardMerge ?? false,
       viewerCanMerge: settings.ViewerCanMerge,
       operations: settings.operations,
     };
@@ -4498,6 +4500,7 @@
                 {@const d = detailStore.getDetail()!}
                 {@const p = d.merge_request}
                 {@const settings = mergeModalSettings}
+                {@const disallowedMethods = new Set(d.disallowed_merge_methods ?? [])}
                 <!-- The dialog renders once its host is out of the pane, which the Files
              tab hides, or it could not take focus. -->
                 <div style:display="contents" {@attach placeMergeModal}>
@@ -4514,9 +4517,11 @@
                       prBody={p.Body}
                       prAuthor={p.Author}
                       prAuthorDisplayName={p.AuthorDisplayName}
-                      allowSquash={settings.allowSquash}
-                      allowMerge={settings.allowMerge}
-                      allowRebase={settings.allowRebase}
+                      allowSquash={settings.allowSquash && !disallowedMethods.has("squash")}
+                      allowMerge={settings.allowMerge && !disallowedMethods.has("merge")}
+                      allowRebase={settings.allowRebase && !disallowedMethods.has("rebase")}
+                      fastForwardMerge={settings.fastForwardMerge}
+                      squashOnMerge={p.squash_on_merge ?? false}
                       expectedHeadSha={detailHeadSha}
                       commitsNotInPR={mergeCommitsNotInPR}
                       requireHeadPin={capabilities.mutation_head_binding}

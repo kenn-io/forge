@@ -179,6 +179,59 @@ describe("MergeModal default commit message", () => {
       commit_message: message,
     });
   });
+
+  it("labels fast-forward merge and hides commit message fields when selected", async () => {
+    render(MergeModal, {
+      props: {
+        ...baseProps,
+        provider: "gitlab",
+        allowSquash: true,
+        allowMerge: true,
+        allowRebase: false,
+        fastForwardMerge: true,
+      },
+    });
+
+    // Squash starts selected and still shows commit fields.
+    expect(screen.getByLabelText("Commit title")).toBeTruthy();
+    expect(screen.getByLabelText("Commit message")).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole("radio", { name: "Fast-forward merge" }));
+    expect(screen.queryByLabelText("Commit title")).toBeNull();
+    expect(screen.queryByLabelText("Commit message")).toBeNull();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Fast-forward merge" }));
+    expect(mockMergePull.mock.calls[0]?.[2]).toMatchObject({
+      method: "merge",
+      commit_title: "",
+      commit_message: "",
+    });
+  });
+
+  it("shows when squash commits is enabled on a GitLab merge request", () => {
+    render(MergeModal, {
+      props: {
+        ...baseProps,
+        provider: "gitlab",
+        squashOnMerge: true,
+      },
+    });
+
+    expect(screen.getByText("Squash commits is enabled on this merge request in GitLab.")).toBeTruthy();
+  });
+
+  it("disables submitting when no merge method is allowed", () => {
+    render(MergeModal, {
+      props: {
+        ...baseProps,
+        allowSquash: false,
+        allowMerge: false,
+        allowRebase: false,
+      },
+    });
+
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Merge" }).disabled).toBe(true);
+  });
 });
 
 describe("MergeModal native stack target", () => {

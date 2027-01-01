@@ -54,6 +54,10 @@
     allowSquash: boolean;
     allowMerge: boolean;
     allowRebase: boolean;
+    /** Non-squash merges fast-forward without creating a merge commit (GitLab ff). */
+    fastForwardMerge?: boolean;
+    /** Squashing is ticked on this merge request in GitLab. */
+    squashOnMerge?: boolean;
     /** Head commit the rendered detail showed; pinned on merge. */
     expectedHeadSha?: string | undefined;
     /** capabilities.mutation_head_binding for this repo's provider. */
@@ -130,6 +134,8 @@
     allowSquash,
     allowMerge,
     allowRebase,
+    fastForwardMerge = false,
+    squashOnMerge = false,
     expectedHeadSha,
     requireHeadPin = false,
     routeGeneration = 0,
@@ -232,9 +238,6 @@
     if (button && button === document.activeElement) button.closest<HTMLElement>("[role='dialog']")?.focus();
   });
 
-  // The primary action merges immediately unless it queues a deferred merge.
-  const primaryBlocked = $derived(mergeBlocked || (!offerDeferredMerge && !immediateAllowed));
-
   type Method = "merge" | "squash" | "rebase";
   type MethodOption = { value: Method; label: string };
   function buildMethods(): MethodOption[] {
@@ -245,7 +248,7 @@
     if (allowMerge) {
       out.push({
         value: "merge",
-        label: "Create a merge commit",
+        label: fastForwardMerge ? "Fast-forward merge" : "Create a merge commit",
       });
     }
     if (allowRebase) {
@@ -256,9 +259,14 @@
 
   const methods = buildMethods();
 
+  // The primary action merges immediately unless it queues a deferred merge.
+  const noMergeMethod = $derived(!mergeQueue && methods.length === 0);
+  const primaryBlocked = $derived(mergeBlocked || noMergeMethod || (!offerDeferredMerge && !immediateAllowed));
+
   // Props are stable for the lifetime of this modal, so these
   // editable fields intentionally capture their initial values.
   let selectedMethod = $state<Method>(methods[0]?.value ?? "squash");
+  const hideCommitMessage = $derived(mergeQueue || (fastForwardMerge && selectedMethod === "merge"));
   const initialCommit = untrack(() =>
     defaultMergeCommit({
       provider,
@@ -308,8 +316,8 @@
 
   function mergeParams(): MergeParams {
     return {
-      commit_title: commitTitle,
-      commit_message: commitMessage,
+      commit_title: hideCommitMessage ? "" : commitTitle,
+      commit_message: hideCommitMessage ? "" : commitMessage,
       method: selectedMethod,
       ...(workspaceId && workspaceLands && deleteWorkspaceAfterMerge && { delete_workspace_id: workspaceId }),
       ...(targetPin !== "" && { expected_head_sha: targetPin }),
@@ -436,7 +444,11 @@
       </div>
     {/if}
 
-    {#if !mergeQueue}
+    {#if !mergeQueue && squashOnMerge}
+      <p class="head-pin-note">Squash commits is enabled on this merge request in GitLab.</p>
+    {/if}
+
+    {#if !hideCommitMessage}
       <div class="field">
         <label class="field-label" for="commit-title">Commit title</label>
         <input id="commit-title" class="field-input" type="text" bind:value={commitTitle} />

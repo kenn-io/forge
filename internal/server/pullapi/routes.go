@@ -770,6 +770,13 @@ func (s *Handler) buildPullDetailResponse(
 			MergeMethod: queueTarget.MergeMethod,
 		}
 	}
+	if mr.BaseBranch != "" {
+		branchRules, err := s.db.GetBranchMergeRules(ctx, repo.ID, mr.BaseBranch)
+		if err != nil {
+			return MergeRequestDetailResponse{}, httpapi.Internal("load branch merge rules failed")
+		}
+		resp.DisallowedMergeMethods = branchRules.DisallowedMethods()
+	}
 	responseMR := *mr
 	if platform.IsBitbucketCloud(repo.Platform, repo.PlatformHost) {
 		if err := s.resolvePullAuthors(ctx, &responseMR); err != nil {

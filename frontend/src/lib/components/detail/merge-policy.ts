@@ -128,6 +128,40 @@ export function reviewBlocksMerge(
   return pr.State === "open" && reviewIsRequired(pr) && merge !== undefined && merge.immediate !== "allowed";
 }
 
+const GIT_TRAILER_LINE = /^[A-Za-z0-9-]+:[ \t]*(?!\/\/)/;
+const GIT_CHERRY_PICK_LINE = /^\(cherry picked from commit [0-9a-f]+\)$/i;
+
+/**
+ * Whether the final paragraph of a commit message is a Git trailer block, so
+ * appending another trailer must follow on the next line instead of starting a
+ * new paragraph that hides the earlier trailers from `git interpret-trailers`.
+ */
+function endsWithGitTrailerBlock(message: string): boolean {
+  const trimmed = message.trimEnd();
+  if (trimmed === "") return false;
+  const lines = trimmed.split("\n");
+  let start = lines.length - 1;
+  while (start > 0 && lines[start - 1]!.trim() !== "") {
+    start -= 1;
+  }
+  let hasTrailer = false;
+  for (let i = start; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    if (GIT_TRAILER_LINE.test(line)) {
+      hasTrailer = true;
+      continue;
+    }
+    if (GIT_CHERRY_PICK_LINE.test(line)) {
+      continue;
+    }
+    if (hasTrailer && /^[ \t]+\S/.test(line)) {
+      continue;
+    }
+    return false;
+  }
+  return hasTrailer;
+}
+
 /**
  * The commit title and message a merge starts from, before the user edits them.
  * Only GitHub gives an author an address that follows from the login. On another
@@ -145,7 +179,10 @@ export function defaultMergeCommit(pr: {
   const title = `${pr.title} (#${pr.number})`;
   if (canonicalProvider(pr.provider) !== "github") return { title, message: pr.body };
   const coAuthor = `Co-authored-by: ${pr.authorDisplayName || pr.author} <${pr.author}@users.noreply.github.com>`;
-  return { title, message: pr.body ? `${pr.body}\n\n${coAuthor}` : coAuthor };
+  const body = pr.body.replace(/\r\n/g, "\n").trimEnd();
+  if (!body) return { title, message: coAuthor };
+  const separator = endsWithGitTrailerBlock(body) ? "\n" : "\n\n";
+  return { title, message: `${body}${separator}${coAuthor}` };
 }
 
 /** The merge dialog props that add a note, a warning, a choice, or a second action. */

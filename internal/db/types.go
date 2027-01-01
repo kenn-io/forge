@@ -55,6 +55,7 @@ type Repo struct {
 	AllowSquashMerge      bool
 	AllowMergeCommit      bool
 	AllowRebaseMerge      bool
+	FastForwardMerge      bool
 	ViewerCanMerge        bool
 	LabelCatalogSyncedAt  *time.Time
 	LabelCatalogCheckedAt *time.Time
@@ -134,6 +135,7 @@ type RepoMergeSettings struct {
 	AllowSquashMerge bool
 	AllowMergeCommit bool
 	AllowRebaseMerge bool
+	FastForwardMerge bool
 }
 
 type ArchiveCollectionMode string
@@ -759,6 +761,9 @@ type MergeRequest struct {
 	// AutoMergeEnabledBy is the login of the user who enabled provider
 	// auto-merge, when the provider reports it.
 	AutoMergeEnabledBy string `json:"-"`
+	// SquashOnMerge reports that squashing is ticked on the merge request
+	// itself on the provider (GitLab).
+	SquashOnMerge bool `json:"squash_on_merge,omitempty"`
 	// WorkflowApprovalCheckedAt is when kenn-forge last reconciled the
 	// workflow-approval state for this merge request. Nil means never
 	// checked; the GET path treats persisted state as authoritative

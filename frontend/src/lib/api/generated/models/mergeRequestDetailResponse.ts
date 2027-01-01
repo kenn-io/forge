@@ -26,6 +26,7 @@ export interface MergeRequestDetailResponse {
   detail_fetched_at?: string;
   detail_loaded: boolean;
   diff_head_sha: string;
+  disallowed_merge_methods?: string[];
   events: MergeRequestEventResponse[];
   head_repo_kind: MergeRequestDetailResponseHeadRepoKind;
   merge_base_sha: string;

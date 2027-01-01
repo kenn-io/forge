@@ -50,7 +50,7 @@ func NormalizeRepository(
 		MergeSettings: &platform.RepositoryMergeSettings{
 			AllowSquashMerge: repo.AllowSquash,
 			AllowMergeCommit: repo.AllowMerge,
-			AllowRebaseMerge: repo.AllowRebase,
+			AllowRebaseMerge: repo.AllowRebase || repo.AllowRebaseMerge,
 		},
 		ViewerCanMerge: viewerCanMerge(repo.CanPush, repo.CanAdmin),
 		DefaultBranch:  repo.DefaultBranch,

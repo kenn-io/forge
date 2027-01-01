@@ -336,6 +336,48 @@ func (c *Client) MergeMergeRequest(
 	if err != nil {
 		return platform.MergeResult{}, err
 	}
+	if method == "merge" {
+		// GitLab ignores squash=false on the accept endpoint when squashing is
+		// ticked on the merge request itself; clear the MR setting first and
+		// refuse to merge if GitLab fails or keeps squashing enabled.
+		current, _, err := c.api.MergeRequests.GetMergeRequest(pid, int64(number), nil, gitlab.WithContext(ctx))
+		if err != nil {
+			return platform.MergeResult{}, mapGitLabMutationError(
+				c.host, "merge_merge_request", expectedHeadSHA, err,
+			)
+		}
+		if current == nil {
+			return platform.MergeResult{}, &platform.Error{
+				Code:         platform.ErrCodeNotFound,
+				Provider:     platform.KindGitLab,
+				PlatformHost: c.host,
+				Capability:   "merge_merge_request",
+			}
+		}
+		if current.Squash || current.SquashOnMerge {
+			disableSquash := false
+			updated, _, err := c.api.MergeRequests.UpdateMergeRequest(
+				pid,
+				int64(number),
+				&gitlab.UpdateMergeRequestOptions{Squash: &disableSquash},
+				gitlab.WithContext(ctx),
+			)
+			if err != nil {
+				return platform.MergeResult{}, mapGitLabMutationError(
+					c.host, "merge_merge_request", expectedHeadSHA, err,
+				)
+			}
+			if updated == nil || updated.Squash || updated.SquashOnMerge {
+				return platform.MergeResult{}, &platform.Error{
+					Code:         platform.ErrCodeConflict,
+					Provider:     platform.KindGitLab,
+					PlatformHost: c.host,
+					Capability:   "merge_merge_request",
+					Err:          errors.New("GitLab kept squash commits enabled on this merge request"),
+				}
+			}
+		}
+	}
 	mr, _, err := c.api.MergeRequests.AcceptMergeRequest(pid, int64(number), opts, gitlab.WithContext(ctx))
 	if err != nil {
 		return platform.MergeResult{}, mapGitLabMutationError(

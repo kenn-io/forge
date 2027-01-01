@@ -740,6 +740,11 @@ func (p *Provider) MergeMergeRequest(
 	if err != nil {
 		return platform.MergeResult{}, err
 	}
+	if method == "rebase" {
+		if repo, repoErr := p.transport.GetRepository(ctx, ref.Owner, ref.Name); repoErr == nil && !repo.AllowRebase && repo.AllowRebaseMerge {
+			method = "rebase-merge"
+		}
+	}
 	result, err := transport.MergePullRequest(ctx, ref, number, MergeOptions{
 		CommitTitle:     commitTitle,
 		CommitMessage:   commitMessage,

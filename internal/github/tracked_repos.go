@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/platformdb"
 	"go.kenn.io/forge/platform"
 )
@@ -217,23 +218,19 @@ func (s *Syncer) SetReposWithContext(ctx context.Context, repos []RepoRef, retry
 	}
 	if s.AutomaticSyncEnabled() && s.archiveLifecycle != nil {
 		counts := countGitHubRepos(repos)
-		var known map[platform.RepositoryIdentity]bool
+		var known map[platform.RepositoryIdentity]db.Repo
 		for i, repo := range repos {
 			if !counts.usesOrgChanges(repo) || repo.ConfiguredRepoPath != "" || repo.Key.IsZero() {
 				continue
 			}
 			if known == nil {
-				entries, err := s.db.ListRepos(ctx)
-				if err != nil {
+				var err error
+				if known, err = s.catalogRepos(ctx); err != nil {
 					slog.Warn("list known repositories", "err", err)
 					break
 				}
-				known = make(map[platform.RepositoryIdentity]bool, len(entries))
-				for _, row := range entries {
-					known[platform.RepositoryIdentity{Provider: row.Platform, PlatformHost: row.PlatformHost, Key: row.Key}] = true
-				}
 			}
-			if !known[repo.Identity()] {
+			if _, ok := known[repo.Identity()]; !ok {
 				if _, err := s.db.ObserveRepository(ctx, platformdb.DBRepoIdentity(refs[i])); err != nil {
 					slog.Warn("record listed repository", "owner", repo.Owner, "name", repo.Name, "err", err)
 				}

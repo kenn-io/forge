@@ -29,9 +29,9 @@ live in [`notifications-in-activity.md`](./notifications-in-activity.md).
 - Above 100 tracked GitHub repositories per host and owner, query changed issues,
   pull requests, and pushes per credential. Advance quiet repositories only on a
   complete answer. List new repositories' open items together. Check identities,
-  archive state, open counts, and live releases by name in batches. Use spare
-  requests for daily reads of quiet repositories, oldest first, to catch
-  prereleases and edits the batch misses. Backdate batch checks in
+  archive state, open counts, and the latest and three newest releases of live
+  repositories by name in batches. Use spare requests for daily reads of quiet
+  repositories, oldest first, to catch edits the batch misses. Backdate batch checks in
   `issues_full_read_at` so they never suppress a full list. Backdate errors
   further to retry behind older checks.
   Mark archived reads complete only after listing and revisiting open items.

@@ -158,6 +158,19 @@ func (counts githubOwnerCounts) usesOrgChanges(r RepoRef) bool {
 	return repoPlatform(r) == platform.KindGitHub && counts[ownerOf(r)] > 100
 }
 
+// catalogRepos indexes stored repositories by provider identity.
+func (s *Syncer) catalogRepos(ctx context.Context) (map[platform.RepositoryIdentity]db.Repo, error) {
+	stored, err := s.db.ListRepos(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows := make(map[platform.RepositoryIdentity]db.Repo, len(stored))
+	for _, row := range stored {
+		rows[platform.RepositoryIdentity{Provider: row.Platform, PlatformHost: row.PlatformHost, Key: row.Key}] = row
+	}
+	return rows, nil
+}
+
 // splitUnchanged keeps configured order for changed and explicitly requested
 // repositories.
 func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, repos, priority, bypass []RepoRef, admitted func(string, RepoRef) bool) (read, quiet []RepoRef, lists [][]orgCandidate, picked int, runErr error) {
@@ -189,14 +202,10 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 	if len(groups) == 0 {
 		return repos, nil, nil, 0, nil
 	}
-	stored, err := s.db.ListRepos(ctx)
+	rows, err := s.catalogRepos(ctx)
 	if err != nil {
 		slog.Warn("list repositories for organization sync failed", "err", err)
 		return repos, nil, nil, 0, nil
-	}
-	rows := make(map[platform.RepositoryIdentity]db.Repo, len(stored))
-	for _, row := range stored {
-		rows[platform.RepositoryIdentity{Provider: row.Platform, PlatformHost: row.PlatformHost, Key: row.Key}] = row
 	}
 	empty, err := s.db.EmptyUnreadRepos(ctx)
 	if err != nil {
@@ -204,6 +213,7 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 		return repos, nil, nil, 0, nil
 	}
 	var first []RepoRef
+	planned := make(map[string]int) // reads already scheduled against each quota bucket
 	skip, bulk := make(map[RepoRef]bool), countGitHubRepos(priority)
 	for key, group := range groups {
 		at := s.nowUTC()
@@ -279,8 +289,9 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 			runErr = errors.Join(runErr, err)
 		}
 		if budget := s.hosts().budgets[key.bucket]; budget != nil {
-			share = min(share, budget.spare()/14-len(owed)-len(first))
+			share = min(share, budget.spare()/14-len(owed)-planned[key.bucket])
 		}
+		before := len(first)
 		fresh = slices.DeleteFunc(fresh, func(c orgCandidate) bool {
 			if share <= 0 || c.ref.Archived {
 				return false
@@ -322,6 +333,7 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 				quiet = append(quiet, c.ref)
 			}
 		}
+		planned[key.bucket] += len(owed) + len(first) - before
 		if len(fresh) > 0 {
 			lists = append(lists, fresh)
 		}
@@ -382,6 +394,32 @@ type repoCheckAnswer struct {
 	Issues   repoCheckCount   `json:"issues"`
 	PRs      repoCheckCount   `json:"pullRequests"`
 	Release  platform.Release `json:"latestRelease"`
+	Releases struct {
+		Nodes []struct {
+			TagName string
+			IsDraft bool
+		}
+	} `json:"releases"`
+}
+
+// differs reports whether the answer disagrees with what is stored.
+func (r repoCheckAnswer) differs(row db.RepoCheck, ref RepoRef) bool {
+	id, _ := ref.Key.ID()
+	if r.ID != id || !strings.EqualFold(r.Name, ref.Owner+"/"+ref.Name) || r.Archived != ref.Archived ||
+		r.Issues.Total != row.Issues || r.PRs.Total != row.PullRequests {
+		return true
+	}
+	if r.Archived || row.LatestRelease == nil {
+		return false
+	}
+	// A backport or prerelease can appear without moving the latest release.
+	stored := strings.Fields(row.ReleaseTags)
+	for _, release := range r.Releases.Nodes {
+		if !release.IsDraft && !slices.Contains(stored, release.TagName) {
+			return true
+		}
+	}
+	return r.Release.TagName != *row.LatestRelease
 }
 
 func (s *Syncer) checkRepoBatch(ctx context.Context, g *GraphQLFetcher, batch []db.RepoCheck, refs map[int64]RepoRef) (checked, changed, failed []int64) {
@@ -391,7 +429,7 @@ func (s *Syncer) checkRepoBatch(ctx context.Context, g *GraphQLFetcher, batch []
 	for _, row := range batch {
 		fmt.Fprintf(&query, "r%d:repository(owner:%q,name:%q){...summary} ", row.ID, owner, refs[row.ID].Name)
 	}
-	query.WriteString("} fragment summary on Repository {databaseId nameWithOwner isArchived issues(states:OPEN){totalCount} pullRequests(states:OPEN){totalCount} latestRelease{tagName name url publishedAt}}")
+	query.WriteString("} fragment summary on Repository {databaseId nameWithOwner isArchived issues(states:OPEN){totalCount} pullRequests(states:OPEN){totalCount} latestRelease{tagName name url publishedAt} releases(first:3,orderBy:{field:CREATED_AT,direction:DESC}){nodes{tagName isDraft}}}")
 	result, err := g.fetchBatch(tokenauth.WithGitHubOwner(ctx, owner), query.String(), nil)
 	missing, unknown := map[string]bool{}, map[string]bool{}
 	for _, problem := range result.Errors {
@@ -413,7 +451,6 @@ func (s *Syncer) checkRepoBatch(ctx context.Context, g *GraphQLFetcher, batch []
 	for _, row := range batch {
 		alias := "r" + strconv.FormatInt(row.ID, 10)
 		ref := refs[row.ID]
-		id, _ := ref.Key.ID()
 		var repo repoCheckAnswer
 		switch {
 		case err != nil || unknown[alias]:
@@ -422,8 +459,7 @@ func (s *Syncer) checkRepoBatch(ctx context.Context, g *GraphQLFetcher, batch []
 			changed = append(changed, row.ID)
 		case json.Unmarshal(result.Data[alias], &repo, json.MatchCaseInsensitiveNames(true)) != nil:
 			failed = append(failed, row.ID)
-		case repo.ID != id || !strings.EqualFold(repo.Name, ref.Owner+"/"+ref.Name) || repo.Archived != ref.Archived ||
-			repo.Issues.Total != row.Issues || repo.PRs.Total != row.PullRequests || !repo.Archived && row.LatestRelease != nil && repo.Release.TagName != *row.LatestRelease:
+		case repo.differs(row, ref):
 			changed = append(changed, row.ID)
 		default:
 			if !repo.Archived && row.LatestRelease == nil && repo.Release.TagName != "" {

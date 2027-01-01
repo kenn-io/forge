@@ -638,11 +638,12 @@ func (s *Handler) getPull(ctx context.Context, input *repoNumberInput) (*getPull
 	item := ItemIdentity{
 		Provider: input.Provider, PlatformHost: input.PlatformHost,
 		Owner: input.Owner, Name: input.Name, Number: input.Number,
+		// Another server, or the app previewing a search result, is not a view.
+		CacheOnly: input.CacheControl == "only-if-cached",
 	}
 	var body MergeRequestDetailResponse
 	var err error
 	if _, federationRequest := federationauth.PrincipalFromContext(ctx); federationRequest {
-		item.CacheOnly = input.CacheControl == "only-if-cached"
 		body, err = s.GetProviderService(ctx, item)
 	} else {
 		body, err = s.GetService(ctx, item)

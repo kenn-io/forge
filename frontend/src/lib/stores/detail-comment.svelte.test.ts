@@ -268,6 +268,32 @@ describe("createDetailStore submitComment", () => {
     expect(store.getDetail()?.events).toEqual([original]);
   });
 
+  it("keeps a deleted comment hidden when the pull is reopened before the provider catches up", async () => {
+    const deleted = { EventType: "issue_comment", PlatformID: 44, Body: "delete me" };
+    const store = createDetailStore({
+      client: {
+        GET: vi.fn(async (_path: string, options?: { params?: { path?: { number?: number } } }) =>
+          options?.params?.path?.number === 2 ? { data: makeDetail([], 2) } : { data: makeDetail([deleted]) },
+        ),
+        POST: vi.fn(async () => deletionFailed("synchronization failed")),
+        PUT: vi.fn(),
+        DELETE: vi.fn(async () => ({ data: undefined, response: new Response(null, { status: 204 }) })),
+      },
+    });
+    const options = { ...pullRef, repositoryKey: { kind: "id", id: 1017 }, sync: false } as const;
+    await loadDetail(store, "octo", "repo", 1, options);
+    store.deleteComment("octo", "repo", 1, 44);
+    await vi.waitFor(() => expect(getFlashes()).toHaveLength(1));
+    expect(store.getDetail()?.events).toEqual([]);
+
+    await loadDetail(store, "octo", "repo", 2, options);
+    store.loadDetail("octo", "repo", 1, options);
+    expect(store.isDetailFromCache()).toBe(true);
+    await vi.waitFor(() => expect(store.isDetailFromCache()).toBe(false));
+    expect(store.getDetail()?.merge_request.Number).toBe(1);
+    expect(store.getDetail()?.events).toEqual([]);
+  });
+
   it("never flips loading flag while refreshing after a comment", async () => {
     const detailData = makeDetail();
     const loadingDuringRefresh: boolean[] = [];

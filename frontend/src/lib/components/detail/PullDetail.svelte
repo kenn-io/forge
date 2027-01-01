@@ -4736,7 +4736,9 @@
                       {number}
                       itemType="pull"
                       currentHeadSHA={latestPlatformHeadSha}
-                      canResolveReviewThreads={capabilities.review_thread_resolution && !resolveThreadGate.unavailable}
+                      canResolveReviewThreads={
+                        capabilities.review_thread_resolution && !stalePR && !resolveThreadGate.unavailable
+                      }
                       canReplyToThreads={capabilities.thread_reply && !stalePR && !replyThreadGate.unavailable}
                       filtered={hasActiveTimelineFilters}
                       filterScope={timelineFilterScope}
@@ -4773,7 +4775,7 @@
                       {jumpToReviewThread}
                     />
                   {/key}
-                {:else if detailStore.isDetailSyncing()}
+                {:else if detailStore.isDetailSyncing() || detailStore.isDetailLoading()}
                   <div class="loading-placeholder">
                     <Spinner size={14} label="Syncing" />
                     Loading discussion...

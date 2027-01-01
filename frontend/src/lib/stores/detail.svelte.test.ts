@@ -2,7 +2,7 @@ import { Deferred, Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import { ProblemCodes, type ProblemBody } from "../api/problems.js";
-import type { PullDetail } from "../api/types.js";
+import type { PullDetail, PullRequest } from "../api/types.js";
 import type { ProviderRouteRef } from "../api/provider-routes.js";
 import type { OwnedAppRuntime } from "../app/runtime.js";
 import type { GeneratedClient } from "../api/generated-api.js";
@@ -124,6 +124,17 @@ function pullDetail(headSHA: string): PullDetail {
     repo_owner: "acme",
     repo_name: "widget",
   } as unknown as PullDetail;
+}
+
+function pullRow(fields: Partial<PullRequest> = {}, repositoryID = 1001): PullRequest {
+  const detail = pullDetail("row-head");
+  return {
+    ...detail,
+    ...detail.merge_request,
+    Body: "",
+    repo: { ...detail.repo, owner: "acme", name: "widget", platform_repo_id: repositoryID },
+    ...fields,
+  } as unknown as PullRequest;
 }
 
 function pullDetailFor(name: string, number: number, headSHA: string): PullDetail {
@@ -424,6 +435,83 @@ describe("createDetailStore", () => {
     store.clearDetail();
     store.loadDetail("acme", "widget", 7, { ...options, platformHost: "git.example.com" });
     expect(store.getDetail()).toBeNull();
+  });
+
+  it("shows a previewed pull as soon as it opens, filling in from the preview and then the fresh read", async () => {
+    const preview = deferred<PullDetail>();
+    const fresh = deferred<PullDetail>();
+    const getPull = vi.fn((_path: unknown, init?: RequestInit) =>
+      new Headers(init?.headers).get("Cache-Control") === "only-if-cached" ? preview.promise : fresh.promise,
+    );
+    const store = createDetailStore({ client: makeGeneratedClient({ PullRequestsService: { getPull } }) });
+    const row = pullRow({ Title: "From search", Body: "Description" });
+
+    store.previewPull(row);
+    // The URL of a pull request does not name its repository ID.
+    store.loadDetail("acme", "widget", 7, { provider: "github", repoPath: "acme/widget", sync: false });
+    expect(store.getDetail()?.merge_request).toMatchObject({ Title: "From search", Body: "Description" });
+    expect(store.getDiscussionLoaded()).toBe(false);
+    expect(store.isDetailFromCache()).toBe(true);
+
+    preview.resolve(pullDetail("preview-head"));
+    await vi.waitFor(() => expect(store.getDetail()?.platform_head_sha).toBe("preview-head"));
+    expect(store.getDiscussionLoaded()).toBe(true);
+    expect(store.isDetailFromCache()).toBe(true);
+
+    fresh.resolve(pullDetail("fresh-head"));
+    await vi.waitFor(() => expect(store.isDetailLoading()).toBe(false));
+    expect(store.getDetail()?.platform_head_sha).toBe("fresh-head");
+    expect(store.isDetailFromCache()).toBe(false);
+  });
+
+  it("does not let a late preview replace the fresh read or another repository's pull", async () => {
+    const previews = [deferred<PullDetail>(), deferred<PullDetail>()];
+    let previewReads = 0;
+    const getPull = vi.fn((_path: unknown, init?: RequestInit) =>
+      new Headers(init?.headers).has("Cache-Control")
+        ? previews[previewReads++]!.promise
+        : Promise.resolve(pullDetail("fresh-head")),
+    );
+    const store = createDetailStore({ client: makeGeneratedClient({ PullRequestsService: { getPull } }) });
+    const options = { provider: "github", repoPath: "acme/widget", repositoryKey: { kind: "id", id: 1001 } } as const;
+
+    store.previewPull(pullRow());
+    await loadDetail(store, "acme", "widget", 7, { ...options, sync: false });
+    previews[0]!.resolve(pullDetail("late-head"));
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(store.getDetail()?.platform_head_sha).toBe("fresh-head");
+
+    store.clearDetail();
+    store.previewPull(pullRow({}, 2002));
+    store.loadDetail("acme", "widget", 7, { ...options, repositoryKey: { kind: "id", id: 3003 }, sync: false });
+    expect(store.getDetail()).toBeNull();
+  });
+
+  it("applies a reopened pull's own read when search highlights it meanwhile", async () => {
+    const reopened = deferred<PullDetail>();
+    const pageReads = [Promise.resolve(pullDetail("cached-head")), reopened.promise];
+    const getPull = vi.fn((_path: unknown, init?: RequestInit) =>
+      new Headers(init?.headers).has("Cache-Control")
+        ? Promise.resolve(pullDetail("preview-head"))
+        : pageReads.shift()!,
+    );
+    const store = createDetailStore({ client: makeGeneratedClient({ PullRequestsService: { getPull } }) });
+    const options = {
+      provider: "github",
+      repoPath: "acme/widget",
+      repositoryKey: { kind: "id", id: 1001 },
+      sync: false,
+    } as const;
+
+    await loadDetail(store, "acme", "widget", 7, options);
+    store.clearDetail();
+    store.loadDetail("acme", "widget", 7, options);
+    store.previewPull(pullRow());
+    await new Promise((resolve) => setTimeout(resolve));
+    reopened.resolve(pullDetail("fresh-head"));
+    await vi.waitFor(() => expect(store.isDetailLoading()).toBe(false));
+    expect(store.getDetail()?.platform_head_sha).toBe("fresh-head");
+    expect(store.isDetailFromCache()).toBe(false);
   });
 
   it("does not treat a restored optimistic snapshot as a confirmed mutation baseline", async () => {

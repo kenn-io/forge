@@ -747,6 +747,35 @@ func TestOrgChangesSearchFallback(t *testing.T) {
 	require.Equal(t, before.LastSyncCompletedAt, after.LastSyncCompletedAt)
 }
 
+func TestOrgChangesKeepsRefreshedOverview(t *testing.T) {
+	ctx := t.Context()
+	server := orgServer(t, func(req orgRequest) string {
+		return repoAnswers(req, func(_ int, row map[string]any) {
+			row["latestRelease"] = map[string]string{"tagName": "v2"}
+		})
+	})
+	client := &mockClient{listReleases: []*gh.RepositoryRelease{
+		{TagName: "v2", TargetCommitish: "main"},
+		{TagName: "v1"},
+	}}
+	s := orgTestRepos(t, 1, server.URL, client)
+	repo := s.TrackedRepos()[0]
+	g, err := s.orgFetcher(ctx, repo)
+	require.NoError(t, err)
+	due, err := s.db.DueRepoChecks(ctx, []int64{repo.RepoID}, time.Now(), 1)
+	require.NoError(t, err)
+	require.Len(t, due, 1)
+	require.Nil(t, due[0].LatestRelease)
+
+	// A workspace refresh finishes after the batch took its snapshot.
+	s.syncRepoOverview(ctx, client, repo, repo.RepoID, false)
+	before := storedOverview(t, s.db)
+	require.Len(t, before.Releases, 2)
+	checked, _, _ := s.checkRepoBatch(ctx, g, due, map[int64]RepoRef{repo.RepoID: repo})
+	require.Equal(t, []int64{repo.RepoID}, checked)
+	require.Equal(t, before, storedOverview(t, s.db))
+}
+
 func TestOrgChangesUnseenReleases(t *testing.T) {
 	published := time.Now().UTC().Truncate(time.Second)
 	server := orgServer(t, func(req orgRequest) string {

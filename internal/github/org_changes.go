@@ -425,8 +425,7 @@ func (s *Syncer) checkRepoBatch(ctx context.Context, g *GraphQLFetcher, batch []
 			changed = append(changed, row.ID)
 		default:
 			if !repo.Archived && row.LatestRelease == nil && repo.Release.TagName != "" {
-				release := repoReleaseFromPlatform(repo.Release)
-				if err := s.db.UpsertRepoOverview(ctx, row.ID, db.RepoOverview{LatestRelease: &release, Releases: []db.RepoRelease{release}}); err != nil {
+				if err := s.db.SeedRepoRelease(ctx, row.ID, repoReleaseFromPlatform(repo.Release)); err != nil {
 					slog.Warn("save listed release", "repo", repo.Name, "err", err)
 					failed = append(failed, row.ID)
 					continue

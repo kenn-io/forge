@@ -29,9 +29,10 @@ live in [`notifications-in-activity.md`](./notifications-in-activity.md).
 - Above 100 tracked GitHub repositories per host and owner, query changed issues,
   pull requests, and pushes per credential. Advance quiet repositories only on a
   complete answer. List new repositories' open items together. Check identities,
-  archive state, open counts, and live releases by name in batches. Record a
-  full issue list or a matching check in `issues_full_read_at`; backdate it on
-  differences to force a full list and on errors to retry behind older checks.
+  archive state, open counts, and live releases by name in batches. Skip
+  individual reads for confirmed repositories. Backdate batch checks in
+  `issues_full_read_at` so they never suppress a full list. Backdate errors
+  further to retry behind older checks.
   Mark archived reads complete only after listing and revisiting open items.
   If the change search fails, treat every live repository as due and read the
   least recently read first with spare requests. Without spare requests, refresh

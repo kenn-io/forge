@@ -177,30 +177,45 @@ func TestOrgChangesSearchWindows(t *testing.T) {
 	}
 }
 
-func TestOrgChangesDaily(t *testing.T) {
-	for _, tc := range []struct {
-		interval    time.Duration
-		first, next []string
-	}{
-		{5 * time.Minute, []string{"repo000"}, []string{"repo001"}},
-		{time.Hour, []string{"repo000", "repo001", "repo002", "repo003", "repo004"}, []string{"repo005", "repo006", "repo007", "repo008", "repo009"}},
-	} {
-		t.Run(tc.interval.String(), func(t *testing.T) {
-			server := orgServer(t, func(orgRequest) string { return "" })
-			s := orgTestRepos(t, 101, server.URL, &mockClient{})
-			s.interval = tc.interval
-			_, err := s.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_repos SET last_sync_started_at=?", time.Now().Add(-25*time.Hour))
-			require.NoError(t, err)
-			budget := NewSyncBudget(2500)
-			budget.now = func() time.Time { return budget.windowStart }
-			budget.Spend(budget.spare())
-			s.updateHosts(func(h *providerHostState) { h.budgets = map[string]*SyncBudget{"github.com": budget} })
-			require.Empty(t, orgRun(t, s))
-			s.updateHosts(func(h *providerHostState) { h.budgets = testBudget(2500) })
-			require.ElementsMatch(t, tc.first, orgRun(t, s))
-			require.ElementsMatch(t, tc.next, orgRun(t, s))
+func TestOrgChangesQuietWithSpareRequests(t *testing.T) {
+	server := orgServer(t, func(orgRequest) string { return "" })
+	s := orgTestRepos(t, 101, server.URL, &mockClient{})
+	_, err := s.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_repos SET last_sync_started_at=?", time.Now().Add(-25*time.Hour))
+	require.NoError(t, err)
+	s.updateHosts(func(h *providerHostState) { h.budgets = testBudget(2500) })
+	require.Empty(t, orgRun(t, s))
+	require.Empty(t, s.Status().LastError)
+}
+
+func TestOrgChangesRefreshAfterMatchingCheck(t *testing.T) {
+	ctx := t.Context()
+	server := orgServer(t, func(req orgRequest) string {
+		if !strings.Contains(req.Query, "fragment summary") {
+			return ""
+		}
+		return repoAnswers(req, func(i int, row map[string]any) {
+			if i == 0 {
+				row["issues"] = map[string]int{"totalCount": 1}
+			}
 		})
-	}
+	})
+	client := &mockClient{getIssueFn: func(context.Context, string, string, int) (*gh.Issue, error) { return nil, mockNotFound() }}
+	s := orgTestRepos(t, 101, server.URL, client)
+	repo := s.TrackedRepos()[0]
+	at := time.Now().UTC().Add(-time.Hour)
+	issue, err := NormalizeIssue(repo.RepoID, buildOpenIssue(1, at))
+	require.NoError(t, err)
+	_, err = s.db.UpsertIssue(ctx, issue)
+	require.NoError(t, err)
+	require.NoError(t, s.db.UpdateRepoIssueSyncTimes(ctx, repo.RepoID, at, nil))
+	require.Empty(t, orgRun(t, s))
+	require.Empty(t, s.Status().LastError)
+
+	// GitHub deletes the issue between the batch check and the refresh.
+	require.NoError(t, s.indexSyncRepo(ctx, repo, repo.RepoID, false))
+	open, err := s.db.GetPreviouslyOpenIssueNumbers(ctx, repo.RepoID, nil)
+	require.NoError(t, err)
+	require.Empty(t, open)
 }
 
 func TestOrgChangesQuietChecks(t *testing.T) {
@@ -383,9 +398,6 @@ func TestOrgChangesSameUserDifferentTokens(t *testing.T) {
 	})
 	client := &mockClient{}
 	s := orgTestRepos(t, 101, narrow.URL, client)
-	// Keep the daily sweep from finding the edit by accident.
-	_, err := s.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_repos SET last_sync_started_at = ?", now.Add(-4*time.Minute))
-	require.NoError(t, err)
 	identity := IdentityKey{Host: "github.com", Principal: "user:123"}
 	route := func(name, credential string, server *httptest.Server) *Route {
 		return &Route{
@@ -519,7 +531,7 @@ func TestOrgChangesByName(t *testing.T) {
 	require.NoError(t, s.db.UpdateRepoIssueSyncTimes(ctx, repos[6].RepoID, at, &at))
 	s.interval = 6 * time.Hour
 	s.updateHosts(func(h *providerHostState) { h.budgets = map[string]*SyncBudget{"github.com": NewSyncBudget(100)} })
-	s.SetClock(func() time.Time { return time.Now().Add(12 * time.Hour) })
+	s.SetClock(func() time.Time { return time.Now().Add(18 * time.Hour) })
 	// Check the formerly archived repository by ID after the listing.
 	require.ElementsMatch(t, []string{"repo000", "repo001", "repo002", "repo003", "repo004", "repo005", "repo006"}, orgRun(t, s))
 	row, err := s.db.GetRepoByID(ctx, repos[7].RepoID)

@@ -287,7 +287,7 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 			share--
 			return true
 		})
-		var daily []orgCandidate
+		var fallback []orgCandidate
 		var ids []int64
 		for _, c := range unchanged {
 			if owed[c.row.ID] {
@@ -304,16 +304,14 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 			if c.ref.Archived {
 				continue
 			}
-			// Spread repositories added together across the second half of a day.
-			due := dailyRefetchInterval - time.Duration(c.row.ID%720)*time.Minute
-			if share > 0 && (queryErr != nil || at.Sub(c.lastRead()) >= due) {
-				daily = append(daily, c)
+			if share > 0 && queryErr != nil {
+				fallback = append(fallback, c)
 			} else {
 				quiet = append(quiet, c.ref)
 			}
 		}
-		slices.SortStableFunc(daily, func(a, b orgCandidate) int { return a.lastRead().Compare(b.lastRead()) })
-		for i, c := range daily {
+		slices.SortStableFunc(fallback, func(a, b orgCandidate) int { return a.lastRead().Compare(b.lastRead()) })
+		for i, c := range fallback {
 			if i < share {
 				first = append(first, c.ref)
 			} else {
@@ -339,7 +337,7 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 func (s *Syncer) checkRepos(ctx context.Context, g *GraphQLFetcher, candidates []orgCandidate, at time.Time) (map[int64]bool, error) {
 	const batchSize = 50
 	const period = 6 * time.Hour
-	before := at.Add(-12 * time.Hour)
+	before := at.Add(-12*time.Hour - issueFullReadInterval)
 	refs := make(map[int64]RepoRef, len(candidates))
 	ids := make([]int64, 0, len(candidates))
 	for _, c := range candidates {
@@ -363,7 +361,7 @@ func (s *Syncer) checkRepos(ctx context.Context, g *GraphQLFetcher, candidates [
 				owed[id] = true
 			}
 			mu.Unlock()
-			return errors.Join(s.db.MarkReposChecked(ctx, checked, at, nil), s.db.MarkReposChecked(ctx, changed, at.Add(-issueFullReadInterval), &at), s.db.MarkReposChecked(ctx, failed, before, nil))
+			return errors.Join(s.db.MarkReposChecked(ctx, checked, at.Add(-issueFullReadInterval), nil), s.db.MarkReposChecked(ctx, changed, at.Add(-issueFullReadInterval), &at), s.db.MarkReposChecked(ctx, failed, before, nil))
 		})
 	}
 	return owed, reads.Wait()

@@ -103,6 +103,10 @@ func (s *Syncer) drainDetailQueue(
 	}
 
 	probedAt := s.nowUTC()
+	deferQuietItem := func(qi *QueueItem, budget *SyncBudget) bool {
+		return !updatedSinceLastFetch(qi) && probedAt.Sub(qi.UpdatedAt) >= dailyRefetchInterval &&
+			isQuiet(*qi) && budget.spare(qi.CIHadPending || qi.MergeabilityPending) < qi.WorstCaseCost()
+	}
 	var targets []freshnessTarget
 	var pacing freshnessProbePacing
 	for _, qi := range queue {
@@ -124,7 +128,7 @@ func (s *Syncer) drainDetailQueue(
 		if s.featureCooldowns.inCooldown(repo, qi.feature(), probedAt) {
 			continue
 		}
-		if qi.dailyDue {
+		if qi.dailyDue || deferQuietItem(&qi, budget) {
 			continue
 		}
 		target := detailFreshnessTarget(qi)
@@ -215,8 +219,7 @@ func (s *Syncer) drainDetailQueue(
 			continue
 		}
 		budget := s.hosts().budgets[bucket]
-		if budget == nil || !updatedSinceLastFetch(qi) && probedAt.Sub(qi.UpdatedAt) >= dailyRefetchInterval &&
-			isQuiet(*qi) && budget.spare(qi.CIHadPending || qi.MergeabilityPending) < qi.WorstCaseCost() {
+		if budget == nil || deferQuietItem(qi, budget) {
 			probe.abandon()
 			continue
 		}

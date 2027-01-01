@@ -210,6 +210,21 @@ func TestOrgChangesQuietChecks(t *testing.T) {
 	require.NotZero(t, h.gql.probedPRs.Load())
 }
 
+func TestOrgChangesQuietProbeAfterDiscovery(t *testing.T) {
+	h := newDrainFreshnessHarness(t)
+	_, err := h.syncer.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_merge_requests SET ci_had_pending=1,updated_at=?", time.Now().UTC().Add(-48*time.Hour))
+	require.NoError(t, err)
+	budget := h.syncer.hosts().budgets[h.bucket]
+	_, ok := budget.TrySpendEssential(budget.spare(true))
+	require.True(t, ok)
+	require.True(t, budget.CanSpendPaced(2))
+
+	repos := h.syncer.TrackedRepos()
+	h.syncer.drainDetailQueue(WithSyncBudget(t.Context()), map[string]bool{h.bucket: true}, repos, repos...)
+	require.Zero(t, h.gql.probedPRs.Load())
+	require.Zero(t, h.client.conditionalCalls.Load())
+}
+
 func TestOrgChangesArchivedLast(t *testing.T) {
 	var live, archived atomic.Bool
 	client := &mockClient{listOpenPRsFn: func(_ context.Context, _, name string) ([]*gh.PullRequest, error) {

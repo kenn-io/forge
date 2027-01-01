@@ -7171,14 +7171,16 @@ func TestWorkspaceSummaryCarriesReportedRepositoryPrivacy(t *testing.T) {
 	assert.Equal(new(true), summary.RepoPrivate)
 }
 
-func TestInsertNewOpenItems(t *testing.T) {
+func TestInsertNewItems(t *testing.T) {
 	ctx := t.Context()
 	d := openTestDB(t)
 	id := insertTestRepo(t, d, "acme", "widget")
 	now := baseTime()
 	mr := &MergeRequest{RepoID: id, PlatformID: 11, Number: 2, Title: "Original", State: "open", CreatedAt: now, UpdatedAt: now, LastActivityAt: now}
 	issue := &Issue{RepoID: id, PlatformID: 10, Number: 1, Title: "Original", State: "closed", CreatedAt: now, UpdatedAt: now, LastActivityAt: now}
-	save := func() error { return d.InsertNewOpenItems(ctx, []int64{id}, now, []*MergeRequest{mr}, []*Issue{issue}) }
+	save := func() error {
+		return d.InsertNewItems(ctx, []int64{id}, now, []*MergeRequest{mr}, []*Issue{issue}, nil)
+	}
 	_, err := d.WriteDB().ExecContext(ctx, `CREATE TRIGGER refuse_issue BEFORE INSERT ON forge_issues BEGIN SELECT RAISE(FAIL, 'issue write failed'); END`)
 	require.NoError(t, err)
 	require.ErrorContains(t, save(), "issue write failed")
@@ -7197,4 +7199,66 @@ func TestInsertNewOpenItems(t *testing.T) {
 	row, err := d.GetIssueByRepoIDAndNumber(ctx, id, 1)
 	require.NoError(t, err)
 	require.Equal(t, "Original", row.Title)
+}
+
+func TestClosedItemsCoverage(t *testing.T) {
+	ctx := t.Context()
+	d := openTestDB(t)
+	now := baseTime()
+	oldest := now.AddDate(-1, 0, 0)
+	refresh := now.Add(-6 * time.Hour)
+	id := insertTestRepo(t, d, "acme", "one")
+	paused := insertTestRepo(t, d, "acme", "two")
+	_, err := seedTestRepo(ctx, d, verifiedTestRepoIdentity("gitlab", "gitlab.com", "acme", "one"))
+	require.NoError(t, err)
+	require.NoError(t, d.EnsureDiscoveryArchives(ctx, []int64{paused}, now))
+	require.NoError(t, d.PauseArchives(ctx, []int64{paused}, now))
+	due := func() []ClosedItemsRepo {
+		rows, err := d.DueClosedItems(ctx, oldest, refresh)
+		require.NoError(t, err)
+		return rows
+	}
+	rows := due()
+	require.Len(t, rows, 1)
+	require.Equal(t, id, rows[0].ID)
+	require.False(t, rows[0].Synced)
+	extend := func(from, to time.Time) {
+		require.NoError(t, d.ExtendClosedItems(ctx, map[int64]string{id: "acme/one"}, from, to))
+	}
+	extend(oldest.AddDate(-1, 0, 0), oldest.Add(-time.Hour))
+	extend(refresh, now)
+	extend(oldest, refresh.Add(-time.Second))
+	rows = due()
+	require.Len(t, rows, 1)
+	require.True(t, rows[0].Since.Equal(refresh))
+	require.True(t, rows[0].Through.Equal(now))
+	extend(oldest, refresh)
+	require.Empty(t, due())
+}
+
+func TestClosedListsPageByActivity(t *testing.T) {
+	ctx := t.Context()
+	d := openTestDB(t)
+	id := insertTestRepo(t, d, "acme", "widget")
+	now := baseTime()
+	week := now.AddDate(0, 0, -7)
+	month := now.AddDate(0, -1, 0)
+	_, err := d.UpsertIssue(ctx, &Issue{RepoID: id, PlatformID: 1, Number: 1, State: "closed", CreatedAt: month, UpdatedAt: week, LastActivityAt: week, ClosedAt: &week})
+	require.NoError(t, err)
+	_, err = d.UpsertIssue(ctx, &Issue{RepoID: id, PlatformID: 2, Number: 2, State: "closed", CreatedAt: month, UpdatedAt: now, LastActivityAt: now, ClosedAt: &month})
+	require.NoError(t, err)
+	_, err = d.UpsertMergeRequest(ctx, &MergeRequest{RepoID: id, PlatformID: 3, Number: 3, State: "closed", CreatedAt: month, UpdatedAt: week, LastActivityAt: week, ClosedAt: &week})
+	require.NoError(t, err)
+	_, err = d.UpsertMergeRequest(ctx, &MergeRequest{RepoID: id, PlatformID: 4, Number: 4, State: "open", IsLocked: true, CreatedAt: month, UpdatedAt: now, LastActivityAt: now})
+	require.NoError(t, err)
+
+	ids := []int64{id}
+	issues, err := d.ListIssues(ctx, ListIssuesOpts{AllowedRepoIDs: ids, State: "closed", Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, issues, 1)
+	assert.Equal(t, 2, issues[0].Number)
+	prs, err := d.ListMergeRequests(ctx, ListMergeRequestsOpts{AllowedRepoIDs: ids, State: "closed", Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, prs, 1)
+	assert.Equal(t, 4, prs[0].Number)
 }

@@ -138,11 +138,13 @@ live in [`notifications-in-activity.md`](./notifications-in-activity.md).
     recovery. Live sync/notifications skip provider-archived repos (flips apply
     without restart), except that each item still held open is reconciled once
     per Forge run, after live repos, retrying only failed reads. A manual
-    Refresh always fetches a stored item; automatic detail reads don't.
+    Refresh always fetches a stored item. Opening a closed item automatically
+    fetches its details if they've never been fetched.
   - Removal pausing (`configuration_removed`) defers completely if any config
     ref is unresolvable. Archive hydration runs canonical item sync bypassing
     parent ETags, fails on superseded races so missing history retries, and
     validates removed-upstream 404/410s against repo probes.
+  - Use spare archive quota to load the past year of GitHub closures newest ranges first. Respect `archive pause`, and leave comments and reviews for the first open or full archive.
   - **Archive pacing:** with a known provider window, pace above a linearly
     decaying `archiveQuotaFloor` (gating item starts; in-flight attempts spend
     down to the per-pool reserve). Otherwise spend local hourly surplus above

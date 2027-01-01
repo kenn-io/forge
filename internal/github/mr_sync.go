@@ -452,7 +452,8 @@ func (s *Syncer) syncMRForRepoResolved(
 
 	if repo.Archived && !IsArchiveSyncBudgetContext(ctx) {
 		firstDiff := mode == mrDetailPage && s.clones != nil && downloadsOnUse(repo) && existing != nil && existing.DiffHeadSHA == ""
-		if providerAttempted != nil || (mode != mrDetailFull && !firstDiff) {
+		firstClosedDetail := mode == mrDetailPage && existing != nil && existing.State != db.MergeRequestStateOpen && existing.DetailFetchedAt == nil
+		if providerAttempted != nil || (mode != mrDetailFull && !firstDiff && !firstClosedDetail) {
 			return nil
 		}
 	}

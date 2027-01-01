@@ -78,6 +78,16 @@ func insertTestMRWithOptions(t *testing.T, d *DB, mr *MergeRequest) int64 {
 	return id
 }
 
+func insertTestRepoBeforeClosedItemsSince(t *testing.T, d *DB) int64 {
+	t.Helper()
+	var id int64
+	err := d.WriteDB().QueryRowContext(t.Context(), `INSERT INTO forge_repos
+		(platform_repo_id, owner, name, repo_path, owner_key, name_key, repo_path_key)
+		VALUES (1001, 'example', 'widget', 'example/widget', 'example', 'widget', 'example/widget') RETURNING id`).Scan(&id)
+	require.NoError(t, err)
+	return id
+}
+
 func insertTestMRBeforeAuthorType(t *testing.T, d *DB, mr *MergeRequest) int64 {
 	t.Helper()
 	var id int64

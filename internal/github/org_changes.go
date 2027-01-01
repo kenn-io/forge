@@ -270,14 +270,16 @@ func (s *Syncer) splitUnchanged(ctx context.Context, counts githubOwnerCounts, r
 			unchanged = append(unchanged, c)
 		}
 		share := len(unchanged)
-		var owed map[int64]bool
 		if queryErr == nil {
 			share = int((time.Duration(len(group))*s.interval + dailyRefetchInterval - 1) / dailyRefetchInterval)
+		}
+		var owed map[int64]bool
+		if fetcher != nil {
 			owed, err = s.checkRepos(queryCtx, fetcher, unchanged, at)
 			runErr = errors.Join(runErr, err)
 		}
 		if budget := s.hosts().budgets[key.bucket]; budget != nil {
-			share = min(share, budget.spare()/14-len(owed))
+			share = min(share, budget.spare()/14-len(owed)-len(first))
 		}
 		fresh = slices.DeleteFunc(fresh, func(c orgCandidate) bool {
 			if share <= 0 || c.ref.Archived {

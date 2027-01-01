@@ -761,14 +761,36 @@ func TestOrgChangesQuietDetails(t *testing.T) {
 	}
 }
 
+func TestOrgChangesSharedBudget(t *testing.T) {
+	s := newOrgRepos(t, 101, "", &mockClient{})
+	repos := s.TrackedRepos()
+	for _, repo := range repos {
+		identity := verifiedGitHubRepoIdentity("github.com", "other", repo.Name)
+		id, err := reposeed.Seed(t.Context(), s.db, identity)
+		require.NoError(t, err)
+		repo.Owner, repo.RepoID, repo.Key = "other", id, identity.Key
+		repos = append(repos, repo)
+	}
+	budget := NewSyncBudgetWithEssentialReserve(2500)
+	budget.now = func() time.Time { return budget.windowStart }
+	budget.Spend(budget.spare() - 14)
+	s.updateHosts(func(h *providerHostState) { h.budgets = map[string]*SyncBudget{"github.com": budget} })
+	read, _, _, _, err := s.splitUnchanged(t.Context(), countGitHubRepos(repos), repos, nil, nil, func(string, RepoRef) bool { return true })
+	require.NoError(t, err)
+	require.Len(t, read, 1)
+}
+
 func TestOrgChangesSearchFallback(t *testing.T) {
 	server := orgServer(t, func(req orgRequest) string {
-		if req.Variables.Query != "" {
+		if strings.Contains(req.Variables.Query, "updated:>=") {
 			return `{"search":{"issueCount":1,"nodes":[]}}`
 		}
 		return ""
 	})
 	s := orgTestRepos(t, 101, server.URL, &mockClient{})
+	repos := s.TrackedRepos()
+	repos[0].Archived = true
+	s.SetRepos(repos)
 	budget := NewSyncBudgetWithEssentialReserve(2500)
 	budget.now = func() time.Time { return budget.windowStart }
 	s.updateHosts(func(h *providerHostState) { h.budgets = map[string]*SyncBudget{"github.com": budget} })
@@ -777,6 +799,7 @@ func TestOrgChangesSearchFallback(t *testing.T) {
 	require.NoError(t, err)
 	first := orgRun(t, s)
 	require.Contains(t, s.Status().LastError, "0 of 1")
+	require.False(t, s.TrackedRepos()[0].Archived)
 	require.NotEmpty(t, first)
 	require.LessOrEqual(t, len(first)*14, budget.spare())
 	second := orgRun(t, s)

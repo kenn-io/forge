@@ -6,3 +6,8 @@ internal/apiclient/spec/openapi.json linguist-generated=true
 internal/apiclient/generated/* linguist-generated=true
 *.sh text eol=lf
 scripts/context-sync text eol=lf
+
+# Lockfiles. GitHub collapses them in pull request diffs.
+*.lock linguist-generated=true
+**/.mise/locks/** linguist-generated=true
+go.sum linguist-generated=true

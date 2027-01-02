@@ -274,8 +274,8 @@ func (l tmuxLauncher) prepareExisting(ctx context.Context) (tmuxLaunchResult, er
 	if err := l.replaceLaunchMarker(ctx); err != nil {
 		return tmuxLaunchResult{}, err
 	}
-	if err := l.run(ctx, l.sessionLifecycleCommand()); err != nil {
-		return tmuxLaunchResult{}, fmt.Errorf("configure tmux session lifecycle: %w", err)
+	if err := l.applySessionLifecycle(ctx); err != nil {
+		return tmuxLaunchResult{}, err
 	}
 	if l.ConfigureServer {
 		if err := l.run(ctx, l.globalPassthroughCommand()); err != nil {
@@ -589,7 +589,7 @@ func (l tmuxLauncher) newSessionCommand(paneCommand string) []string {
 		command = append(command, "-c", l.CWD)
 	}
 	command = append(command, paneCommand, ";")
-	command = append(command, TmuxSessionLifecycleOptionArgs(l.Session)...)
+	command = append(command, TmuxNewSessionLifecycleOptionArgs(l.Session)...)
 	if l.OwnerMarker != "" {
 		command = append(
 			command,
@@ -607,24 +607,92 @@ func (l tmuxLauncher) newSessionCommand(paneCommand string) []string {
 	return command
 }
 
-// TmuxSessionLifecycleOptionArgs returns the per-session options Forge sets on
-// its own sessions so user ~/.tmux.conf defaults cannot break session lifetime
-// or redirect a terminal to another workspace's session:
-//   - destroy-unattached off keeps detached sessions alive right after creation.
-//   - detach-on-destroy on detaches the client when its session ends instead of
-//     switching it to another session on the same server.
-//   - remain-on-exit off lets an exited pane close its session instead of
-//     staying alive as a dead pane.
-func TmuxSessionLifecycleOptionArgs(session string) []string {
+// TmuxSessionTarget returns an exact session-only tmux target ("=<session>:").
+// The "=" prevents prefix matching and the trailing ":" keeps option and hook
+// commands from matching a window with the same name in another session.
+func TmuxSessionTarget(session string) string {
+	return "=" + session + ":"
+}
+
+const tmuxWindowListFormat = "#{window_id}:#{window_linked}"
+
+const tmuxAfterNewWindowHook = "after-new-window[100]"
+
+const tmuxWindowRemainOnExitOffCommand = "set-option -q -w remain-on-exit off"
+
+// TmuxNewSessionLifecycleOptionArgs returns the options and hook Forge applies
+// atomically during new-session so user ~/.tmux.conf defaults cannot kill a
+// new detached session, redirect clients on destroy, or leave dead panes in
+// the initial window or later windows created in that session.
+func TmuxNewSessionLifecycleOptionArgs(session string) []string {
+	target := TmuxSessionTarget(session)
 	return []string{
-		"set-option", "-q", "-t", session, "destroy-unattached", "off", ";",
-		"set-option", "-q", "-t", session, "detach-on-destroy", "on", ";",
-		"set-option", "-q", "-t", session, "remain-on-exit", "off",
+		"set-option", "-q", "-t", target, "destroy-unattached", "off", ";",
+		"set-option", "-q", "-t", target, "detach-on-destroy", "on", ";",
+		"set-option", "-q", "-w", "-t", target, "remain-on-exit", "off", ";",
+		"set-hook", "-t", target, tmuxAfterNewWindowHook, tmuxWindowRemainOnExitOffCommand,
 	}
 }
 
-func (l tmuxLauncher) sessionLifecycleCommand() []string {
-	return append(slices.Clone(l.TmuxCommand), TmuxSessionLifecycleOptionArgs(l.Session)...)
+// TmuxSessionLifecycleOptionArgs returns the session-level lifecycle options
+// and hook Forge applies to an existing owned session. Window-scoped
+// remain-on-exit is applied separately only to unlinked windows so Forge never
+// mutates a window linked into an unowned session.
+func TmuxSessionLifecycleOptionArgs(session string) []string {
+	target := TmuxSessionTarget(session)
+	return []string{
+		"set-option", "-q", "-t", target, "destroy-unattached", "off", ";",
+		"set-option", "-q", "-t", target, "detach-on-destroy", "on", ";",
+		"set-hook", "-t", target, tmuxAfterNewWindowHook, tmuxWindowRemainOnExitOffCommand,
+	}
+}
+
+// TmuxUnlinkedWindowListArgs returns the list-windows command arguments used
+// to find unlinked windows inside an exact session.
+func TmuxUnlinkedWindowListArgs(session string) []string {
+	return []string{
+		"list-windows", "-t", TmuxSessionTarget(session), "-F", tmuxWindowListFormat,
+	}
+}
+
+// TmuxUnlinkedWindowRemainOnExitArgs builds a batched set-option command that
+// sets remain-on-exit off only on windows reported as unlinked ("0") by
+// TmuxUnlinkedWindowListArgs.
+func TmuxUnlinkedWindowRemainOnExitArgs(listWindowsOutput []byte) []string {
+	var args []string
+	for line := range strings.SplitSeq(string(listWindowsOutput), "\n") {
+		line = strings.TrimSpace(strings.TrimSuffix(line, "\r"))
+		if line == "" {
+			continue
+		}
+		windowID, linked, ok := strings.Cut(line, ":")
+		if !ok || windowID == "" || strings.TrimSpace(linked) != "0" {
+			continue
+		}
+		if len(args) > 0 {
+			args = append(args, ";")
+		}
+		args = append(args, "set-option", "-q", "-w", "-t", windowID, "remain-on-exit", "off")
+	}
+	return args
+}
+
+func (l tmuxLauncher) applySessionLifecycle(ctx context.Context) error {
+	if err := l.run(ctx, append(slices.Clone(l.TmuxCommand), TmuxSessionLifecycleOptionArgs(l.Session)...)); err != nil {
+		return fmt.Errorf("configure tmux session lifecycle: %w", err)
+	}
+	out, err := l.output(ctx, append(slices.Clone(l.TmuxCommand), TmuxUnlinkedWindowListArgs(l.Session)...))
+	if err != nil {
+		return fmt.Errorf("list tmux session windows: %w", err)
+	}
+	windowArgs := TmuxUnlinkedWindowRemainOnExitArgs(out)
+	if len(windowArgs) == 0 {
+		return nil
+	}
+	if err := l.run(ctx, append(slices.Clone(l.TmuxCommand), windowArgs...)); err != nil {
+		return fmt.Errorf("configure tmux window lifecycle: %w", err)
+	}
+	return nil
 }
 
 func (l tmuxLauncher) hideStatusCommand() []string {

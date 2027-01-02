@@ -30,7 +30,6 @@ import (
 	"go.kenn.io/forge/internal/testutil/gitsafe"
 	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/internal/testutil/testtmux"
-	"go.kenn.io/forge/internal/workspace/localruntime"
 	"go.kenn.io/forge/internal/workspace/worktreegit"
 
 	shellquote "github.com/kballard/go-shellquote"
@@ -6001,7 +6000,7 @@ func TestManagerEnsureTmuxHasSessionPrefix(t *testing.T) {
 		argvs[0],
 	)
 	assert.Equal(
-		append([]string{"wrap"}, localruntime.TmuxSessionLifecycleOptionArgs("sess-A")...),
+		[]string{"wrap", "show-options", "-qv", "-t", "=sess-A:", "@forge_owner"},
 		argvs[1],
 	)
 	assert.Equal(
@@ -7678,8 +7677,13 @@ func TestManagerEnsureTmuxCreatesSessionOnMiss(t *testing.T) {
 	// new-session argv: "new-session -d -s sess-B -c /tmp/cwd <handoff> ; <lifecycle options>"
 	// where <handoff> is the /bin/sh env-file bootstrap that delivers
 	// the credential-sanitized environment and login shell to the pane.
-	lifecycleArgs := localruntime.TmuxSessionLifecycleOptionArgs("sess-B")
-	require.Len(argvs[1], 8+len(lifecycleArgs))
+	wantLifecycle := []string{
+		"set-option", "-q", "-t", "=sess-B:", "destroy-unattached", "off", ";",
+		"set-option", "-q", "-t", "=sess-B:", "detach-on-destroy", "on", ";",
+		"set-option", "-q", "-w", "-t", "=sess-B:", "remain-on-exit", "off", ";",
+		"set-hook", "-t", "=sess-B:", "after-new-window[100]", "set-option -q -w remain-on-exit off",
+	}
+	require.Len(argvs[1], 8+len(wantLifecycle))
 	assert.Equal("new-session", argvs[1][0])
 	assert.Equal("-d", argvs[1][1])
 	assert.Equal("-s", argvs[1][2])
@@ -7688,7 +7692,7 @@ func TestManagerEnsureTmuxCreatesSessionOnMiss(t *testing.T) {
 	assert.Equal("/tmp/cwd", argvs[1][5])
 	assert.Contains(argvs[1][6], "/bin/sh ")
 	assert.Equal(";", argvs[1][7])
-	assert.Equal(lifecycleArgs, argvs[1][8:])
+	assert.Equal(wantLifecycle, argvs[1][8:])
 	assert.Equal(
 		[]string{
 			"set-option", "-t", "sess-B",
@@ -8337,7 +8341,7 @@ func TestBitbucketDataCenterWorktreeBase(t *testing.T) {
 }
 
 func TestManagerEnsureTmuxAndStartupLifecycleResistHostileUserConfig(t *testing.T) {
-	if runtime.GOOS == "windows" {
+	if privateTmuxOwner == nil {
 		t.Skip("tmux requires Unix")
 	}
 	tmuxPath, err := exec.LookPath("tmux")
@@ -8348,54 +8352,69 @@ func TestManagerEnsureTmuxAndStartupLifecycleResistHostileUserConfig(t *testing.
 	ctx := t.Context()
 
 	dir := t.TempDir()
-	sock := filepath.Join(dir, "tmux.sock")
 	conf := filepath.Join(dir, "tmux.conf")
 	require.NoError(os.WriteFile(conf, []byte(
 		"set -g detach-on-destroy off\n"+
-			"set -g remain-on-exit on\n"+
+			"set -gw remain-on-exit on\n"+
 			"set -g destroy-unattached on\n",
 	), 0o600))
-	tmuxCmd := []string{tmuxPath, "-S", sock, "-f", conf}
-	t.Cleanup(func() {
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
-		defer cancel()
-		_ = exec.CommandContext(cleanupCtx, tmuxPath, "-S", sock, "kill-server").Run()
-	})
+	tmuxCmd := slices.Clone(privateTmuxOwner.Command(t, tmuxPath))
+	fIdx := slices.Index(tmuxCmd, "-f")
+	require.GreaterOrEqual(fIdx, 0)
+	tmuxCmd[fIdx+1] = conf
+	runTmux := func(args ...string) string {
+		t.Helper()
+		out, err := exec.CommandContext(ctx, tmuxCmd[0], append(slices.Clone(tmuxCmd[1:]), args...)...).CombinedOutput()
+		require.NoError(err, string(out))
+		return strings.TrimSpace(string(out))
+	}
 
 	d := openTestDB(t)
 	mgr := newTestManager(t, d, t.TempDir())
 	mgr.SetTmuxCommand(tmuxCmd)
 
-	require.NoError(mgr.EnsureTmux(ctx, "forge-base-a", dir))
-	showOpt := func(args ...string) string {
-		t.Helper()
-		out, err := exec.CommandContext(ctx, tmuxPath, append([]string{"-S", sock}, args...)...).CombinedOutput()
-		require.NoError(err, string(out))
-		return strings.TrimSpace(string(out))
-	}
-	require.Equal("off", showOpt("show-options", "-qv", "-t", "forge-base-a", "destroy-unattached"))
-	require.Equal("on", showOpt("show-options", "-qv", "-t", "forge-base-a", "detach-on-destroy"))
-	require.Equal("off", showOpt("show-options", "-qv", "-t", "forge-base-a", "remain-on-exit"))
+	// Seed an unowned session containing a window named "forge-base-a" and an
+	// unowned session named "user-collision" before calling EnsureTmux.
+	runTmux("new-session", "-d", "-s", "user-own", "-n", "forge-base-a", "sleep 60", ";",
+		"set-option", "-q", "-t", "=user-own:", "destroy-unattached", "off")
+	sharedWindowID := runTmux("display-message", "-p", "-t", "=user-own:forge-base-a", "#{window_id}")
+	runTmux("new-session", "-d", "-s", "user-collision", "sleep 60", ";",
+		"set-option", "-q", "-t", "=user-collision:", "destroy-unattached", "off")
 
-	// Seed an existing owned session and an unowned session without Forge's
-	// overrides (simulating a pre-upgrade session on a shared user server).
-	out, err := exec.CommandContext(ctx, tmuxPath, "-S", sock,
-		"new-session", "-d", "-s", "forge-preexisting", "sleep 60", ";",
-		"set-option", "-q", "-t", "forge-preexisting", "destroy-unattached", "off", ";",
-		"set-option", "-q", "-t", "forge-preexisting", "@forge_owner", mgr.tmuxOwnerMarker(),
-	).CombinedOutput()
-	require.NoError(err, string(out))
-	out, err = exec.CommandContext(ctx, tmuxPath, "-S", sock,
-		"new-session", "-d", "-s", "user-own", "sleep 60", ";",
-		"set-option", "-q", "-t", "user-own", "destroy-unattached", "off",
-	).CombinedOutput()
-	require.NoError(err, string(out))
+	// Creating forge-base-a must configure only the Forge session and never
+	// touch user-own's window with the same name.
+	require.NoError(mgr.EnsureTmux(ctx, "forge-base-a", dir))
+	require.Equal("off", runTmux("show-options", "-qv", "-t", "=forge-base-a:", "destroy-unattached"))
+	require.Equal("on", runTmux("show-options", "-qv", "-t", "=forge-base-a:", "detach-on-destroy"))
+	require.Equal("off", runTmux("show-options", "-qv", "-w", "-t", "=forge-base-a:", "remain-on-exit"))
+	require.Empty(runTmux("show-options", "-qv", "-w", "-t", sharedWindowID, "remain-on-exit"),
+		"EnsureTmux must not mutate an unowned window whose name matches the session")
+
+	// EnsureTmux on a shared server must not mutate an existing unowned session.
+	require.NoError(mgr.EnsureTmux(ctx, "user-collision", dir))
+	require.Empty(runTmux("show-options", "-qv", "-t", "=user-collision:", "detach-on-destroy"),
+		"EnsureTmux must verify @forge_owner before mutating an existing session on a custom server")
+	require.Empty(runTmux("show-options", "-qv", "-w", "-t", "=user-collision:", "remain-on-exit"))
+
+	// Seed an existing owned session with two unlinked windows plus one linked
+	// from user-own (and make the linked window active).
+	runTmux("new-session", "-d", "-s", "forge-preexisting", "-n", "owned-1", "sleep 60", ";",
+		"set-option", "-q", "-t", "=forge-preexisting:", "destroy-unattached", "off", ";",
+		"set-option", "-q", "-t", "=forge-preexisting:", "@forge_owner", mgr.tmuxOwnerMarker())
+	ownedWin1 := runTmux("display-message", "-p", "-t", "=forge-preexisting:owned-1", "#{window_id}")
+	runTmux("new-window", "-d", "-t", "=forge-preexisting:", "-n", "owned-2", "sleep 60")
+	ownedWin2 := runTmux("display-message", "-p", "-t", "=forge-preexisting:owned-2", "#{window_id}")
+	runTmux("link-window", "-s", sharedWindowID, "-t", "=forge-preexisting:")
+	runTmux("select-window", "-t", "=forge-preexisting:forge-base-a")
 
 	require.NoError(mgr.ApplyTmuxSessionLifecycle(ctx))
-	require.Equal("on", showOpt("show-options", "-qv", "-t", "forge-preexisting", "detach-on-destroy"))
-	require.Equal("off", showOpt("show-options", "-qv", "-t", "forge-preexisting", "remain-on-exit"))
-	require.Empty(showOpt("show-options", "-qv", "-t", "user-own", "detach-on-destroy"),
+	require.Equal("on", runTmux("show-options", "-qv", "-t", "=forge-preexisting:", "detach-on-destroy"))
+	require.Equal("off", runTmux("show-options", "-qv", "-w", "-t", ownedWin1, "remain-on-exit"))
+	require.Equal("off", runTmux("show-options", "-qv", "-w", "-t", ownedWin2, "remain-on-exit"))
+	require.Empty(runTmux("show-options", "-qv", "-w", "-t", sharedWindowID, "remain-on-exit"),
+		"startup lifecycle must not mutate windows linked into unowned sessions")
+	require.Empty(runTmux("show-options", "-qv", "-t", "=user-own:", "detach-on-destroy"),
 		"shared server startup must not mutate unowned user sessions")
-	require.Equal("off", showOpt("show-options", "-gv", "detach-on-destroy"),
+	require.Equal("off", runTmux("show-options", "-gv", "detach-on-destroy"),
 		"shared server startup must not mutate global options")
 }

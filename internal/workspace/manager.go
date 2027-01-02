@@ -5091,8 +5091,14 @@ func (m *Manager) EnsureTmux(
 		return fmt.Errorf("tmux has-session: %w", err)
 	}
 	if exists {
-		if err := m.applyTmuxSessionLifecycleOptions(ctx, session); err != nil {
+		owned, err := m.tmuxSessionOwnedForMutation(ctx, session)
+		if err != nil {
 			return err
+		}
+		if owned {
+			if err := m.applyTmuxSessionLifecycleOptions(ctx, session); err != nil {
+				return err
+			}
 		}
 		return m.configureTmuxSession(ctx, session)
 	}
@@ -5592,7 +5598,7 @@ func (m *Manager) newTmuxSession(
 		"-c", cwd,
 		paneCommand,
 		";",
-	}, localruntime.TmuxSessionLifecycleOptionArgs(session)...)
+	}, localruntime.TmuxNewSessionLifecycleOptionArgs(session)...)
 	cmd := m.tmuxExec(ctx, args...)
 	if err := runBuiltCmd(ctx, cmd); err != nil {
 		return err
@@ -5829,6 +5835,32 @@ func (m *Manager) ApplyTmuxSessionLifecycle(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
+func (m *Manager) tmuxSessionOwnedForMutation(
+	ctx context.Context, session string,
+) (bool, error) {
+	if config.IsDefaultTmuxCommand(m.tmuxCmd) {
+		return true, nil
+	}
+	cmd := m.tmuxExec(
+		ctx,
+		"show-options", "-qv", "-t", localruntime.TmuxSessionTarget(session), "@forge_owner",
+	)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := procutil.Run(ctx, cmd, "tmux subprocess capacity"); err != nil {
+		if isTmuxSessionAbsent(stderr.Bytes(), err) {
+			return false, nil
+		}
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = strings.TrimSpace(stdout.String())
+		}
+		return false, fmt.Errorf("tmux show owner: %w: %s", err, msg)
+	}
+	return strings.TrimSpace(stdout.String()) == m.tmuxOwnerMarker(), nil
+}
+
 func (m *Manager) applyTmuxSessionLifecycleOptions(
 	ctx context.Context, session string,
 ) error {
@@ -5837,6 +5869,24 @@ func (m *Manager) applyTmuxSessionLifecycleOptions(
 		m.tmuxExec(ctx, localruntime.TmuxSessionLifecycleOptionArgs(session)...),
 	); err != nil {
 		return fmt.Errorf("configure tmux session lifecycle: %w", err)
+	}
+	listCmd := m.tmuxExec(ctx, localruntime.TmuxUnlinkedWindowListArgs(session)...)
+	var stdout, stderr bytes.Buffer
+	listCmd.Stdout = &stdout
+	listCmd.Stderr = &stderr
+	if err := procutil.Run(ctx, listCmd, "tmux subprocess capacity"); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = strings.TrimSpace(stdout.String())
+		}
+		return fmt.Errorf("list tmux session windows: %w: %s", err, msg)
+	}
+	windowArgs := localruntime.TmuxUnlinkedWindowRemainOnExitArgs(stdout.Bytes())
+	if len(windowArgs) == 0 {
+		return nil
+	}
+	if err := runBuiltCmd(ctx, m.tmuxExec(ctx, windowArgs...)); err != nil {
+		return fmt.Errorf("configure tmux window lifecycle: %w", err)
 	}
 	return nil
 }

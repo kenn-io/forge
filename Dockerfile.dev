@@ -2,6 +2,8 @@ FROM jdxcode/mise:2026.12.23@sha256:dd4b1599cfb3b0d7c06ce8bb91e1bae6d54a871c9734
 
 FROM oven/bun:1.4.4@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d AS bun
 
+FROM node:26.13.0-bookworm-slim@sha256:add5c17c14752c54d2f3d519ec46a3815684d41c33f198bcb09fb998f7dcbf68 AS node
+
 FROM golang:1.27.5
 
 # "|" falls back to the source repo on any proxy error, including HTTP/2 stream resets mid-download.
@@ -10,13 +12,16 @@ ENV GOPROXY="https://proxy.golang.org|direct"
 RUN apt-get update && apt-get install -y --no-install-recommends curl git make openssh-client openssl socat tmux && rm -rf /var/lib/apt/lists/*
 
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+# The frontend service runs Vite+ on Node.
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
 
 # Go live reload
 COPY --from=mise /usr/local/bin/mise /usr/local/bin/mise
 COPY docker/mise.toml docker/mise.lock /opt/forge/
 RUN cd /opt/forge && export MISE_DATA_DIR=/opt/mise MISE_TRUSTED_CONFIG_PATHS=/opt/forge \
     && mise install \
-    && find $(mise bin-paths) -mindepth 1 -maxdepth 1 -type f -executable -exec ln -s {} /usr/local/bin/ \;
+    && find $(mise bin-paths) -mindepth 1 -maxdepth 1 -type f -executable -exec ln -s {} /usr/local/bin/ \; \
+    && air -v
 
 # Compose and the fleet fixture mount volumes on these directories. A new volume
 # takes the owner of the directory it covers.

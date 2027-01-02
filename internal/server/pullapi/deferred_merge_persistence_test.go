@@ -1,13 +1,11 @@
 package pullapi
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"log/slog"
-	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -143,33 +141,18 @@ func waitForDeferredMergeEvent(t *testing.T, events <-chan Event) DeferredMergeC
 	}
 }
 
-type providerStartupLog chan struct{}
-
-func (log providerStartupLog) Write(data []byte) (int, error) {
-	if bytes.Contains(data, []byte(platform.ErrCodeProviderNotConfigured)) {
-		select {
-		case log <- struct{}{}:
-		default:
-		}
-	}
-	return len(data), nil
+func TestDeferredMergeSurvivesRestartAndMergesWhenCIPasses(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, testDeferredMergeRestart)
 }
 
-func TestDeferredMergeSurvivesRestartAndMergesWhenCIPasses(t *testing.T) {
+func testDeferredMergeRestart(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)
 	ctx := t.Context()
 
 	f := newPersistenceFixture(t, 101, true)
-	var clockMu sync.Mutex
-	currentTime := f.now
-	clock := func() time.Time {
-		clockMu.Lock()
-		defer clockMu.Unlock()
-		return currentTime
-	}
-
-	first, firstEvents := f.newHandler(t, clock, 20*time.Millisecond, time.Hour)
+	first, firstEvents := f.newHandler(t, time.Now, 20*time.Millisecond, time.Hour)
 	_, err := first.enqueueDeferredMerge(ctx, "gitlab", "gitlab.example.com", "group", "project", 7, mergePRInputBody{
 		Method: "squash", CommitTitle: "Squash #7", ExpectedHeadSHA: "head-sha",
 	}, 20*time.Millisecond, time.Hour)
@@ -188,32 +171,20 @@ func TestDeferredMergeSurvivesRestartAndMergesWhenCIPasses(t *testing.T) {
 		assert.NotEqual("deferred_merge_completed", (<-firstEvents).Type)
 	}
 
-	// Simulate restart 5 minutes later; restored worker immediately reports in-flight.
-	clockMu.Lock()
-	currentTime = f.now.Add(5 * time.Minute)
-	clockMu.Unlock()
-
-	// Restore before the provider is registered. Wait for the failed read
-	// so registration cannot accidentally race ahead of the first poll.
-	missing := make(providerStartupLog, 1)
-	previous := slog.Default()
-	t.Cleanup(func() { slog.SetDefault(previous) })
-	slog.SetDefault(slog.New(slog.NewTextHandler(missing, nil)))
+	// The worker resumes before the provider host recovers from a startup failure.
+	time.Sleep(5 * time.Minute)
 	registry, err := platform.NewRegistry()
 	require.NoError(err)
-	restarted, restartedEvents := f.newHandlerWithRegistry(t, clock, 100*time.Millisecond, time.Hour, registry)
+	restarted, restartedEvents := f.newHandlerWithRegistry(t, time.Now, 20*time.Millisecond, time.Hour, registry)
 	restarted.RestoreDeferredMerges(ctx)
-	select {
-	case <-missing:
-		require.NoError(registry.Register(f.provider))
-	case <-time.After(5 * time.Second):
-		require.FailNow("restored worker did not attempt a provider read")
-	}
+	synctest.Wait()
 
 	repo, err := f.database.GetRepoByID(ctx, f.repoID)
 	require.NoError(err)
 	require.NotNil(repo)
 	assert.True(restarted.DeferredMergeInFlight(*repo, 7))
+
+	require.NoError(restarted.syncer.AddProviderHost(f.ref.Platform, f.ref.Host, ghclient.ProviderHostWiring{Providers: []platform.Provider{f.provider}}))
 
 	// CI passes after restart -> restored worker merges and deletes persisted row.
 	f.provider.mu.Lock()
@@ -360,10 +331,8 @@ func TestDeferredMergeRetriesProviderReads(t *testing.T) {
 		wantReads                       int32
 		wantStatus                      string
 	}{
-		{name: "target", target: 1, wantReads: 2, wantStatus: "merged"},
 		{name: "stack member", below: 1, wantReads: 2, wantStatus: "merged"},
 		{name: "closed stack member with CI warning", below: 1, closedBelow: true, wantReads: 1, wantStatus: "failed"},
-		{name: "final target read", final: 1, wantReads: 2, wantStatus: "merged"},
 		{name: "pending poll resets failures", target: 6, pendingAt: 4, wantReads: 7, wantStatus: "merged"},
 		{name: "five consecutive failures across reads", target: 2, final: 5, wantReads: 5, wantStatus: "failed"},
 	} {

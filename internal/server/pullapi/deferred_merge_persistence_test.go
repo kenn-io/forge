@@ -2,6 +2,9 @@ package pullapi
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -65,14 +68,19 @@ func newPersistenceFixture(t *testing.T, repoKey int64, seedOpenPR bool) *persis
 
 func (f *persistenceFixture) seedPR(t *testing.T, number int, state db.MergeRequestState) {
 	t.Helper()
+	f.seedPendingPR(t, number, state, "feature", "head-sha", "build")
+}
+
+func (f *persistenceFixture) seedPendingPR(t *testing.T, number int, state db.MergeRequestState, branch, head, check string) {
+	t.Helper()
 	_, err := f.database.UpsertMergeRequest(t.Context(), &db.MergeRequest{
 		RepoID: f.repoID, PlatformID: int64(7000 + number), Number: number,
-		URL:   "https://gitlab.example.com/group/project/-/merge_requests/7",
+		URL:   fmt.Sprintf("https://gitlab.example.com/group/project/-/merge_requests/%d", number),
 		Title: "Defer merge", Author: "ada", State: state,
-		HeadBranch: "feature", BaseBranch: "main", PlatformHeadSHA: "head-sha", PlatformBaseSHA: "base-sha",
+		HeadBranch: branch, BaseBranch: "main", PlatformHeadSHA: head, PlatformBaseSHA: "base-sha",
 		CIStatus: "pending",
 		CIChecksJSON: mustDeferredMergeChecksJSON(t, []db.CICheck{
-			{App: "GitLab CI", Name: "build", Status: "in_progress"},
+			{App: "GitLab CI", Name: check, Status: "in_progress"},
 		}),
 		CIHadPending: true, CreatedAt: f.now, UpdatedAt: f.now, LastActivityAt: f.now,
 	})
@@ -83,7 +91,12 @@ func (f *persistenceFixture) newHandler(
 	t *testing.T, now func() time.Time, pollInterval, maxWait time.Duration,
 ) (*Handler, chan Event) {
 	t.Helper()
-	registry, err := platform.NewRegistry(f.provider)
+	return f.handlerWithProvider(t, now, pollInterval, maxWait, f.provider)
+}
+
+func (f *persistenceFixture) handlerWithProvider(t *testing.T, now func() time.Time, pollInterval, maxWait time.Duration, provider platform.Provider) (*Handler, chan Event) {
+	t.Helper()
+	registry, err := platform.NewRegistry(provider)
 	require.NoError(t, err)
 	syncer := ghclient.NewSyncerWithRegistry(
 		registry, f.database, nil,
@@ -287,4 +300,126 @@ func TestCancelDeferredMergeDeletesPersistedRow(t *testing.T) {
 	persisted, err := f.database.ListDeferredMerges(ctx)
 	require.NoError(err)
 	assert.Empty(persisted)
+}
+
+var (
+	_ platform.CIReader           = (*retryMergeProvider)(nil)
+	_ platform.MergeRequestReader = (*retryMergeProvider)(nil)
+)
+
+type retryMergeProvider struct {
+	*deferredMergeTestProvider
+	failCI      map[int]bool
+	failFinalAt int
+	missingAt   map[int]bool
+	pendingAt   int
+	heads       []string
+	onFailure   func()
+}
+
+func (p *retryMergeProvider) ListCIChecks(ctx context.Context, ref platform.RepoRef, sha string) ([]platform.CICheck, error) {
+	p.heads = append(p.heads, sha)
+	read := len(p.heads)
+	if p.missingAt[read] {
+		return []platform.CICheck{{App: "GitLab CI", Name: "lint", Status: "completed", Conclusion: "success"}}, nil
+	}
+	if read == p.pendingAt {
+		return []platform.CICheck{{App: "GitLab CI", Name: "build", Status: "in_progress"}}, nil
+	}
+	if p.failCI[read] {
+		if p.onFailure != nil {
+			p.onFailure()
+		}
+		return nil, errors.New("CI unavailable")
+	}
+	return p.deferredMergeTestProvider.ListCIChecks(ctx, ref, sha)
+}
+
+func (p *retryMergeProvider) GetMergeRequest(ctx context.Context, ref platform.RepoRef, number int) (platform.MergeRequest, error) {
+	if len(p.heads) == p.failFinalAt && p.failFinalAt != 0 {
+		return platform.MergeRequest{}, errors.New("pull request unavailable")
+	}
+	return p.deferredMergeTestProvider.GetMergeRequest(ctx, ref, number)
+}
+
+func TestRestoredDeferredMergeRetriesProviderReads(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		lowerState           db.MergeRequestState
+		unconfigured         bool
+		failFinalAt          int
+		missingAt            map[int]bool
+		failCI               map[int]bool
+		pendingAt, wantReads int
+		wantFailure          string
+		changeTarget         bool
+	}{
+		{name: "lower member", lowerState: db.MergeRequestStateOpen, failCI: map[int]bool{2: true}, wantReads: 4},
+		{name: "failed read breaks missing check streak", missingAt: map[int]bool{1: true, 2: true, 3: true, 4: true, 6: true}, failFinalAt: 5, wantReads: 7},
+		{name: "provider not configured at restart", unconfigured: true, wantReads: 1},
+		{name: "pending CI resets failures", failCI: map[int]bool{1: true, 2: true, 3: true, 4: true, 6: true}, pendingAt: 5, wantReads: 7},
+		{name: "target changes during failed refresh", changeTarget: true, failCI: map[int]bool{1: true}, wantReads: 1, wantFailure: "target changed"},
+		{name: "failed target read with closed lower member", lowerState: db.MergeRequestStateClosed, failCI: map[int]bool{1: true}, wantReads: 1, wantFailure: "#6 is closed"},
+		{name: "five failures", wantFailure: "could not refresh CI checks", failCI: map[int]bool{1: true, 2: true, 3: true, 4: true, 5: true}, wantReads: 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPersistenceFixture(t, 303, true)
+			f.provider.ciChecks["head-sha"] = []platform.CICheck{{App: "GitLab CI", Name: "build", Status: "completed", Conclusion: "success"}}
+			p := &retryMergeProvider{deferredMergeTestProvider: f.provider, failCI: tc.failCI, failFinalAt: tc.failFinalAt, missingAt: tc.missingAt, pendingAt: tc.pendingAt}
+			var below []nativeStackWait
+			if tc.lowerState != "" {
+				f.seedPendingPR(t, 6, tc.lowerState, "foundation", "lower-sha", "unit")
+				f.provider.ciChecks["lower-sha"] = []platform.CICheck{{App: "GitLab CI", Name: "unit", Status: "completed", Conclusion: "success"}}
+				below = []nativeStackWait{{number: 6, keys: []deferredMergeCheckKey{{App: "GitLab CI", Name: "unit"}}}}
+			}
+			keys, stack, err := encodeDeferredMergeWaits([]deferredMergeCheckKey{{App: "GitLab CI", Name: "build"}}, below)
+			require.NoError(t, err)
+			require.NoError(t, f.database.SaveDeferredMerge(t.Context(), db.DeferredMerge{
+				RepoID: f.repoID, Number: 7, ID: "retry", Method: "squash", HeadSHA: "head-sha", BaseBranch: "main", BaseSHA: "base-sha",
+				PendingKeysJSON: keys, BelowJSON: stack, QueuedAt: f.now, ExpiresAt: f.now.Add(time.Hour),
+			}))
+			if tc.changeTarget {
+				mr, err := f.database.GetMergeRequestByRepoIDAndNumber(t.Context(), f.repoID, 7)
+				require.NoError(t, err)
+				require.NotNil(t, mr)
+				mr.UpdatedAt = f.now.Add(time.Minute)
+				mr.PlatformHeadSHA = "new-head"
+				p.onFailure = func() {
+					_, err := f.database.UpsertMergeRequest(t.Context(), mr)
+					assert.NoError(t, err)
+				}
+			}
+			h, events := f.handlerWithProvider(t, func() time.Time { return f.now }, time.Millisecond, time.Hour, p)
+			unconfigured := tc.unconfigured
+			if unconfigured {
+				registry := h.syncer.SyncRegistry()
+				*registry = *registry.WithProviderGate(func() error {
+					if unconfigured {
+						unconfigured = false
+						return platform.ProviderNotConfigured(f.ref.Platform, f.ref.Host)
+					}
+					return nil
+				})
+			}
+			h.RestoreDeferredMerges(t.Context())
+			completed := waitForDeferredMergeEvent(t, events)
+			require.NoError(t, h.Shutdown(t.Context()))
+			assert := assert.New(t)
+			assert.False(unconfigured)
+			if tc.lowerState == db.MergeRequestStateOpen {
+				assert.Equal(slices.Repeat([]string{"head-sha", "lower-sha"}, tc.wantReads/2), p.heads)
+			} else {
+				assert.Equal(slices.Repeat([]string{"head-sha"}, tc.wantReads), p.heads)
+			}
+			if tc.wantFailure != "" {
+				assert.Contains(completed.Error, tc.wantFailure)
+				assert.Equal("failed", completed.Status)
+				assert.Equal(f.now.UTC().Format(time.RFC3339), completed.CompletedAt)
+				assert.Empty(p.mergeCh)
+			} else {
+				assert.Equal("merged", completed.Status)
+				assert.Len(p.mergeCh, 1)
+			}
+		})
+	}
 }

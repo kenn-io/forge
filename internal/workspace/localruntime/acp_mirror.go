@@ -369,7 +369,7 @@ type acpTranscriptReader interface {
 func newACPTranscriptReader(agent string) acpTranscriptReader {
 	switch agent {
 	case "claude":
-		return claudeTranscriptReader{}
+		return &claudeTranscriptReader{}
 	case "codex":
 		return codexTranscriptReader{}
 	}

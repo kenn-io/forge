@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { lineDiff } from "./chat-content.js";
+import { lineDiff, stripAnsi } from "./chat-content.js";
+
+describe("stripAnsi", () => {
+  it("strips CSI, OSC, two-byte, and three-byte nF escape sequences such as tput sgr0", () => {
+    const esc = String.fromCharCode(27);
+    const bel = String.fromCharCode(7);
+    expect(stripAnsi(`${esc}[32mPASS${esc}(B${esc}[m`)).toBe("PASS");
+    expect(stripAnsi(`${esc})0line${esc}#8${esc}]0;title${bel}${esc}Mdone`)).toBe("linedone");
+    expect(stripAnsi("plain (B text")).toBe("plain (B text");
+  });
+});
 
 describe("lineDiff", () => {
   it("trims unchanged runs to context around each change", () => {

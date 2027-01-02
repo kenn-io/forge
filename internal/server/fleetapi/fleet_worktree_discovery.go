@@ -236,10 +236,12 @@ func discoverProjectInventory(
 		})
 	}
 
+	defaultBranch, defaultBranchFallback := resolveDefaultBranch(ctx, root, entries)
 	return db.ProjectInventory{
-		RepositoryKind: repoKind,
-		DefaultBranch:  resolveDefaultBranch(ctx, root, entries),
-		Worktrees:      worktrees,
+		RepositoryKind:        repoKind,
+		DefaultBranch:         defaultBranch,
+		DefaultBranchFallback: defaultBranchFallback,
+		Worktrees:             worktrees,
 	}, nil
 }
 
@@ -259,20 +261,18 @@ func gitWorktreeEntries(ctx context.Context, dir string) ([]gitworktree.Porcelai
 	return gitworktree.ParsePorcelain(out), nil
 }
 
-// resolveDefaultBranch resolves a project's default branch from live git state,
-// preferring the remote's published HEAD and falling back through the local
-// HEAD, discovered branches, the ref list, and the configured init default.
+// resolveDefaultBranch resolves a project's default branch from live git state.
+// When refs/remotes/origin/HEAD is set, its target branch is authoritative
+// (fallback=false). Otherwise it guesses from main/master, local refs, the
+// configured init default, and finally the currently checked-out HEAD
+// (fallback=true), so reconciliation keeps any default branch already recorded.
 func resolveDefaultBranch(
 	ctx context.Context, root string, entries []gitworktree.PorcelainEntry,
-) string {
-	if originHead := gitSymbolicRef(ctx, root, "refs/remotes/origin/HEAD"); originHead != "" {
-		if i := strings.LastIndex(originHead, "/"); i >= 0 && i+1 < len(originHead) {
-			return originHead[i+1:]
+) (branch string, fallback bool) {
+	if originHead := gitFullSymbolicRef(ctx, root, "refs/remotes/origin/HEAD"); originHead != "" {
+		if b, ok := strings.CutPrefix(originHead, "refs/remotes/origin/"); ok && b != "" && b != "HEAD" {
+			return b, false
 		}
-		return originHead
-	}
-	if head := gitSymbolicRef(ctx, root, "HEAD"); head != "" {
-		return head
 	}
 
 	discovered := make([]string, 0, len(entries))
@@ -281,36 +281,52 @@ func resolveDefaultBranch(
 			discovered = append(discovered, e.Branch)
 		}
 	}
-	if branch := preferredBranch(discovered); branch != "" {
-		return branch
-	}
-
+	var localBranches []string
 	if out, err := gitDiscoveryOutput(
 		ctx, root, "for-each-ref", "--format=%(refname:short)", "refs/heads",
 	); err == nil {
-		if branch := preferredBranch(strings.Fields(out)); branch != "" {
-			return branch
+		for line := range strings.SplitSeq(out, "\n") {
+			if b := strings.TrimSpace(line); b != "" {
+				localBranches = append(localBranches, b)
+			}
 		}
 	}
+	for _, preferred := range []string{"main", "master"} {
+		if slices.Contains(discovered, preferred) || slices.Contains(localBranches, preferred) {
+			return preferred, true
+		}
+	}
+
+	initDefault := ""
 	if out, err := gitDiscoveryOutput(ctx, root, "config", "--get", "init.defaultBranch"); err == nil {
-		if v := strings.TrimSpace(out); v != "" {
-			return v
-		}
+		initDefault = strings.TrimSpace(out)
 	}
-	return "main"
+	if initDefault != "" && (len(localBranches) == 0 || slices.Contains(localBranches, initDefault)) {
+		return initDefault, true
+	}
+	if head := gitSymbolicRef(ctx, root, "HEAD"); head != "" {
+		return head, true
+	}
+	if len(discovered) > 0 {
+		return discovered[0], true
+	}
+	if len(localBranches) > 0 {
+		return localBranches[0], true
+	}
+	if initDefault != "" {
+		return initDefault, true
+	}
+	return "main", true
 }
 
-// preferredBranch picks main or master when present, else the first branch.
-func preferredBranch(branches []string) string {
-	for _, preferred := range []string{"main", "master"} {
-		if slices.Contains(branches, preferred) {
-			return preferred
-		}
+// gitFullSymbolicRef resolves a symbolic ref to its full target refname,
+// returning "" when the ref is missing or not symbolic.
+func gitFullSymbolicRef(ctx context.Context, dir, ref string) string {
+	out, err := gitDiscoveryOutput(ctx, dir, "symbolic-ref", "--quiet", ref)
+	if err != nil {
+		return ""
 	}
-	if len(branches) > 0 {
-		return branches[0]
-	}
-	return ""
+	return strings.TrimSpace(out)
 }
 
 // gitSymbolicRef resolves a symbolic ref to its short target, returning "" when

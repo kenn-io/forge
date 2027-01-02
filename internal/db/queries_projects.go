@@ -449,14 +449,16 @@ type DiscoveredWorktree struct {
 // registered project: its live repository kind and default branch plus every
 // worktree reported by `git worktree list` (root checkout included).
 type ProjectInventory struct {
-	RepositoryKind string
-	DefaultBranch  string
-	Worktrees      []DiscoveredWorktree
+	RepositoryKind        string
+	DefaultBranch         string
+	DefaultBranchFallback bool
+	Worktrees             []DiscoveredWorktree
 }
 
 // ReconcileProjectInventory folds a successful discovery pass into the registry
 // in one transaction. It clears the project's stale flag and refreshes its
-// repository kind (and default branch, when discovery resolved one), upserts
+// repository kind (and default branch, when discovery resolved one; fallback
+// guesses fill only an empty stored default branch), upserts
 // each discovered worktree by its stable path so an existing row keeps its id
 // and tmux-session links, and marks any previously known worktree absent from
 // this pass as stale rather than deleting it. A path that reappears clears its
@@ -478,16 +480,23 @@ func (d *DB) ReconcileProjectInventory(
 		repoKind = "standard"
 	}
 	defaultBranch := strings.TrimSpace(inv.DefaultBranch)
+	defaultBranchFallback := 0
+	if inv.DefaultBranchFallback {
+		defaultBranchFallback = 1
+	}
 
 	return d.Tx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE forge_projects
 			SET repository_kind = ?,
-			    default_branch = CASE WHEN ? != '' THEN ? ELSE default_branch END,
+			    default_branch = CASE
+			        WHEN ? != '' AND (? = 0 OR COALESCE(default_branch, '') = '') THEN ?
+			        ELSE default_branch
+			    END,
 			    is_stale = 0,
 			    updated_at = ?
 			WHERE id = ?`,
-			repoKind, defaultBranch, defaultBranch, ts, projectID,
+			repoKind, defaultBranch, defaultBranchFallback, defaultBranch, ts, projectID,
 		); err != nil {
 			return fmt.Errorf("update project inventory: %w", err)
 		}

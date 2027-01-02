@@ -175,3 +175,136 @@ func TestFleetWorktreeDiscoverer_StaleThenReappear(t *testing.T) {
 	require.False(linked.IsStale, "reappeared worktree clears its stale flag")
 	require.Equal(worktreeID, linked.ID)
 }
+
+func TestDiscoverProjectInventory_SlashDefaultBranchProtectedFromDelete(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	require := require.New(t)
+	ctx := t.Context()
+
+	repoDir := t.TempDir()
+	runGit(t, repoDir, "init", "-q", "-b", "work")
+	runGit(t, repoDir, "-c", "user.email=t@e.st", "-c", "user.name=Tester",
+		"commit", "--allow-empty", "-m", "init")
+	wtDir := filepath.Join(t.TempDir(), "wt-debian")
+	runGit(t, repoDir, "worktree", "add", "-b", "debian/latest", wtDir)
+	runGit(t, wtDir, "-c", "user.email=t@e.st", "-c", "user.name=Tester",
+		"commit", "--allow-empty", "-m", "unpushed")
+	runGit(t, repoDir, "update-ref", "refs/remotes/origin/debian/latest", "refs/heads/debian/latest")
+	runGit(t, repoDir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/debian/latest")
+
+	inv, err := discoverProjectInventory(ctx, repoDir)
+	require.NoError(err)
+	require.Equal("debian/latest", inv.DefaultBranch)
+	require.False(inv.DefaultBranchFallback)
+
+	srv, database := setupTestServer(t)
+	ts := httptest.NewServer(srv.localHandler())
+	defer ts.Close()
+
+	body := mustMarshal(t, map[string]any{"local_path": repoDir})
+	resp := httpDo(t, ts, http.MethodPost, "/api/v1/projects", body)
+	require.Equal(http.StatusCreated, resp.StatusCode)
+	var registered map[string]any
+	require.NoError(json.NewDecoder(resp.Body).Decode(&registered))
+	require.NoError(resp.Body.Close())
+	projectID, _ := registered["id"].(string)
+
+	project, err := database.GetProjectByID(ctx, projectID)
+	require.NoError(err)
+	require.Equal("debian/latest", project.DefaultBranch)
+
+	wts, err := database.ListProjectWorktrees(ctx, projectID)
+	require.NoError(err)
+	var linkedID string
+	for _, wt := range wts {
+		if wt.Branch == "debian/latest" {
+			linkedID = wt.ID
+		}
+	}
+	require.NotEmpty(linkedID)
+
+	delBody := mustMarshal(t, map[string]any{"remove_from_disk": true, "remove_branch": true})
+	delResp := httpDo(t, ts, http.MethodPost, "/api/v1/projects/"+projectID+"/worktrees/"+linkedID+"/delete", delBody)
+	require.NoError(delResp.Body.Close())
+	require.Equal(http.StatusConflict, delResp.StatusCode)
+	require.DirExists(wtDir)
+	runGit(t, repoDir, "show-ref", "--verify", "--quiet", "refs/heads/debian/latest")
+}
+
+func TestRegisterProject_WithoutOriginHeadPreservesStatedAndPrefersMainOverHead(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	ctx := t.Context()
+
+	t.Run("stated default branch survives discovery and git switch", func(t *testing.T) {
+		require := require.New(t)
+		repoDir := t.TempDir()
+		runGit(t, repoDir, "init", "-q", "-b", "trunk")
+		runGit(t, repoDir, "-c", "user.email=t@e.st", "-c", "user.name=Tester",
+			"commit", "--allow-empty", "-m", "init")
+		runGit(t, repoDir, "checkout", "-b", "work")
+		wtDir := filepath.Join(t.TempDir(), "wt-trunk")
+		runGit(t, repoDir, "worktree", "add", wtDir, "trunk")
+		runGit(t, wtDir, "-c", "user.email=t@e.st", "-c", "user.name=Tester",
+			"commit", "--allow-empty", "-m", "unpushed")
+
+		srv, database := setupTestServer(t)
+		ts := httptest.NewServer(srv.localHandler())
+		defer ts.Close()
+
+		body := mustMarshal(t, map[string]any{
+			"local_path":     repoDir,
+			"default_branch": "trunk",
+		})
+		resp := httpDo(t, ts, http.MethodPost, "/api/v1/projects", body)
+		require.Equal(http.StatusCreated, resp.StatusCode)
+		var registered map[string]any
+		require.NoError(json.NewDecoder(resp.Body).Decode(&registered))
+		require.NoError(resp.Body.Close())
+		projectID, _ := registered["id"].(string)
+
+		project, err := database.GetProjectByID(ctx, projectID)
+		require.NoError(err)
+		require.Equal("trunk", project.DefaultBranch)
+
+		runGit(t, repoDir, "checkout", "-b", "other")
+		srv.fleetWorktreeDiscoverer.refreshProject(ctx, projectID, repoDir)
+		project, err = database.GetProjectByID(ctx, projectID)
+		require.NoError(err)
+		require.Equal("trunk", project.DefaultBranch)
+
+		wts, err := database.ListProjectWorktrees(ctx, projectID)
+		require.NoError(err)
+		var trunkWTID string
+		for _, wt := range wts {
+			if wt.Branch == "trunk" {
+				trunkWTID = wt.ID
+			}
+		}
+		require.NotEmpty(trunkWTID)
+
+		delBody := mustMarshal(t, map[string]any{"remove_from_disk": true, "remove_branch": true})
+		delResp := httpDo(t, ts, http.MethodPost, "/api/v1/projects/"+projectID+"/worktrees/"+trunkWTID+"/delete", delBody)
+		require.NoError(delResp.Body.Close())
+		require.Equal(http.StatusConflict, delResp.StatusCode)
+		require.DirExists(wtDir)
+		runGit(t, repoDir, "show-ref", "--verify", "--quiet", "refs/heads/trunk")
+	})
+
+	t.Run("prefers main over checked-out branch when origin/HEAD is absent", func(t *testing.T) {
+		require := require.New(t)
+		repoDir := t.TempDir()
+		runGit(t, repoDir, "init", "-q", "-b", "main")
+		runGit(t, repoDir, "-c", "user.email=t@e.st", "-c", "user.name=Tester",
+			"commit", "--allow-empty", "-m", "init")
+		runGit(t, repoDir, "checkout", "-b", "work")
+
+		inv, err := discoverProjectInventory(ctx, repoDir)
+		require.NoError(err)
+		require.Equal("main", inv.DefaultBranch)
+		require.True(inv.DefaultBranchFallback)
+	})
+}

@@ -1056,6 +1056,82 @@ test.describe("docs workspace", () => {
       await server.stop();
     }
   });
+
+  test("renders formatting tags, aligned tables, decoded outline entities, relative and accented wikilinks, and plain hashtags", async ({
+    page,
+  }) => {
+    const docsRoot = await createDocsTempDir("kenn-forge-docs-rich-e2e-");
+    const nfdCafe = "Cafe\u0301.md";
+    await mkdir(path.join(docsRoot, "notes"), { recursive: true });
+    await mkdir(path.join(docsRoot, "team", "ops"), { recursive: true });
+    await writeFile(path.join(docsRoot, "Deploy Guide.md"), "# Deploy Guide\n\nDeployment steps.\n");
+    await writeFile(path.join(docsRoot, "team", "ops", "Runbook.md"), "# Runbook\n\nOperations checklist.\n");
+    await writeFile(path.join(docsRoot, "notes", nfdCafe), "# Caf\u00e9 Notes\n\nAccented filename note.\n");
+    await writeFile(
+      path.join(docsRoot, "notes", "guide.md"),
+      [
+        "# Guide",
+        "",
+        "## Pourquoi&nbsp;? &mdash; Formatting",
+        "",
+        '<ol start="5"><li>Fifth step</li></ol>',
+        "",
+        "<p>Press <kbd>Ctrl</kbd> for H<sub>2</sub>O<sup>2</sup> and keep #todo plain.</p>",
+        "",
+        "<dl><dt>Latency</dt><dd>Measured end to end</dd></dl>",
+        "",
+        "| Left | Center | Right |",
+        "| :--- | :---: | ---: |",
+        "| alpha | beta | 42 |",
+        "",
+        "Links: [[../Deploy Guide.md]], [[ops/Runbook]], and [[Caf\u00e9]].",
+        "",
+      ].join("\n"),
+    );
+
+    const server = await startIsolatedE2EServer();
+    try {
+      const folder = await page.request.post(`${server.info.base_url}/api/v1/docs/folders`, {
+        data: { id: "rich", name: "Rich Docs", path: docsRoot },
+      });
+      expect(folder.status()).toBe(201);
+
+      await page.goto(`${server.info.base_url}/docs?folder=rich&doc=notes/guide.md`);
+      await expect(page.getByRole("heading", { name: "Guide", level: 1 })).toBeVisible();
+
+      const outline = page.getByRole("complementary", { name: "Document outline" });
+      await expect(outline.getByRole("button", { name: "Pourquoi\u00a0? — Formatting" })).toBeVisible();
+
+      const rendered = page.locator(".doc-markdown");
+      await expect(rendered.locator('ol[start="5"]')).toBeVisible();
+      await expect(rendered.locator("kbd", { hasText: "Ctrl" })).toBeVisible();
+      await expect(rendered.locator("sub", { hasText: "2" })).toBeVisible();
+      await expect(rendered.locator("sup", { hasText: "2" })).toBeVisible();
+      await expect(rendered.locator("dl dt", { hasText: "Latency" })).toBeVisible();
+      await expect(rendered.locator("dl dd", { hasText: "Measured end to end" })).toBeVisible();
+      await expect(rendered.locator(".kata-link")).toHaveCount(0);
+
+      await expect
+        .poll(() => rendered.locator('td[align="center"]').evaluate((el) => getComputedStyle(el).textAlign))
+        .toBe("center");
+      await expect
+        .poll(() => rendered.locator('td[align="right"]').evaluate((el) => getComputedStyle(el).textAlign))
+        .toBe("right");
+
+      await rendered.locator('a[data-doc-link="Deploy Guide.md"]').click();
+      await expect(page.getByRole("heading", { name: "Deploy Guide", level: 1 })).toBeVisible();
+
+      await page.goto(`${server.info.base_url}/docs?folder=rich&doc=notes/guide.md`);
+      await rendered.locator('a[data-doc-link="team/ops/Runbook.md"]').click();
+      await expect(page.getByRole("heading", { name: "Runbook", level: 1 })).toBeVisible();
+
+      await page.goto(`${server.info.base_url}/docs?folder=rich&doc=notes/guide.md`);
+      await rendered.locator(`a[data-doc-link="notes/${nfdCafe}"]`).click();
+      await expect(page.getByRole("heading", { name: "Caf\u00e9 Notes", level: 1 })).toBeVisible();
+    } finally {
+      await server.stop();
+    }
+  });
 });
 
 async function openDocsEditor(page: Page): Promise<Locator> {

@@ -1144,4 +1144,33 @@ describe("DocsWorkspace", () => {
     await findByRole("dialog", { name: /commit & push docs/i });
     expect(getByRole("textbox", { name: /commit message/i })).toBeTruthy();
   });
+
+  test("only turns short #tag references into Kata links for folders bound to a Kata daemon", async () => {
+    const api = createMockDocsBackend({
+      folders: [
+        {
+          meta: { id: "plain", name: "Plain", path: "/plain" },
+          files: { "README.md": "# Plain\n\nKeep #todo and app/#91wk as plain text.\n" },
+        },
+        {
+          meta: { id: "bound", name: "Bound", path: "/bound", daemon: "home" },
+          files: { "README.md": "# Bound\n\nTrack #91wk and app/#91wk here.\n" },
+        },
+      ],
+    });
+    const { rerender } = render(DocsWorkspace, {
+      props: { route: { mode: "docs", folder: "plain", doc: "README.md" }, onRouteChange: vi.fn(), api },
+    });
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Plain" })).toBeTruthy());
+    expect(document.querySelector(".kata-link")).toBeNull();
+
+    await rerender({
+      route: { mode: "docs", folder: "bound", doc: "README.md" },
+      onRouteChange: vi.fn(),
+      api,
+    });
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Bound" })).toBeTruthy());
+    const kataLinks = [...document.querySelectorAll<HTMLAnchorElement>(".kata-link")];
+    expect(kataLinks.map((a) => a.textContent)).toEqual(["#91wk", "app/#91wk"]);
+  });
 });

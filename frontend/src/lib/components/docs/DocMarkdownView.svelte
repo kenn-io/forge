@@ -138,25 +138,19 @@
   }
 
   function extractHeadings(rawHtml: string): HeadingEntry[] {
+    const template = document.createElement("template");
+    template.innerHTML = rawHtml;
     const result: HeadingEntry[] = [];
-    const headingRe = /<h([1-6])\s(?:[^>]*\s)?id="([^"]+)"[^>]*>([\s\S]*?)<\/h[1-6]>/g;
-    let match: RegExpExecArray | null;
-    while ((match = headingRe.exec(rawHtml)) !== null) {
-      const level = Number.parseInt(match[1]!, 10);
-      const id = decodeHtml(match[2]!);
-      const text = decodeHtml(match[3]!.replace(/<[^>]+>/g, "")).trim();
+    for (const heading of template.content.querySelectorAll<HTMLHeadingElement>(
+      "h1[id], h2[id], h3[id], h4[id], h5[id], h6[id]",
+    )) {
+      const id = heading.getAttribute("id");
+      if (!id) continue;
+      const level = Number.parseInt(heading.tagName.slice(1), 10);
+      const text = (heading.textContent ?? "").trim();
       result.push({ id, level, text });
     }
     return result;
-  }
-
-  function decodeHtml(value: string): string {
-    return value
-      .replace(/&lt;/g, "<")
-      .replace(/&gt;/g, ">")
-      .replace(/&quot;/g, '"')
-      .replace(/&#39;/g, "'")
-      .replace(/&amp;/g, "&");
   }
 
   function scrollHeadingIntoView(id: string) {
@@ -482,12 +476,73 @@
   .doc-markdown :global(td) {
     padding: 6px 10px;
     border: 1px solid var(--border-muted);
+  }
+
+  .doc-markdown :global(th:not([align])),
+  .doc-markdown :global(td:not([align])) {
     text-align: left;
+  }
+
+  .doc-markdown :global(th[align="left"]),
+  .doc-markdown :global(td[align="left"]) {
+    text-align: left;
+  }
+
+  .doc-markdown :global(th[align="center"]),
+  .doc-markdown :global(td[align="center"]) {
+    text-align: center;
+  }
+
+  .doc-markdown :global(th[align="right"]),
+  .doc-markdown :global(td[align="right"]) {
+    text-align: right;
   }
 
   .doc-markdown :global(th) {
     background: var(--bg-inset);
     font-weight: 600;
+  }
+
+  .doc-markdown :global(kbd) {
+    display: inline-block;
+    padding: 1px 5px;
+    font-family: var(--font-mono);
+    font-size: var(--font-size-prose-small);
+    line-height: 1.3;
+    color: var(--text-primary);
+    background: var(--bg-inset);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
+    box-shadow: inset 0 -1px 0 var(--border-default);
+  }
+
+  .doc-markdown :global(dl) {
+    margin: 0 0 12px;
+  }
+
+  .doc-markdown :global(dt) {
+    font-weight: 600;
+    margin-top: 8px;
+  }
+
+  .doc-markdown :global(dd) {
+    margin: 2px 0 8px 20px;
+  }
+
+  .doc-markdown :global(sup),
+  .doc-markdown :global(sub) {
+    font-size: var(--font-size-xs);
+    line-height: 0;
+    position: relative;
+    vertical-align: baseline;
+  }
+
+  .doc-markdown :global(sup) {
+    top: -0.45em;
+  }
+
+  .doc-markdown :global(sub) {
+    bottom: -0.25em;
   }
 
   .doc-markdown :global(hr) {

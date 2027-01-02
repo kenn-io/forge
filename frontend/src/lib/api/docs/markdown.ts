@@ -26,6 +26,8 @@ import { buildItemReferenceLink, parseProviderItemURL } from "../../utils/item-r
 import {
   isAssetRef,
   joinFolderPath,
+  lookupImagePath,
+  normalizeLinkKey,
   parseWikilink,
   resolveImageEmbed,
   resolveRelativeDocPath,
@@ -60,6 +62,10 @@ export interface DocsMarkdownOptions {
   // Provider page of the current document. Links that leave the repository,
   // such as ../../releases, resolve against it.
   documentURL?: string | null | undefined;
+  // Turn #short-id and project/#short-id text into clickable Kata issue links.
+  // Enabled only for Docs folders bound to a Kata daemon so plain tags like
+  // #todo or #fff stay ordinary text elsewhere.
+  enableKataLinks?: boolean;
 }
 
 export interface FrontmatterSplit {
@@ -86,9 +92,12 @@ const ALLOWED_TAGS = [
   "blockquote",
   "br",
   "code",
+  "dd",
   "del",
   "details",
   "div",
+  "dl",
+  "dt",
   "em",
   "h1",
   "h2",
@@ -99,6 +108,7 @@ const ALLOWED_TAGS = [
   "hr",
   "img",
   "input",
+  "kbd",
   "li",
   "ol",
   "p",
@@ -106,7 +116,9 @@ const ALLOWED_TAGS = [
   "pre",
   "span",
   "strong",
+  "sub",
   "summary",
+  "sup",
   "svg",
   "table",
   "tbody",
@@ -118,9 +130,11 @@ const ALLOWED_TAGS = [
 ];
 
 const ALLOWED_ATTR = [
+  "align",
   "alt",
   "checked",
   "class",
+  "colspan",
   "d",
   "data-anchor",
   "data-anchor-link",
@@ -151,13 +165,17 @@ const ALLOWED_ATTR = [
   "loading",
   "open",
   "rel",
+  "reversed",
   "role",
+  "rowspan",
   "src",
+  "start",
   "style",
   "tabindex",
   "target",
   "title",
   "type",
+  "value",
   "viewBox",
   "width",
 ];
@@ -172,7 +190,7 @@ function createDocsRenderer(options: DocsMarkdownOptions): MarkdownRenderer {
     extensions: [
       wikilinkExtension(options, imageToken),
       ...(options.repoContext ? [providerItemRefExtension(options.repoContext)] : []),
-      ...(options.repoContext ? [] : [kataLinkExtension()]),
+      ...(options.repoContext || !options.enableKataLinks ? [] : [kataLinkExtension()]),
       mentionExtension(),
     ],
     perRender: () => ({
@@ -343,7 +361,8 @@ function linkAttributes(href: string, options: DocsMarkdownOptions): Record<stri
   }
   // Image links open the raw asset through the blob endpoint.
   if (isAssetRef(bare)) {
-    return { href: options.buildBlobURL(options.folderID, path), target: "_blank", rel: "noopener noreferrer" };
+    const assetPath = lookupImagePath(path, options.index.images) ?? path;
+    return { href: options.buildBlobURL(options.folderID, assetPath), target: "_blank", rel: "noopener noreferrer" };
   }
   // In a repository, a query-only link points at the current file.
   const finalPath = options.repoContext
@@ -352,11 +371,12 @@ function linkAttributes(href: string, options: DocsMarkdownOptions): Record<stri
       : options.currentDocPath
     : resolveRelativeDocPath(options.currentDocPath, bare);
   if (finalPath === null) return { href };
+  const canonicalPath = finalPath ? (options.index.byPath.get(normalizeLinkKey(finalPath)) ?? finalPath) : finalPath;
   // The repository root is "".
   return {
     class: "doc-link",
-    href: options.buildDocURL(options.folderID, finalPath, anchor),
-    "data-doc-link": encodeURIComponent(finalPath),
+    href: options.buildDocURL(options.folderID, canonicalPath, anchor),
+    "data-doc-link": encodeURIComponent(canonicalPath),
     "data-folder": options.folderID,
     ...(anchor ? { "data-anchor": anchor } : {}),
   };
@@ -368,7 +388,8 @@ function localImageURL(href: string, options: DocsMarkdownOptions): string | nul
   const bare = decodePath(rawPath);
   if (!isAssetRef(bare)) return null;
   const path = joinFolderPath(options.currentDocPath, bare) ?? stripLeadingSlash(rawPath);
-  return options.buildBlobURL(options.folderID, path);
+  const canonical = lookupImagePath(path, options.index.images) ?? path;
+  return options.buildBlobURL(options.folderID, canonical);
 }
 
 function newImageToken(): string {
@@ -441,7 +462,7 @@ function wikilinkExtension(options: DocsMarkdownOptions, imageToken: string) {
       const resolution: WikilinkResolution =
         !parsed.target && anchor
           ? { kind: "resolved", path: options.currentDocPath }
-          : resolveWikilink(parsed.target, options.index);
+          : resolveWikilink(parsed.target, options.index, options.currentDocPath);
       const display = escapeHtml(parsed.alias ?? (parsed.target || anchor || ""));
       return wikilinkAnchor(resolution, anchor, display, options);
     },
@@ -464,8 +485,16 @@ const SHORT_ID_RE = /[a-z0-9][a-z0-9_-]{1,31}/;
 // Captures Kata's "notes:inbox" style names without grabbing
 // trailing path segments.
 const PROJECT_RE = /[A-Za-z][\w:.-]*/;
+const PLAIN_PROJECT_RE = new RegExp(`^${PROJECT_RE.source}$`);
+const PLAIN_SHORT_ID_RE = new RegExp(`^${SHORT_ID_RE.source}$`);
 const KATA_QUALIFIED_RE = new RegExp(`^(${PROJECT_RE.source})\\/#(${SHORT_ID_RE.source})(?![\\w-])`);
 const KATA_SHORT_RE = new RegExp(`^#(${SHORT_ID_RE.source})(?![\\w-])`);
+
+// Whether project/#shortId survives plain-text Kata reference parsing without
+// needing a Markdown link wrapper.
+export function canRenderPlainKataReference(project: string, shortId: string): boolean {
+  return PLAIN_PROJECT_RE.test(project) && PLAIN_SHORT_ID_RE.test(shortId);
+}
 
 function kataLinkExtension() {
   return {
@@ -632,8 +661,12 @@ function docsRenderer(options: DocsMarkdownOptions, imageToken: string): Rendere
         // drop the link and lose the UID. Park the UID in a data
         // attribute and ship a safe local href so the viewer's click
         // handler can extract it cleanly.
-        const uid = href.slice("kata://issue/".length);
-        return `<a href="#" data-kata-link="issue"` + ` data-kata-uid="${escapeHtml(uid)}"${title}>${inner}</a>`;
+        const uid = decodeURIComponentSafe(href.slice("kata://issue/".length));
+        const linkTitle = token.title ? ` title="${escapeHtml(token.title)}"` : ` title="Open Kata issue"`;
+        return (
+          `<a class="kata-link" href="#" data-kata-link="issue"` +
+          ` data-kata-uid="${escapeHtml(uid)}"${linkTitle}>${inner}</a>`
+        );
       }
       if (isUnsafeUri(href)) return `<span>${inner}</span>`;
       // resolveDocElements points the link at its target.

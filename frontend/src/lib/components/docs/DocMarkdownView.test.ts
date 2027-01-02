@@ -151,17 +151,36 @@ describe("DocMarkdownView", () => {
     expect(screen.getByText(/Before/)).toBeTruthy();
   });
 
-  test("short-id links dispatch a Kata reference", async () => {
+  test("short-id links dispatch a Kata reference when Kata links are enabled", async () => {
     const onSelectKataReference = vi.fn();
     renderMarkdownView({
       source: "See #budget",
-      options: options(),
+      options: { ...options(), enableKataLinks: true },
       onSelectKataReference,
     });
 
     await fireEvent.click(screen.getByRole("link", { name: "#budget" }));
 
     expect(onSelectKataReference).toHaveBeenCalledWith("budget", undefined, "reference");
+  });
+
+  test("decodes HTML entities such as &nbsp; in heading outline entries", async () => {
+    let lastState:
+      | { headings: Array<{ id: string; level: number; text: string }>; activeId: string | null }
+      | undefined;
+    renderMarkdownView({
+      source: "## Pourquoi&nbsp;? &mdash; O&rsquo;Brien",
+      options: options(),
+      onState: (state: { headings: Array<{ id: string; level: number; text: string }>; activeId: string | null }) => {
+        lastState = state;
+      },
+    });
+    await waitFor(() => {
+      expect(lastState?.headings).toHaveLength(1);
+      expect(lastState?.headings[0]?.level).toBe(2);
+      expect(lastState?.headings[0]?.text).toBe("Pourquoi\u00a0? — O’Brien");
+      expect(lastState?.headings[0]?.id).toBeTruthy();
+    });
   });
 
   test("ambiguous note picker keeps a visible close button", async () => {

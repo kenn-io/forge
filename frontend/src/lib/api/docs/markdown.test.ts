@@ -749,8 +749,18 @@ describe("hardened rendering", () => {
 });
 
 describe("kata short-id links", () => {
+  const kataOptions = { ...baseOptions, enableKataLinks: true };
+
+  test("leaves plain hashtags untouched when Kata links are disabled", () => {
+    const html = renderDocsMarkdown("Tags: #todo #draft #fff and notes:inbox/#capt.", baseOptions);
+    expect(html).not.toMatch(/data-kata-link/);
+    expect(html).toContain("#todo");
+    expect(html).toContain("#draft");
+    expect(html).toContain("#fff");
+  });
+
   test("renders bare #abcd as a clickable kata link", () => {
-    const html = renderDocsMarkdown("See #budget for details.", baseOptions);
+    const html = renderDocsMarkdown("See #budget for details.", kataOptions);
     expect(html).toMatch(/<a[^>]+class="kata-link"/);
     expect(html).toMatch(/data-kata-link="true"/);
     expect(html).toMatch(/data-kata-short-id="budget"/);
@@ -758,26 +768,26 @@ describe("kata short-id links", () => {
   });
 
   test("renders project/#abcd as a qualified kata link", () => {
-    const html = renderDocsMarkdown("Closed by notes:inbox/#capt yesterday.", baseOptions);
+    const html = renderDocsMarkdown("Closed by notes:inbox/#capt yesterday.", kataOptions);
     expect(html).toMatch(/data-kata-short-id="capt"/);
     expect(html).toMatch(/data-kata-project="notes:inbox"/);
     expect(html).toContain("notes:inbox/#capt");
   });
 
   test("recognizes short-ids at the start of a paragraph", () => {
-    const html = renderDocsMarkdown("#yoga is the priority today.", baseOptions);
+    const html = renderDocsMarkdown("#yoga is the priority today.", kataOptions);
     expect(html).toMatch(/data-kata-short-id="yoga"/);
   });
 
   test("does not match URL fragments inside markdown links", () => {
     // The `#abc` is inside an href, not raw text — it should not be
     // tokenized as a kata link.
-    const html = renderDocsMarkdown("[anchor](page.md#abc)", baseOptions);
+    const html = renderDocsMarkdown("[anchor](page.md#abc)", kataOptions);
     expect(html).not.toMatch(/data-kata-link/);
   });
 
   test("does not match inside inline code", () => {
-    const html = renderDocsMarkdown("Use `#abc` literally.", baseOptions);
+    const html = renderDocsMarkdown("Use `#abc` literally.", kataOptions);
     expect(html).not.toMatch(/data-kata-link/);
     expect(html).toContain("<code>#abc</code>");
   });
@@ -785,15 +795,90 @@ describe("kata short-id links", () => {
   test("ignores ATX headings", () => {
     // A line that begins with `#` followed by a space is a heading,
     // not a kata link.
-    const html = renderDocsMarkdown("# Heading\n", baseOptions);
+    const html = renderDocsMarkdown("# Heading\n", kataOptions);
     expect(html).toMatch(/<h1[^>]*>Heading<\/h1>/);
     expect(html).not.toMatch(/data-kata-link/);
   });
 
   test("rejects mid-word #refs to avoid false positives", () => {
-    const html = renderDocsMarkdown("issue#abc-tagged", baseOptions);
+    const html = renderDocsMarkdown("issue#abc-tagged", kataOptions);
     // Preceded by 'issue' (word char), should not match bare form.
     expect(html).not.toMatch(/data-kata-link/);
+  });
+
+  test("keeps completed markdown kata links intact without re-tokenizing the label", () => {
+    const html = renderDocsMarkdown("See [Tool Box/#91wk](kata://issue/uid%2F1) for details.", kataOptions);
+    const template = document.createElement("template");
+    template.innerHTML = html;
+    const links = template.content.querySelectorAll("a");
+    expect(links).toHaveLength(1);
+    expect(links[0]?.className).toBe("kata-link");
+    expect(links[0]?.getAttribute("data-kata-link")).toBe("issue");
+    expect(links[0]?.getAttribute("data-kata-uid")).toBe("uid/1");
+    expect(links[0]?.textContent).toBe("Tool Box/#91wk");
+  });
+});
+
+describe("standard HTML elements and table alignment", () => {
+  test("preserves sup, sub, kbd, definition lists, ordered list start, and table alignment", () => {
+    const source = [
+      "10<sup>6</sup> and H<sub>2</sub>O with <kbd>Cmd</kbd>+<kbd>K</kbd>.",
+      "",
+      "<dl><dt>Term</dt><dd>Definition</dd></dl>",
+      "",
+      "3. Third item",
+      "4. Fourth item",
+      "",
+      "| Item | Amount | Note |",
+      "| :--- | ---: | :---: |",
+      "| A | 42 | ok |",
+    ].join("\n");
+    const template = document.createElement("template");
+    template.innerHTML = renderDocsMarkdown(source, baseOptions);
+    expect(template.content.querySelector("sup")?.textContent).toBe("6");
+    expect(template.content.querySelector("sub")?.textContent).toBe("2");
+    expect([...template.content.querySelectorAll("kbd")].map((el) => el.textContent)).toEqual(["Cmd", "K"]);
+    expect(template.content.querySelector("dl > dt")?.textContent).toBe("Term");
+    expect(template.content.querySelector("dl > dd")?.textContent).toBe("Definition");
+    expect(template.content.querySelector("ol")?.getAttribute("start")).toBe("3");
+    expect([...template.content.querySelectorAll("th")].map((el) => el.getAttribute("align"))).toEqual([
+      "left",
+      "right",
+      "center",
+    ]);
+    expect([...template.content.querySelectorAll("td")].map((el) => el.getAttribute("align"))).toEqual([
+      "left",
+      "right",
+      "center",
+    ]);
+  });
+
+  test("resolves relative and NFC/NFD wiki links and image embeds", () => {
+    const nfdNote = "U\u0308ber uns.md";
+    const nfdImage = "assets/U\u0308ber.png";
+    const index = buildFolderIndex({
+      name: "Notes",
+      rel_path: "",
+      is_dir: true,
+      images: [nfdImage],
+      children: [
+        { name: "Deploy.md", rel_path: "Deploy.md", is_dir: false, size: 1 },
+        {
+          name: "ops",
+          rel_path: "ops",
+          is_dir: true,
+          children: [{ name: nfdNote, rel_path: `ops/${nfdNote}`, is_dir: false, size: 1 }],
+        },
+      ],
+    });
+    const html = renderDocsMarkdown("[[../Deploy]] [[Über uns]] ![[Über.png]]", {
+      ...baseOptions,
+      currentDocPath: `ops/${nfdNote}`,
+      index,
+    });
+    expect(html).toContain('data-doc-link="Deploy.md"');
+    expect(html).toContain(`data-doc-link="ops/${nfdNote}"`);
+    expect(html).toContain(`blob?path=${encodeURIComponent(nfdImage)}`);
   });
 });
 

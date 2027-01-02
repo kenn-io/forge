@@ -224,4 +224,99 @@ describe("buildMarkdownRichPreview", () => {
     expect(preview.blocks.slice(1).some((block) => block.oldStart != null)).toBe(true);
     expect(preview.blocks.slice(1).some((block) => block.newStart != null)).toBe(true);
   });
+
+  it("joins single line breaks inside paragraphs instead of inserting hard breaks", () => {
+    const before = "This is a wrapped\nparagraph across\nthree lines.\n";
+    const after = "This is a wrapped\nparagraph across\nfour lines.\n";
+    const preview = buildMarkdownRichPreview({ before, after }, repo);
+
+    const html = preview.blocks.map((block) => block.unifiedHtml).join("");
+    expect(html).not.toContain("<br");
+    expect(html).toContain("This is a wrapped");
+    expect(html).toContain("<del");
+    expect(html).toContain("<ins");
+  });
+
+  it("renders leading YAML front matter as a code block while preserving source line numbers", () => {
+    const before = "---\ntitle: Old Guide\ntags:\n  - ops\n---\n\n# Deploy\n\nBody text.\n";
+    const after = "---\ntitle: New Guide\ntags:\n  - ops\n---\n\n# Deploy\n\nBody text.\n";
+    const preview = buildMarkdownRichPreview({ before, after }, repo);
+
+    const fm = preview.blocks[0]!;
+    expect(fm.oldStart).toBe(1);
+    expect(fm.oldEnd).toBe(5);
+    expect(fm.newStart).toBe(1);
+    expect(fm.newEnd).toBe(5);
+    expect(fm.unifiedHtml).toContain("<pre");
+    expect(fm.unifiedHtml).not.toContain("<h2");
+    expect(fm.unifiedHtml).toContain("Old");
+    expect(fm.unifiedHtml).toContain("New");
+
+    const heading = preview.blocks.find((block) => block.unifiedHtml.includes("<h1>"));
+    expect(heading?.newStart).toBe(7);
+    const body = preview.blocks.find((block) => block.unifiedHtml.includes("Body text."));
+    expect(body?.newStart).toBe(9);
+  });
+
+  it("keeps leading horizontal rule followed by prose untouched", () => {
+    const page = "---\nBetween two rules.\n---\n\nAfter.\n";
+    const preview = buildMarkdownRichPreview({ before: page, after: page }, repo);
+    const html = preview.blocks.map((block) => block.unifiedHtml).join("");
+    expect(html).not.toContain("<pre");
+  });
+
+  it("resolves relative images and links against the old and new commit versions", () => {
+    const oldSHA = "1111111111111111111111111111111111111111";
+    const newSHA = "2222222222222222222222222222222222222222";
+    const before =
+      "See [install](install.md#steps) and ![setup](../assets/setup.png).\n\nOld ![shot](../assets/old.png).\n";
+    const after =
+      "See [install](install.md#steps) and ![setup](../assets/setup.png).\n\nNew ![shot](../assets/new.png).\n";
+    const preview = buildMarkdownRichPreview({ before, after }, repo, {
+      filePath: "docs/guide.md",
+      oldFilePath: "docs/guide.md",
+      oldRefSHA: oldSHA,
+      newRefSHA: newSHA,
+    });
+
+    // Unchanged paragraph has no false diff and points before -> oldSHA, after -> newSHA.
+    const unchanged = preview.blocks[0]!;
+    expect(unchanged.hasChanges).toBe(false);
+    expect(unchanged.beforeHtml).toContain(`ref_type=commit&amp;ref_sha=${oldSHA}`);
+    expect(unchanged.beforeHtml).toContain("path=assets%2Fsetup.png");
+    expect(unchanged.beforeHtml).toContain("path=docs%2Finstall.md");
+    expect(unchanged.beforeHtml).toContain("mode=preview#steps");
+    expect(unchanged.beforeHtml).toContain('target="_blank"');
+    expect(unchanged.afterHtml).toContain(`ref_type=commit&amp;ref_sha=${newSHA}`);
+    expect(unchanged.afterHtml).toContain("path=assets%2Fsetup.png");
+
+    // Changed paragraph in unified view loads deleted image from oldSHA and added image from newSHA.
+    const changed = preview.blocks[1]!;
+    const template = document.createElement("template");
+    template.innerHTML = changed.unifiedHtml;
+    const deletedImg = template.content.querySelector("del img");
+    const insertedImg = template.content.querySelector("ins img");
+    expect(deletedImg?.getAttribute("src")).toContain(`ref_sha=${oldSHA}`);
+    expect(deletedImg?.getAttribute("src")).toContain("path=assets%2Fold.png");
+    expect(insertedImg?.getAttribute("src")).toContain(`ref_sha=${newSHA}`);
+    expect(insertedImg?.getAttribute("src")).toContain("path=assets%2Fnew.png");
+  });
+
+  it("keeps in-page section links and provider item references intact when rewriting relative links", () => {
+    const sha = "2222222222222222222222222222222222222222";
+    const page = "## Intro\n\nJump to [intro](#intro), see #42, or read [docs](https://example.com).\n";
+    const preview = buildMarkdownRichPreview({ before: page, after: page }, repo, {
+      filePath: "docs/guide.md",
+      oldFilePath: "docs/guide.md",
+      oldRefSHA: sha,
+      newRefSHA: sha,
+    });
+    const template = document.createElement("template");
+    template.innerHTML = preview.blocks.map((block) => block.unifiedHtml).join("");
+    const [section, issue, external] = template.content.querySelectorAll("a");
+    expect(section?.getAttribute("href")).toBe("#intro");
+    expect(section?.hasAttribute("target")).toBe(false);
+    expect(issue?.getAttribute("data-number")).toBe("42");
+    expect(external?.getAttribute("href")).toBe("https://example.com");
+  });
 });

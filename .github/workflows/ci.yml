@@ -392,7 +392,6 @@ jobs:
         if: matrix.lane == 'go'
         uses: jdx/mise-action@v5.2.7
         with:
-          install_args: --include-task-tools
           cache_save: ${{ github.ref == 'refs/heads/main' }}
           env: false
           add_shims_to_path: false

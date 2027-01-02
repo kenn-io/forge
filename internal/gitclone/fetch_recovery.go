@@ -106,9 +106,24 @@ func removeAbandonedRefLocks(ctx context.Context, dir string, paths []string) bo
 	return true
 }
 
-// listProcesses is replaced by tests, which must not depend on the Git
-// commands other programs happen to run.
-var listProcesses = process.PidsWithContext
+// listProcesses, readProcessName, and readShortProcessName are replaced by
+// tests, which must not depend on the processes other programs happen to run.
+var (
+	listProcesses        = process.PidsWithContext
+	readProcessName      = func(ctx context.Context, p *process.Process) (string, error) { return p.NameWithContext(ctx) }
+	readShortProcessName = shortProcessName
+)
+
+func processNameForLockCheck(ctx context.Context, p *process.Process) (string, error) {
+	name, err := readProcessName(ctx, p)
+	if err == nil && strings.TrimSpace(name) != "" && name != "." {
+		return name, nil
+	}
+	if shortName, ok := readShortProcessName(p.Pid); ok {
+		return shortName, nil
+	}
+	return name, err
+}
 
 // A process whose start is not clearly later than the file change may have
 // made the lock. Unknown process details leave the lock untouched.
@@ -122,7 +137,7 @@ func noPossibleGitWriter(ctx context.Context, dir string, changed time.Time) boo
 			return false
 		}
 		p := &process.Process{Pid: pid}
-		name, err := p.NameWithContext(ctx)
+		name, err := processNameForLockCheck(ctx, p)
 		if err != nil || strings.TrimSpace(name) == "" || name == "." {
 			if gone(ctx, p) {
 				continue

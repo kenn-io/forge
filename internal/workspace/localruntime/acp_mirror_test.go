@@ -706,3 +706,152 @@ func TestMirrorRefusesHandoffWhenAgentResumesBeforeLock(t *testing.T) {
 	assert.Nil(t, chat.Live())
 	assert.NoFileExists(t, manager.acpSessionPath("chat"))
 }
+
+func TestMirrorCodexDeclinedCommandShowsAsFailed(t *testing.T) {
+	const records = `{"timestamp":"2026-01-02T03:04:05Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"c-declined","command":["bash","-lc","rm -rf build"],"status":"declined"}}}
+{"timestamp":"2026-01-02T03:04:06Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"c-failed","command":["bash","-lc","deploy"],"status":"failed"}}}
+{"timestamp":"2026-01-02T03:04:07Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"c-ok","command":["bash","-lc","go test ./..."],"exit_code":0,"status":"completed"}}}
+`
+	_, chat, _, _ := newMirrorFixture(t, "codex", records, ACPMirrorStatus{Running: true})
+	messages := dormantState(t, chat).Messages
+	require.Len(t, messages, 3)
+	assert := assert.New(t)
+	assert.Equal("rm -rf build", messages[0].Text)
+	assert.Equal("failed", messages[0].Status)
+	assert.Equal("deploy", messages[1].Text)
+	assert.Equal("failed", messages[1].Status)
+	assert.Equal("go test ./...", messages[2].Text)
+	assert.Equal("completed", messages[2].Status)
+}
+
+func TestMirrorCodexShowsPlansReviewsMediaAndUnknownItems(t *testing.T) {
+	const records = `{"timestamp":"2026-01-02T03:04:05Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"u1","content":[{"type":"Text","text":"Plan the fix"}]}}}
+{"timestamp":"2026-01-02T03:04:06Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"Plan","id":"p1","text":"# Plan\n\n1. Update parser\n2. Add tests"}}}
+{"timestamp":"2026-01-02T03:04:07Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"WebSearch","id":"w1","query":"go json v2 utf8"}}}
+{"timestamp":"2026-01-02T03:04:08Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"ImageView","id":"iv1","path":"/tmp/screen.png"}}}
+{"timestamp":"2026-01-02T03:04:09Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"ImageGeneration","id":"ig1","status":"completed","saved_path":"/tmp/out.png"}}}
+{"timestamp":"2026-01-02T03:04:10Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"ExitedReviewMode","id":"rev1","review_output":{"overall_explanation":"One issue found.","findings":[{"title":"Nil check","body":"Guard before deref.","code_location":{"absolute_file_path":"auth.go","line_range":{"start":12,"end":15}}}]}}}}
+{"timestamp":"2026-01-02T03:04:11Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"ContextCompaction","id":"cc1"}}}
+{"timestamp":"2026-01-02T03:04:12Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"HookPrompt","id":"hp1"}}}
+{"timestamp":"2026-01-02T03:04:13Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"FutureWidget","id":"fw1","detail":"hello"}}}
+`
+	_, chat, _, _ := newMirrorFixture(t, "codex", records, ACPMirrorStatus{Running: true})
+	messages := dormantState(t, chat).Messages
+	require.Len(t, messages, 7)
+	assert := assert.New(t)
+
+	assert.Equal("assistant", messages[1].Role)
+	assert.Equal("# Plan\n\n1. Update parser\n2. Add tests", messages[1].Text)
+	assert.Equal("p1", messages[1].MessageID)
+
+	assert.Equal("tool", messages[2].Role)
+	assert.Equal("fetch", messages[2].Kind)
+	assert.Equal("Web search go json v2 utf8", messages[2].Text)
+
+	assert.Equal("tool", messages[3].Role)
+	assert.Equal("read", messages[3].Kind)
+	assert.Equal("View image /tmp/screen.png", messages[3].Text)
+
+	assert.Equal("tool", messages[4].Role)
+	assert.Equal("Generate image /tmp/out.png", messages[4].Text)
+	assert.Equal("completed", messages[4].Status)
+
+	assert.Equal("assistant", messages[5].Role)
+	assert.Contains(messages[5].Text, "One issue found.")
+	assert.Contains(messages[5].Text, "**Nil check** (`auth.go:12-15`)")
+	assert.Contains(messages[5].Text, "Guard before deref.")
+
+	assert.Equal("tool", messages[6].Role)
+	assert.Equal("FutureWidget", messages[6].Text)
+	assert.Equal("completed", messages[6].Status)
+	assert.Contains(messages[6].RawOutput, `"detail":"hello"`)
+}
+
+func TestMirrorKeepsRecordsWithHalfEmoji(t *testing.T) {
+	claudeRecords := "{\"type\":\"assistant\",\"timestamp\":\"2026-01-02T03:04:05Z\",\"message\":{\"id\":\"m1\",\"content\":[{\"type\":\"tool_use\",\"id\":\"call1\",\"name\":\"Bash\",\"input\":{\"command\":\"echo \xf0\x9f\"}}]}}\n" +
+		`{"type":"user","timestamp":"2026-01-02T03:04:06Z","message":{"content":[{"type":"tool_result","tool_use_id":"call1","content":"done \ud83d"}]}}` + "\n"
+	_, claudeChat, _, _ := newMirrorFixture(t, "claude", claudeRecords, ACPMirrorStatus{Running: true})
+	claudeMsgs := dormantState(t, claudeChat).Messages
+	require.Len(t, claudeMsgs, 1)
+	assert.Equal(t, "completed", claudeMsgs[0].Status)
+	require.Len(t, claudeMsgs[0].ToolContent, 1)
+	assert.Equal(t, "done \uFFFD", claudeMsgs[0].ToolContent[0].Content.Text)
+
+	codexRecords := `{"timestamp":"2026-01-02T03:04:05Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"c1","command":["bash","-lc","echo hi"],"aggregated_output":"half \ud83d","exit_code":0,"status":"completed"}}}` + "\n"
+	_, codexChat, _, _ := newMirrorFixture(t, "codex", codexRecords, ACPMirrorStatus{Running: true})
+	codexMsgs := dormantState(t, codexChat).Messages
+	require.Len(t, codexMsgs, 1)
+	require.Len(t, codexMsgs[0].ToolContent, 1)
+	assert.Equal(t, "half \uFFFD", codexMsgs[0].ToolContent[0].Content.Text)
+}
+
+func TestMirrorClaudeRewindDropsAbandonedTurns(t *testing.T) {
+	const initial = `{"type":"user","uuid":"u1","parentUuid":null,"timestamp":"2026-01-02T03:04:01Z","message":{"role":"user","content":"first question"}}
+{"type":"assistant","uuid":"a1-1","parentUuid":"u1","timestamp":"2026-01-02T03:04:02Z","message":{"id":"msg1","role":"assistant","content":[{"type":"tool_use","id":"call1","name":"Read","input":{"file_path":"a.go"}}]}}
+{"type":"assistant","uuid":"a1-2","parentUuid":"a1-1","timestamp":"2026-01-02T03:04:02Z","message":{"id":"msg1","role":"assistant","content":[{"type":"tool_use","id":"call2","name":"Read","input":{"file_path":"b.go"}}]}}
+{"type":"user","uuid":"tr1","parentUuid":"a1-1","timestamp":"2026-01-02T03:04:03Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call1","content":"contents a"}]}}
+{"type":"user","uuid":"tr2","parentUuid":"a1-2","timestamp":"2026-01-02T03:04:03Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call2","content":"contents b"}]}}
+{"type":"assistant","uuid":"a1-done","parentUuid":"tr2","timestamp":"2026-01-02T03:04:04Z","message":{"id":"msg2","role":"assistant","content":[{"type":"text","text":"first answer"}]}}
+{"type":"user","uuid":"u2","parentUuid":"a1-done","timestamp":"2026-01-02T03:04:05Z","message":{"role":"user","content":"wrong turn"}}
+{"type":"assistant","uuid":"a2","parentUuid":"u2","timestamp":"2026-01-02T03:04:06Z","message":{"id":"msg3","role":"assistant","content":[{"type":"text","text":"wrong answer"}]}}
+`
+	_, chat, _, path := newMirrorFixture(t, "claude", initial, ACPMirrorStatus{Running: true})
+	before := dormantState(t, chat)
+	require.Equal(t, []string{"first question", "Read a.go", "Read b.go", "first answer", "wrong turn", "wrong answer"}, messageTexts(before))
+
+	// Rewind to a1-done and ask a new question.
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	require.NoError(t, err)
+	defer file.Close()
+	_, err = file.WriteString(
+		`{"type":"user","uuid":"u3","parentUuid":"a1-done","timestamp":"2026-01-02T03:04:07Z","message":{"role":"user","content":"better question"}}` + "\n" +
+			`{"type":"assistant","uuid":"a3","parentUuid":"u3","timestamp":"2026-01-02T03:04:08Z","message":{"id":"msg4","role":"assistant","content":[{"type":"text","text":"better answer"}]}}` + "\n",
+	)
+	require.NoError(t, err)
+	chat.pollMirror()
+
+	after := dormantState(t, chat)
+	assert := assert.New(t)
+	assert.Equal([]string{"first question", "Read a.go", "Read b.go", "first answer", "better question", "better answer"}, messageTexts(after))
+	// Parallel tool results on the surviving turn stay completed.
+	assert.Equal("completed", after.Messages[1].Status)
+	assert.Equal("completed", after.Messages[2].Status)
+
+	// Incremental readers watching from before the rewind receive a full
+	// snapshot frame so dropped entries disappear cleanly.
+	batch, err := chat.Updates(before.MessageCursor)
+	require.NoError(t, err)
+	var resetState ACPState
+	require.NoError(t, json.Unmarshal(batch.Data, &resetState))
+	assert.Equal(messageTexts(after), messageTexts(resetState))
+
+	// Appends after the rewind resume incremental update frames.
+	_, err = file.WriteString(
+		`{"type":"system","uuid":"cb1","parentUuid":null,"logicalParentUuid":"a3","timestamp":"2026-01-02T03:04:09Z"}` + "\n" +
+			`{"type":"user","uuid":"sum1","parentUuid":"cb1","isCompactSummary":true,"timestamp":"2026-01-02T03:04:09Z","message":{"role":"user","content":"summary"}}` + "\n" +
+			`{"type":"user","uuid":"u4","parentUuid":"sum1","timestamp":"2026-01-02T03:04:10Z","message":{"role":"user","content":"after compaction"}}` + "\n",
+	)
+	require.NoError(t, err)
+	chat.pollMirror()
+	nextBatch, err := chat.Updates(batch.MessageCursor)
+	require.NoError(t, err)
+	var envelope struct {
+		Updates ACPChanges `json:"updates"`
+	}
+	require.NoError(t, json.Unmarshal(nextBatch.Data, &envelope))
+	require.Len(t, envelope.Updates.Messages, 1)
+	assert.Equal("after compaction", envelope.Updates.Messages[0].Text)
+	assert.Equal(
+		[]string{"first question", "Read a.go", "Read b.go", "first answer", "better question", "better answer", "after compaction"},
+		messageTexts(dormantState(t, chat)),
+		"compaction links via logicalParentUuid keep earlier history",
+	)
+
+	// Rewinding all the way to root drops everything before the new root.
+	_, err = file.WriteString(
+		`{"type":"user","uuid":"u-root","parentUuid":null,"timestamp":"2026-01-02T03:04:11Z","message":{"role":"user","content":"fresh start"}}` + "\n",
+	)
+	require.NoError(t, err)
+	chat.pollMirror()
+	assert.Equal([]string{"fresh start"}, messageTexts(dormantState(t, chat)))
+}

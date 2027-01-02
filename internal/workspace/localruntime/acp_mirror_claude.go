@@ -3,18 +3,31 @@ package localruntime
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"slices"
 	"strings"
 )
 
-type claudeTranscriptReader struct{}
+type claudeTranscriptReader struct {
+	entries    []claudeStoredRecord
+	byUUID     map[string]int
+	activeLeaf string
+}
+
+type claudeStoredRecord struct {
+	offset int64
+	record claudeTranscriptRecord
+}
 
 type claudeOrigin struct {
 	Kind string `json:"kind"`
 }
 
 type claudeTranscriptRecord struct {
-	Origin     claudeOrigin `json:"origin"`
-	Attachment struct {
+	UUID              string       `json:"uuid"`
+	ParentUUID        string       `json:"parentUuid"`
+	LogicalParentUUID string       `json:"logicalParentUuid"`
+	Origin            claudeOrigin `json:"origin"`
+	Attachment        struct {
 		Type        string         `json:"type"`
 		CommandMode string         `json:"commandMode"`
 		Origin      *claudeOrigin  `json:"origin"`
@@ -30,6 +43,42 @@ type claudeTranscriptRecord struct {
 		ID      string         `json:"id"`
 		Content jsontext.Value `json:"content"`
 	} `json:"message"`
+}
+
+func (r claudeTranscriptRecord) parent() string {
+	if r.ParentUUID != "" {
+		return r.ParentUUID
+	}
+	return r.LogicalParentUUID
+}
+
+func (r claudeTranscriptRecord) isConversationLeaf() bool {
+	if r.IsSidechain || r.IsMeta || r.IsCompactSummary {
+		return false
+	}
+	switch r.Type {
+	case "user", "assistant":
+		return true
+	case "attachment":
+		a := r.Attachment
+		return a.Type == "queued_command" && !a.IsMeta && (a.Origin == nil || a.Origin.Kind == "human") && a.CommandMode == "prompt"
+	}
+	return false
+}
+
+// isPrompt reports whether a user record is a human prompt rather than a tool
+// result or injected meta record.
+func (r claudeTranscriptRecord) isPrompt() bool {
+	if r.Type != "user" || r.IsMeta || r.IsCompactSummary {
+		return false
+	}
+	blocks, _ := claudeBlocks(r.Message.Content)
+	for _, block := range blocks {
+		if block.Type == "tool_result" {
+			return false
+		}
+	}
+	return true
 }
 
 type claudeContentBlock struct {
@@ -49,10 +98,183 @@ type claudeContentBlock struct {
 }
 
 // apply reads one Claude Code transcript record. Records the agent does not
-// show its user, and subagent records, have no chat entry.
-func (claudeTranscriptReader) apply(offset int64, record []byte, transcript *acpMirrorTranscript) {
+// show its user, and subagent records, have no chat entry. When records carry
+// uuid/parentUuid links, a /rewind starts a new branch and drops the abandoned
+// turns from the transcript.
+func (r *claudeTranscriptReader) apply(offset int64, record []byte, transcript *acpMirrorTranscript) {
 	var parsed claudeTranscriptRecord
-	if json.Unmarshal(record, &parsed) != nil || parsed.IsSidechain || parsed.IsMeta || parsed.IsCompactSummary {
+	if json.Unmarshal(record, &parsed, jsontext.AllowInvalidUTF8(true)) != nil || parsed.IsSidechain {
+		return
+	}
+	// Records without a uuid (metadata lines, or fixtures that omit uuids)
+	// cannot participate in branching.
+	if parsed.UUID == "" {
+		if len(r.entries) > 0 {
+			r.entries = append(r.entries, claudeStoredRecord{offset: offset, record: parsed})
+		}
+		applyClaudeRecord(offset, parsed, transcript)
+		return
+	}
+	if r.byUUID == nil {
+		r.byUUID = make(map[string]int)
+	}
+	idx := len(r.entries)
+	r.entries = append(r.entries, claudeStoredRecord{offset: offset, record: parsed})
+	r.byUUID[parsed.UUID] = idx
+
+	if !parsed.isConversationLeaf() {
+		return
+	}
+	if r.activeLeaf == "" || r.extendsActiveLeaf(parsed) {
+		r.activeLeaf = parsed.UUID
+		applyClaudeRecord(offset, parsed, transcript)
+		return
+	}
+	r.activeLeaf = parsed.UUID
+	r.rebuildActiveBranch(transcript)
+}
+
+// extendsActiveLeaf reports whether record continues from r.activeLeaf directly
+// or through non-conversation bridge records (such as compact boundaries or
+// meta records).
+func (r *claudeTranscriptReader) extendsActiveLeaf(record claudeTranscriptRecord) bool {
+	seen := make(map[string]struct{})
+	for cur := record.parent(); cur != ""; {
+		if cur == r.activeLeaf {
+			return true
+		}
+		if _, dup := seen[cur]; dup {
+			return false
+		}
+		seen[cur] = struct{}{}
+		idx, ok := r.byUUID[cur]
+		if !ok {
+			return false
+		}
+		parent := r.entries[idx].record
+		if parent.isConversationLeaf() {
+			return false
+		}
+		cur = parent.parent()
+	}
+	return false
+}
+
+// rebuildActiveBranch computes the active conversation branch ending at
+// r.activeLeaf (including sibling tool_use/tool_result branches of each model
+// reply in the chain) and replaces the transcript with it.
+func (r *claudeTranscriptReader) rebuildActiveBranch(transcript *acpMirrorTranscript) {
+	inChain := make(map[string]bool)
+	activeReplies := make(map[string]bool)
+	for cur := r.activeLeaf; cur != "" && !inChain[cur]; {
+		inChain[cur] = true
+		idx, ok := r.byUUID[cur]
+		if !ok {
+			break
+		}
+		rec := r.entries[idx].record
+		if rec.Type == "assistant" && rec.Message.ID != "" {
+			activeReplies[rec.Message.ID] = true
+		}
+		cur = rec.parent()
+	}
+
+	// Build parent -> children links so sibling tool branches of an active
+	// assistant reply stay in the transcript, while branches that lead to
+	// another reply or an abandoned prompt (e.g. before /rewind) stay out.
+	children := make(map[string][]string, len(r.entries))
+	for _, entry := range r.entries {
+		if entry.record.UUID == "" {
+			continue
+		}
+		if parent := entry.record.parent(); parent != "" {
+			children[parent] = append(children[parent], entry.record.UUID)
+		}
+	}
+
+	active := make(map[string]bool, len(inChain))
+	for id := range inChain {
+		active[id] = true
+	}
+	// Seed every assistant record belonging to an active reply (parallel tool
+	// calls share message.id) and walk its non-diverging descendants.
+	for replyID := range activeReplies {
+		var queue []string
+		for _, entry := range r.entries {
+			rec := entry.record
+			if rec.UUID == "" || rec.Type != "assistant" || rec.Message.ID != replyID {
+				continue
+			}
+			active[rec.UUID] = true
+			queue = append(queue, rec.UUID)
+		}
+		diverges := make(map[string]bool)
+		visited := make(map[string]bool)
+		var branchDiverges func(uuid string) bool
+		branchDiverges = func(uuid string) bool {
+			if res, ok := diverges[uuid]; ok {
+				return res
+			}
+			if visited[uuid] {
+				return false
+			}
+			visited[uuid] = true
+			idx, ok := r.byUUID[uuid]
+			if !ok {
+				return false
+			}
+			rec := r.entries[idx].record
+			if rec.Type == "assistant" && rec.Message.ID != "" && rec.Message.ID != replyID {
+				diverges[uuid] = true
+				return true
+			}
+			if !inChain[uuid] && rec.isPrompt() {
+				diverges[uuid] = true
+				return true
+			}
+			if slices.ContainsFunc(children[uuid], branchDiverges) {
+				diverges[uuid] = true
+				return true
+			}
+			diverges[uuid] = false
+			return false
+		}
+		for len(queue) > 0 {
+			uuid := queue[0]
+			queue = queue[1:]
+			for _, child := range children[uuid] {
+				if active[child] {
+					continue
+				}
+				idx, ok := r.byUUID[child]
+				if !ok {
+					continue
+				}
+				rec := r.entries[idx].record
+				if rec.Type == "assistant" && rec.Message.ID != "" && rec.Message.ID != replyID {
+					continue
+				}
+				if !inChain[child] && (rec.isPrompt() || branchDiverges(child)) {
+					continue
+				}
+				active[child] = true
+				queue = append(queue, child)
+			}
+		}
+	}
+
+	rebuiltView := &ACP{}
+	rebuilt := acpMirrorTranscript{view: rebuiltView}
+	for _, entry := range r.entries {
+		if entry.record.UUID == "" || active[entry.record.UUID] {
+			applyClaudeRecord(entry.offset, entry.record, &rebuilt)
+		}
+	}
+	transcript.view.replaceMessagesLocked(rebuiltView.state.Messages)
+}
+
+func applyClaudeRecord(offset int64, parsed claudeTranscriptRecord, transcript *acpMirrorTranscript) {
+	if parsed.IsSidechain || parsed.IsMeta || parsed.IsCompactSummary {
 		return
 	}
 	transcript.createdAt = parsed.Timestamp
@@ -73,11 +295,11 @@ func (claudeTranscriptReader) apply(offset int64, record []byte, transcript *acp
 
 func claudeBlocks(content jsontext.Value) ([]claudeContentBlock, string) {
 	var text string
-	if json.Unmarshal(content, &text) == nil {
+	if json.Unmarshal(content, &text, jsontext.AllowInvalidUTF8(true)) == nil {
 		return nil, text
 	}
 	var blocks []claudeContentBlock
-	if json.Unmarshal(content, &blocks) != nil {
+	if json.Unmarshal(content, &blocks, jsontext.AllowInvalidUTF8(true)) != nil {
 		return nil, ""
 	}
 	return blocks, ""
@@ -164,7 +386,8 @@ func applyClaudeAssistant(offset int64, messageID string, content jsontext.Value
 		case "tool_use":
 			transcript.add(id, ACPMessage{
 				Role: "tool", Text: claudeToolTitle(block.Name, block.Input), ToolCallID: block.ID,
-				Status: "in_progress", Kind: claudeToolKind(block.Name), RawInput: string(block.Input),
+				Status: "in_progress", Kind: claudeToolKind(block.Name),
+				RawInput: strings.ToValidUTF8(string(block.Input), "\uFFFD"),
 				Subagent: block.Name == "Task" || block.Name == "Agent",
 			})
 		}
@@ -180,7 +403,7 @@ func claudeToolTitle(name string, input jsontext.Value) string {
 		Pattern     string `json:"pattern"`
 		URL         string `json:"url"`
 	}
-	if json.Unmarshal(input, &fields) != nil {
+	if json.Unmarshal(input, &fields, jsontext.AllowInvalidUTF8(true)) != nil {
 		return name
 	}
 	for _, detail := range []string{fields.Description, fields.Command, fields.FilePath, fields.Pattern, fields.URL} {

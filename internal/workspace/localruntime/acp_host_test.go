@@ -876,3 +876,60 @@ func TestRetireACPHostLeavesItsReplacement(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, pointer.Generation)
 }
+
+// A message carrying half an emoji (a lone UTF-16 surrogate or truncated UTF-8)
+// still routes to its chat and rewrites request IDs instead of being dropped.
+func TestACPHostRoutesMessagesWithHalfEmoji(t *testing.T) {
+	host := &acpHost{
+		agentIn:       io.Discard,
+		owners:        make(map[*acpHostOwner]struct{}),
+		sessions:      make(map[string]*acpHostOwner),
+		pending:       make(map[string]acpHostRequest),
+		agentRequests: make(map[string]*acpHostOwner),
+		closing:       make(map[string][]acpHostHeldLoad),
+		idle:          make(chan struct{}, 1),
+		shareable:     true,
+	}
+	chatSide, hostSide := net.Pipe()
+	t.Cleanup(func() { _ = chatSide.Close() })
+	owner := &acpHostOwner{
+		conn:     hostSide,
+		sessions: map[string]struct{}{"alpha": {}},
+		requests: map[string]string{"42": "h1"},
+	}
+	host.owners[owner] = struct{}{}
+	host.sessions["alpha"] = owner
+	host.pending["h1"] = acpHostRequest{owner: owner, id: jsontext.Value("42"), method: "session/prompt"}
+
+	agentOut, agent := io.Pipe()
+	go host.readAgent(bufio.NewReader(agentOut))
+	go func() {
+		// Lone UTF-16 high surrogate in a tool update and a permission request.
+		_, _ = io.WriteString(agent, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"alpha","update":{"sessionUpdate":"tool_call_update","content":[{"type":"content","content":{"type":"text","text":"cut \ud83d"}}]}}}`+"\n")
+		_, _ = io.WriteString(agent, `{"jsonrpc":"2.0","id":7,"method":"session/request_permission","params":{"sessionId":"alpha","toolCall":{"title":"run \ud83d"}}}`+"\n")
+		// Truncated UTF-8 sequence in an answer whose ID the host rewrites.
+		_, _ = agent.Write([]byte("{\"jsonrpc\":\"2.0\",\"id\":\"h1\",\"result\":{\"stopReason\":\"end_turn\",\"text\":\"bad \xf0\x9f\"}}\n"))
+		_ = agent.Close()
+	}()
+
+	reader := bufio.NewReader(chatSide)
+	updateLine, err := reader.ReadBytes('\n')
+	require.NoError(t, err)
+	updateMsg, ok := parseACPHostMessage(updateLine)
+	require.True(t, ok)
+	assert.Equal(t, "session/update", updateMsg.Method)
+	assert.Equal(t, "alpha", updateMsg.SessionID)
+
+	permLine, err := reader.ReadBytes('\n')
+	require.NoError(t, err)
+	permMsg, ok := parseACPHostMessage(permLine)
+	require.True(t, ok)
+	assert.Equal(t, "session/request_permission", permMsg.Method)
+	assert.Equal(t, "7", string(permMsg.ID))
+
+	replyLine, err := reader.ReadBytes('\n')
+	require.NoError(t, err)
+	replyMsg, ok := parseACPHostMessage(replyLine)
+	require.True(t, ok)
+	assert.Equal(t, "42", string(replyMsg.ID))
+}

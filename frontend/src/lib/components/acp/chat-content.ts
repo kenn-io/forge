@@ -131,10 +131,11 @@ export function resourceLanguage(content: ChatContent): string | undefined {
 
 const ESC = String.fromCharCode(27);
 const BEL = String.fromCharCode(7);
-// CSI sequences (colors, cursor moves), OSC sequences (titles, links), and
+// CSI sequences (colors, cursor moves), OSC sequences (titles, links),
+// nF sequences with intermediate bytes (e.g. ESC ( B from tput sgr0), and
 // two-byte escapes. Output is shown as plain text, so they are dropped.
 const ansiPattern = new RegExp(
-  `${ESC}\\[[0-?]*[ -/]*[@-~]|${ESC}\\][^${BEL}${ESC}]*(?:${BEL}|${ESC}\\\\)|${ESC}[@-_]`,
+  `${ESC}\\[[0-?]*[ -/]*[@-~]|${ESC}\\][^${BEL}${ESC}]*(?:${BEL}|${ESC}\\\\)|${ESC}[ -/]+[0-~]|${ESC}[@-_]`,
   "g",
 );
 

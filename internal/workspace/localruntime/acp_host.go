@@ -96,7 +96,7 @@ func parseACPHostMessage(line []byte) (acpHostMessage, bool) {
 		Result jsontext.Value `json:"result"`
 		Error  jsontext.Value `json:"error"`
 	}
-	if json.Unmarshal(line, &raw) != nil {
+	if json.Unmarshal(line, &raw, jsontext.AllowInvalidUTF8(true)) != nil {
 		return acpHostMessage{}, false
 	}
 	var fields struct {
@@ -104,9 +104,9 @@ func parseACPHostMessage(line []byte) (acpHostMessage, bool) {
 		RequestID jsontext.Value `json:"requestId"`
 	}
 	if raw.Method != "" {
-		_ = json.Unmarshal(raw.Params, &fields)
+		_ = json.Unmarshal(raw.Params, &fields, jsontext.AllowInvalidUTF8(true))
 	} else {
-		_ = json.Unmarshal(raw.Result, &fields)
+		_ = json.Unmarshal(raw.Result, &fields, jsontext.AllowInvalidUTF8(true))
 	}
 	return acpHostMessage{ID: raw.ID, Method: raw.Method, SessionID: fields.SessionID, RequestID: fields.RequestID, Failed: len(raw.Error) > 0}, true
 }
@@ -669,7 +669,7 @@ func acpHostEnvironment(env []string, dir string) []string {
 
 func acpHostReplaceID(line []byte, id jsontext.Value) ([]byte, error) {
 	var message map[string]jsontext.Value
-	if err := json.Unmarshal(line, &message); err != nil {
+	if err := json.Unmarshal(line, &message, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return nil, err
 	}
 	if message == nil {
@@ -680,7 +680,7 @@ func acpHostReplaceID(line []byte, id jsontext.Value) ([]byte, error) {
 }
 
 func acpHostLine(message any) []byte {
-	data, err := json.Marshal(message)
+	data, err := json.Marshal(message, jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return nil
 	}

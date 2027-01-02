@@ -5,6 +5,7 @@ import (
 	"container/list"
 	"crypto/rand"
 	"encoding/json/v2"
+	"reflect"
 	"slices"
 )
 
@@ -75,6 +76,49 @@ func (a *ACP) insertMessageLocked(index int, message ACPMessage) {
 	}
 }
 
+// replaceMessagesLocked replaces the transcript with next, keeping the
+// unchanged prefix's versions intact and recording a reset when any earlier
+// entry is removed so incremental readers reload their window cleanly.
+func (a *ACP) replaceMessagesLocked(next []ACPMessage) {
+	a.initializeMessagesLocked()
+	common := 0
+	for common < len(a.state.Messages) && common < len(next) && a.state.Messages[common].ID == next[common].ID {
+		common++
+	}
+	removed := common < len(a.state.Messages)
+	for i := range common {
+		prev, cur := a.state.Messages[i], next[i]
+		prev.Version, prev.PreviousID = 0, ""
+		cur.Version, cur.PreviousID = 0, ""
+		if !reflect.DeepEqual(prev, cur) {
+			next[i].Version = a.state.Messages[i].Version
+			next[i].PreviousID = a.state.Messages[i].PreviousID
+			a.state.Messages[i] = next[i]
+			a.publishMessageLocked(i)
+		}
+	}
+	if removed {
+		for i := common; i < len(a.state.Messages); i++ {
+			id := a.state.Messages[i].ID
+			if elem, ok := a.messageIndex[id]; ok {
+				a.messageChanges.Remove(elem)
+				delete(a.messageIndex, id)
+			}
+		}
+		a.state.Messages = slices.Delete(a.state.Messages, common, len(a.state.Messages))
+	}
+	for i := common; i < len(next); i++ {
+		msg := next[i]
+		msg.Version = 0
+		msg.PreviousID = ""
+		a.insertMessageLocked(len(a.state.Messages), msg)
+	}
+	if removed {
+		a.messageCursor++
+		a.messageReset = a.messageCursor
+	}
+}
+
 // lastTurnLocked returns the latest turn's first entry, or -1 for unmarked history.
 func (a *ACP) lastTurnLocked() int {
 	for i, message := range slices.Backward(a.state.Messages) {
@@ -137,7 +181,11 @@ func encodeACPBatch(state ACPState, more bool) (ACPBatch, error) {
 // Updates sizes and encodes its batch without mu: a large tool output takes
 // long enough to encode that the agent's updates would queue up behind it.
 func (a *ACP) Updates(after uint64) (ACPBatch, error) {
-	state, changed, cursor := a.copyChanges(after)
+	state, changed, cursor, reset := a.copyChanges(after)
+	if reset {
+		data, err := json.Marshal(state, json.Deterministic(true))
+		return ACPBatch{Data: data, MessageCursor: cursor, More: false}, err
+	}
 	bytes := 2
 	for _, message := range changed {
 		data, err := json.Marshal(message)
@@ -156,11 +204,16 @@ func (a *ACP) Updates(after uint64) (ACPBatch, error) {
 }
 
 // copyChanges returns the published metadata, the published messages changed
-// since after, and the current cursor. Nothing it returns changes once mu is
-// released, so it clones whatever is edited in place.
-func (a *ACP) copyChanges(after uint64) (ACPState, []ACPMessage, uint64) {
+// since after, the current cursor, and whether a transcript reset requires a
+// full snapshot frame. Nothing it returns changes once mu is released, so it
+// clones whatever is edited in place.
+func (a *ACP) copyChanges(after uint64) (ACPState, []ACPMessage, uint64, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.messageReset > after {
+		state := a.publishedStateLocked()
+		return state, nil, state.MessageCursor, true
+	}
 	state := a.publishedMetadataLocked()
 	state.MessageCursor = after
 	state.Elicitations = slices.Clone(state.Elicitations)
@@ -180,5 +233,5 @@ func (a *ACP) copyChanges(after uint64) (ACPState, []ACPMessage, uint64) {
 		message.ToolContent = slices.Clone(message.ToolContent)
 		changed = append(changed, message)
 	}
-	return state, changed, a.messageCursor
+	return state, changed, a.messageCursor, false
 }

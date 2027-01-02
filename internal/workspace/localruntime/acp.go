@@ -99,6 +99,10 @@ type ACP struct {
 	messageChanges list.List
 	messageIndex   map[string]*list.Element
 	messageCursor  uint64
+	// messageReset records the cursor of the last transcript truncation
+	// (such as a mirrored Claude /rewind), so incremental readers reload a
+	// fresh snapshot instead of keeping removed entries.
+	messageReset uint64
 	// turnCompleted records a finished prompt turn in this process. A loaded
 	// session starts idle so reopening it never announces a new completion.
 	turnCompleted bool

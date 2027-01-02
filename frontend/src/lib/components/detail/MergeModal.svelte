@@ -54,6 +54,10 @@
     allowSquash: boolean;
     allowMerge: boolean;
     allowRebase: boolean;
+    /** Non-squash merges fast-forward without creating a merge commit (GitLab ff). */
+    fastForwardMerge?: boolean;
+    /** Squashing is ticked on this merge request in GitLab. */
+    squashOnMerge?: boolean;
     /** Head commit the rendered detail showed; pinned on merge. */
     expectedHeadSha?: string | undefined;
     /** capabilities.mutation_head_binding for this repo's provider. */
@@ -130,6 +134,8 @@
     allowSquash,
     allowMerge,
     allowRebase,
+    fastForwardMerge = false,
+    squashOnMerge = false,
     expectedHeadSha,
     requireHeadPin = false,
     routeGeneration = 0,
@@ -214,7 +220,39 @@
   const requireHeadPinAtOpen = untrack(() => requireHeadPin);
   const headPinMissing = $derived(requireHeadPinAtOpen && targetPin === "");
 
-  const mergeBlocked = $derived(headPinMissing || targetDraft);
+  type Method = "merge" | "squash" | "rebase";
+  type MethodOption = { value: Method; label: string };
+  const methods = $derived.by<MethodOption[]>(() => {
+    const out: MethodOption[] = [];
+    if (allowSquash) {
+      out.push({ value: "squash", label: "Squash and merge" });
+    }
+    if (allowMerge) {
+      out.push({
+        value: "merge",
+        label: fastForwardMerge ? "Fast-forward merge" : "Create a merge commit",
+      });
+    }
+    if (allowRebase) {
+      out.push({ value: "rebase", label: "Rebase and merge" });
+    }
+    return out;
+  });
+
+  // Captured at open so a background rule update cannot silently switch the
+  // active merge method; if the active choice becomes disallowed, the user
+  // must explicitly select a remaining allowed method before submitting.
+  let chosenMethod = $state<Method | undefined>(untrack(() => methods[0]?.value));
+  const chosenMethodDisallowed = $derived(
+    !mergeQueue && chosenMethod !== undefined && !methods.some((m) => m.value === chosenMethod),
+  );
+  const selectedMethod = $derived<Method>(
+    chosenMethod !== undefined && methods.some((m) => m.value === chosenMethod)
+      ? chosenMethod
+      : (methods[0]?.value ?? "squash"),
+  );
+  const noMergeMethod = $derived(!mergeQueue && methods.length === 0);
+  const mergeBlocked = $derived(headPinMissing || targetDraft || noMergeMethod || chosenMethodDisallowed);
   let bypassRules = $state(false);
   const immediateAllowed = $derived(!targetImmediateBlocked || (targetCanBypass && bypassRules));
   // Only Forge's worker merges over the rules; GitHub auto-merge cannot.
@@ -234,31 +272,10 @@
 
   // The primary action merges immediately unless it queues a deferred merge.
   const primaryBlocked = $derived(mergeBlocked || (!offerDeferredMerge && !immediateAllowed));
-
-  type Method = "merge" | "squash" | "rebase";
-  type MethodOption = { value: Method; label: string };
-  function buildMethods(): MethodOption[] {
-    const out: MethodOption[] = [];
-    if (allowSquash) {
-      out.push({ value: "squash", label: "Squash and merge" });
-    }
-    if (allowMerge) {
-      out.push({
-        value: "merge",
-        label: "Create a merge commit",
-      });
-    }
-    if (allowRebase) {
-      out.push({ value: "rebase", label: "Rebase and merge" });
-    }
-    return out;
-  }
-
-  const methods = buildMethods();
-
-  // Props are stable for the lifetime of this modal, so these
-  // editable fields intentionally capture their initial values.
-  let selectedMethod = $state<Method>(methods[0]?.value ?? "squash");
+  const fastForwardSelected = $derived(
+    !mergeQueue && !chosenMethodDisallowed && fastForwardMerge && selectedMethod === "merge",
+  );
+  const hideCommitMessage = $derived(mergeQueue || fastForwardSelected);
   const initialCommit = untrack(() =>
     defaultMergeCommit({
       provider,
@@ -308,8 +325,8 @@
 
   function mergeParams(): MergeParams {
     return {
-      commit_title: commitTitle,
-      commit_message: commitMessage,
+      commit_title: fastForwardSelected ? "" : commitTitle,
+      commit_message: fastForwardSelected ? "" : commitMessage,
       method: selectedMethod,
       ...(workspaceId && workspaceLands && deleteWorkspaceAfterMerge && { delete_workspace_id: workspaceId }),
       ...(targetPin !== "" && { expected_head_sha: targetPin }),
@@ -364,6 +381,7 @@
   }
 
   function methodLabel(): string {
+    if (chosenMethodDisallowed) return "Merge";
     return methods.find((m) => m.value === selectedMethod)?.label ?? "Merge";
   }
 
@@ -422,21 +440,31 @@
     {:else if stackNote}
       <p class="stack-note">{stackNote}</p>
     {/if}
-    {#if !mergeQueue && methods.length > 1}
+    {#if !mergeQueue && (methods.length > 1 || (chosenMethodDisallowed && methods.length > 0))}
       <div class="field">
         <span class="field-label">Merge method</span>
         <SegmentedControl
           ariaLabel="Merge method"
           options={methods}
-          value={selectedMethod}
+          value={chosenMethodDisallowed ? "" : selectedMethod}
           onchange={(value) => {
-            selectedMethod = value as Method;
+            chosenMethod = value as Method;
           }}
         />
       </div>
     {/if}
 
-    {#if !mergeQueue}
+    {#if noMergeMethod}
+      <div class="ci-defer-note" role="alert">No merge method is allowed on this branch.</div>
+    {:else if chosenMethodDisallowed && methods.length > 0}
+      <div class="ci-defer-note" role="alert">Selected merge method is no longer allowed on this branch.</div>
+    {/if}
+
+    {#if !mergeQueue && squashOnMerge}
+      <p class="head-pin-note">Squash commits is enabled on this merge request in GitLab.</p>
+    {/if}
+
+    {#if !hideCommitMessage}
       <div class="field">
         <label class="field-label" for="commit-title">Commit title</label>
         <input id="commit-title" class="field-input" type="text" bind:value={commitTitle} />

@@ -1227,6 +1227,8 @@ func TestFleetTerminalWebSocketProxyE2E(t *testing.T) { //nolint:paralleltest //
 		handlerErrors = append(handlerErrors, msg)
 	}
 
+	// A session can replay its last 64 KiB in one message before live output.
+	replay := bytes.Repeat([]byte("x"), 64<<10)
 	peerMux := http.NewServeMux()
 	peerMux.HandleFunc("/ws/v1/workspaces/ws-1/runtime/sessions/sess-1/terminal", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("cols") != "80" || r.URL.Query().Get("rows") != "24" {
@@ -1241,6 +1243,10 @@ func TestFleetTerminalWebSocketProxyE2E(t *testing.T) { //nolint:paralleltest //
 		}
 		defer conn.Close(websocket.StatusNormalClosure, "peer done")
 
+		if err := conn.Write(r.Context(), websocket.MessageBinary, replay); err != nil {
+			recordHandlerError("write replay: " + err.Error())
+			return
+		}
 		typ, data, err := conn.Read(r.Context())
 		if err != nil {
 			recordHandlerError("read websocket: " + err.Error())
@@ -1285,8 +1291,14 @@ func TestFleetTerminalWebSocketProxyE2E(t *testing.T) { //nolint:paralleltest //
 	require.NoError(err)
 	defer conn.Close(websocket.StatusNormalClosure, "test done")
 
-	require.NoError(conn.Write(ctx, websocket.MessageBinary, []byte("ping")))
+	conn.SetReadLimit(int64(len(replay)))
 	typ, data, err := conn.Read(ctx)
+	require.NoError(err)
+	require.Equal(websocket.MessageBinary, typ)
+	require.Equal(replay, data)
+
+	require.NoError(conn.Write(ctx, websocket.MessageBinary, []byte("ping")))
+	typ, data, err = conn.Read(ctx)
 	require.NoError(err)
 	require.Equal(websocket.MessageBinary, typ)
 	require.Equal("peer:ping", string(data))

@@ -92,6 +92,10 @@ type Manager struct {
 	// beforeSetupRouteRevalidation runs right before setup's final route
 	// re-validation; tests use it to interleave a route replacement.
 	beforeSetupRouteRevalidation func()
+	// beforeLockedWorktreeRemove runs under the repository lock right before
+	// scope.Remove or scope.PruneRegistration; tests use it to interleave an
+	// external Git mutation after the final inspection.
+	beforeLockedWorktreeRemove func()
 	// beforeHeadRepoSnapshotRepoLookup runs right before the head-repo
 	// refresh resolves the workspace repository; tests use it to queue a
 	// reconciliation writer against the held read lock.
@@ -3681,6 +3685,10 @@ func (m *Manager) Delete(
 // DeleteOptions selects what a delete may discard.
 type DeleteOptions struct {
 	Force bool
+	// DiscardCommits allows an unforced delete to drop commits that exist only
+	// in this workspace. Uncommitted files and changes made while sessions stop
+	// still refuse the delete.
+	DiscardCommits bool
 	// KeepCommits is for deletions nobody confirmed against the workspace's
 	// commits. The delete keeps a branch it would otherwise remove when that
 	// would leave commits unreachable. It fails, keeping the workspace, when a
@@ -3704,11 +3712,13 @@ func (m *Manager) DeleteWithOptions(
 		return nil, ErrWorkspaceNotFound
 	}
 
+	checkLocalCommits := !force && !opts.KeepCommits && !opts.DiscardCommits &&
+		!ws.ExternalWorktree && !workspaceRequiresExistingDirectory(ws)
 	var before map[string]string
 	if !force {
 		var refsErr error
 		before, refsErr = m.removedRefs(ctx, ws, "")
-		if files := m.unforcedDeleteBlockers(ctx, ws); len(files) > 0 {
+		if files, _ := m.unforcedDeleteBlockers(ctx, ws); len(files) > 0 {
 			return files, nil
 		}
 		if refsErr != nil && !m.rexCheckoutRolledBack(ctx, ws) {
@@ -3717,7 +3727,28 @@ func (m *Manager) DeleteWithOptions(
 			return []string{fmt.Sprintf("(ref check failed: %v)", refsErr)}, nil
 		}
 	}
-	if opts.KeepCommits && !ws.ExternalWorktree && !workspaceRequiresExistingDirectory(ws) {
+	if checkLocalCommits {
+		repository, ok, err := m.workspaceRemovalRepository(ctx, ws)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			return []string{fmt.Sprintf("(commit check failed: %v)", err)}, nil
+		}
+		if ok {
+			count, err := m.workspaceLocalOnlyCommitCount(ctx, repository, ws)
+			if err != nil {
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				return []string{fmt.Sprintf("(commit check failed: %v)", err)}, nil
+			}
+			if count > 0 {
+				return nil, &LocalOnlyCommitsError{Count: count}
+			}
+		}
+	}
+	if !force && opts.KeepCommits && !ws.ExternalWorktree && !workspaceRequiresExistingDirectory(ws) {
 		repository, ok, err := m.workspaceRemovalRepository(ctx, ws)
 		if err != nil {
 			return nil, fmt.Errorf("find workspace repository: %w", err)
@@ -3742,7 +3773,7 @@ func (m *Manager) DeleteWithOptions(
 			return nil, err
 		}
 	}
-	if err := m.cleanupWorkspaceArtifactsForDelete(ctx, ws, before, opts.KeepCommits); err != nil {
+	if err := m.cleanupWorkspaceArtifactsForDelete(ctx, ws, before, !force && opts.KeepCommits, checkLocalCommits); err != nil {
 		if late, ok := errors.AsType[*dirtyWorktreeError](err); ok {
 			return late.files, nil
 		}
@@ -3805,59 +3836,110 @@ func (m *Manager) removedRefs(ctx context.Context, ws *Workspace, repository str
 			return refs, nil
 		}
 	}
+	if err := m.collectSubmoduleRefs(ctx, repository, ws, refs); err != nil {
+		return refs, err
+	}
+	return refs, nil
+}
+
+func (m *Manager) collectSubmoduleRefs(
+	ctx context.Context, repository string, ws *Workspace, refs map[string]string,
+) error {
 	subs, err := m.workspaceSubmodules(ctx, repository, ws)
 	if err != nil {
-		return refs, err
+		return err
 	}
 	for _, sub := range subs {
 		headSHA, _, err := bareGitRefSHA(ctx, sub.gitDir, "HEAD")
 		if err != nil {
-			return refs, fmt.Errorf("read submodule %s HEAD: %w", sub.label, err)
+			return fmt.Errorf("read submodule %s HEAD: %w", sub.label, err)
 		}
 		refs["submodule "+sub.label+":HEAD"] = headSHA
 		stashSHA, _, err := bareGitRefSHA(ctx, sub.gitDir, "refs/stash")
 		if err != nil {
-			return refs, fmt.Errorf("read submodule %s stash: %w", sub.label, err)
+			return fmt.Errorf("read submodule %s stash: %w", sub.label, err)
 		}
 		if stashSHA != "" {
 			refs["submodule "+sub.label+":refs/stash"] = stashSHA
 		}
 		branches, err := bareGitBranches(ctx, sub.gitDir)
 		if err != nil {
-			return refs, fmt.Errorf("read submodule %s branches: %w", sub.label, err)
+			return fmt.Errorf("read submodule %s branches: %w", sub.label, err)
 		}
 		for refName, sha := range branches {
 			refs["submodule "+sub.label+":"+refName] = sha
 		}
 	}
-	return refs, nil
+	return nil
+}
+
+// vanishedCheckoutMovedRef checks the registration that remains when a
+// checkout directory disappeared while sessions were stopping. Pruning that
+// registration deletes its detached HEAD and per-worktree submodule gitdirs,
+// so any late detached commit or late submodule commit/stash must still refuse.
+func (m *Manager) vanishedCheckoutMovedRef(
+	ctx context.Context, repository string, ws *Workspace, before map[string]string,
+) (string, error) {
+	path, err := canonicalWorktreeListPath(ws.WorktreePath)
+	if err != nil {
+		return "", err
+	}
+	list, err := worktreegit.Output(ctx, repository, "worktree", "list", "--porcelain")
+	if err != nil {
+		return "", fmt.Errorf("list worktrees: %w", err)
+	}
+	for _, entry := range gitworktree.ParsePorcelain(string(list)) {
+		entryPath, err := canonicalWorktreeListPath(entry.Path)
+		if err != nil {
+			return "", err
+		}
+		if entryPath != path {
+			continue
+		}
+		if entry.Detached && entry.Head != "" && entry.Head != before["HEAD"] {
+			return fmt.Sprintf("(HEAD moved to %.7s while sessions were stopping; deleting may lose new commits)", entry.Head), nil
+		}
+		break
+	}
+	afterSubs := map[string]string{}
+	if err := m.collectSubmoduleRefs(ctx, repository, ws, afterSubs); err != nil {
+		return "", err
+	}
+	for _, ref := range slices.Sorted(maps.Keys(afterSubs)) {
+		if afterSubs[ref] != "" && afterSubs[ref] != before[ref] {
+			return fmt.Sprintf("(%s moved to %.7s while sessions were stopping; deleting may lose new commits)", ref, afterSubs[ref]), nil
+		}
+	}
+	return "", nil
 }
 
 // unforcedDeleteBlockers lists what makes a delete without force keep the
-// workspace. Empty means the delete goes ahead.
-func (m *Manager) unforcedDeleteBlockers(ctx context.Context, ws *Workspace) []string {
-	files, failures := m.uncommittedWork(ctx, ws)
-	return append(files, failures...)
+// workspace, and returns the exact nested worktree paths inspected.
+// Empty blockers mean the delete goes ahead.
+func (m *Manager) unforcedDeleteBlockers(ctx context.Context, ws *Workspace) ([]string, []string) {
+	files, failures, nestedPaths := m.uncommittedWork(ctx, ws)
+	return append(files, failures...), nestedPaths
 }
 
 // uncommittedWork lists the uncommitted files in the workspace's checkout and
-// in worktrees inside it, and the checks for them that failed.
-func (m *Manager) uncommittedWork(ctx context.Context, ws *Workspace) (files, failures []string) {
+// in worktrees inside it, the checks for them that failed, and the exact nested
+// worktree paths inspected.
+func (m *Manager) uncommittedWork(ctx context.Context, ws *Workspace) (files, failures, nestedPaths []string) {
 	// Deleting a workspace on an external worktree leaves its files in place.
 	if ws.ExternalWorktree {
-		return nil, nil
+		return nil, nil, nil
 	}
 	files, err := dirtyFiles(ctx, ws.WorktreePath, true)
 	if err != nil {
 		if m.rexCheckoutRolledBack(ctx, ws) {
-			return nil, nil
+			return nil, nil, nil
 		}
 		// Worktree may be missing/corrupt — surface as a
 		// dirty-state response so the UI can offer force-delete.
-		return nil, []string{fmt.Sprintf("(dirty check failed: %v)", err)}
+		return nil, []string{fmt.Sprintf("(dirty check failed: %v)", err)}, nil
 	}
-	nested, failures := nestedWorktreeBlockers(ctx, ws.WorktreePath)
-	return append(files, nested...), failures
+	nested, failures, nestedPaths := nestedWorktreeBlockers(ctx, ws.WorktreePath)
+	return append(files, nested...), failures, nestedPaths
 }
 
 // RequestRetry prepares an errored workspace for another setup
@@ -3994,7 +4076,7 @@ func (m *Manager) markRetryStarted(
 // cleanupWorkspaceArtifactsForDelete takes the removedRefs read before the
 // delete stopped anything. A nil before forces the removal.
 func (m *Manager) cleanupWorkspaceArtifactsForDelete(
-	ctx context.Context, ws *Workspace, before map[string]string, keepCommits bool,
+	ctx context.Context, ws *Workspace, before map[string]string, keepCommits, checkLocalCommits bool,
 ) error {
 	if err := m.cleanupTmuxSession(ctx, ws); err != nil {
 		return err
@@ -4042,13 +4124,13 @@ func (m *Manager) cleanupWorkspaceArtifactsForDelete(
 				branches = nil
 			}
 		}
-		return m.cleanupWorkspaceArtifactsForDeleteLocked(ctx, scope, gitDir, ws, before, branches)
+		return m.cleanupWorkspaceArtifactsForDeleteLocked(ctx, scope, gitDir, ws, before, branches, checkLocalCommits)
 	})
 }
 
 func (m *Manager) cleanupWorkspaceArtifactsForDeleteLocked(
 	ctx context.Context, scope *worktree.Scope, gitDir string, ws *Workspace, before map[string]string,
-	branches []managed.BranchRemoval,
+	branches []managed.BranchRemoval, checkLocalCommits bool,
 ) error {
 	state, err := scope.InspectRegistration(ctx, ws.WorktreePath)
 	if err != nil {
@@ -4061,42 +4143,107 @@ func (m *Manager) cleanupWorkspaceArtifactsForDeleteLocked(
 		// Removal keeps a branch that moved after the delete started.
 		branches[i].ExpectedOID = before["refs/heads/"+branches[i].Name]
 	}
-	if state.Live {
-		if before != nil {
-			files := m.unforcedDeleteBlockers(ctx, ws)
-			after, err := m.removedRefs(ctx, ws, gitDir)
-			if err != nil && len(files) == 0 {
-				files = append(files, fmt.Sprintf("(ref check failed: %v)", err))
-			}
-			for _, ref := range slices.Sorted(maps.Keys(after)) {
-				// A renamed or deleted branch puts nothing at risk by itself.
-				vanished := after[ref] == "" && ref != "HEAD"
-				if after[ref] != before[ref] && !vanished {
-					files = append(files, fmt.Sprintf("(%s moved to %.7s while sessions were stopping; deleting may lose new commits)", ref, after[ref]))
-					break
-				}
-			}
-			if len(files) > 0 {
-				return &dirtyWorktreeError{files: files}
+	var inspectedNested []string
+	if state.Live && before != nil {
+		var files []string
+		files, inspectedNested = m.unforcedDeleteBlockers(ctx, ws)
+		after, err := m.removedRefs(ctx, ws, gitDir)
+		if err != nil && len(files) == 0 {
+			files = append(files, fmt.Sprintf("(ref check failed: %v)", err))
+		}
+		for _, ref := range slices.Sorted(maps.Keys(after)) {
+			// A renamed or deleted branch puts nothing at risk by itself.
+			vanished := after[ref] == "" && ref != "HEAD"
+			if after[ref] != before[ref] && !vanished {
+				files = append(files, fmt.Sprintf("(%s moved to %.7s while sessions were stopping; deleting may lose new commits)", ref, after[ref]))
+				break
 			}
 		}
-		// The checks above, or the user who forced the delete, accepted losing these.
-		nested, err := nestedWorktrees(ctx, ws.WorktreePath, ws.WorktreePath)
+		if len(files) > 0 {
+			return &dirtyWorktreeError{files: files}
+		}
+	}
+	if !state.Live && before != nil {
+		moved, err := m.vanishedCheckoutMovedRef(ctx, gitDir, ws, before)
 		if err != nil {
-			return err
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return &dirtyWorktreeError{files: []string{fmt.Sprintf("(ref check failed: %v)", err)}}
 		}
-		inside := make([]string, len(nested))
-		for i, wt := range nested {
-			inside[i] = wt.Path
+		if moved != "" {
+			return &dirtyWorktreeError{files: []string{moved}}
+		}
+	}
+	if checkLocalCommits {
+		count, err := m.workspaceLocalOnlyCommitCount(ctx, gitDir, ws)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return &dirtyWorktreeError{files: []string{fmt.Sprintf("(commit check failed: %v)", err)}}
+		}
+		if count > 0 {
+			return &LocalOnlyCommitsError{Count: count}
+		}
+	}
+	if m.beforeLockedWorktreeRemove != nil {
+		m.beforeLockedWorktreeRemove()
+	}
+	if state.Live {
+		// Unforced deletes authorize only the exact nested worktrees inspected
+		// above so any worktree created afterwards makes kwt refuse removal.
+		inside := inspectedNested
+		if before == nil {
+			nested, err := nestedWorktrees(ctx, ws.WorktreePath, ws.WorktreePath)
+			if err != nil {
+				return err
+			}
+			inside = make([]string, len(nested))
+			for i, wt := range nested {
+				inside[i] = wt.Path
+			}
+		}
+		var conditions *worktree.RemovalConditions
+		if len(branches) > 0 || before != nil {
+			conditions = &worktree.RemovalConditions{}
+			if len(branches) > 0 {
+				// Require the checkout to still hold the branch we are authorizing
+				// for deletion, so renaming it and reusing its name at the same
+				// commit cannot delete the unrelated branch.
+				conditions.Branch = branches[0].Name
+			}
+			if before != nil {
+				conditions.RequireClean = true
+				conditions.Head = before["HEAD"]
+			}
 		}
 		// An unforced Git removal would refuse clean initialized submodules.
 		result, err := scope.Remove(ctx, worktree.RemovalRequest{
 			Path: ws.WorktreePath, Force: true, Authority: worktree.ExactRegisteredPath,
-			Branches: branches, Nested: inside,
+			Branches: branches, Nested: inside, Conditions: conditions,
 		})
-		if condition, ok := errors.AsType[*worktree.ConditionError](err); ok && condition.Reason == worktree.ReasonLocked {
-			unlock := shellquote.Join("git", "worktree", "unlock", ws.WorktreePath)
-			return fmt.Errorf("git has locked the worktree at %s; run `%s` and delete again: %w", ws.WorktreePath, unlock, err)
+		if condition, ok := errors.AsType[*worktree.ConditionError](err); ok &&
+			condition.Reason == worktree.ReasonBranchChanged && before == nil {
+			// On a forced delete whose checked-out branch changed at the last
+			// moment, keep the unrelated branch and still remove the checkout.
+			result, err = scope.Remove(ctx, worktree.RemovalRequest{
+				Path: ws.WorktreePath, Force: true, Authority: worktree.ExactRegisteredPath,
+				Nested: inside,
+			})
+		}
+		if condition, ok := errors.AsType[*worktree.ConditionError](err); ok {
+			if condition.Reason == worktree.ReasonLocked {
+				unlock := shellquote.Join("git", "worktree", "unlock", ws.WorktreePath)
+				return fmt.Errorf("git has locked the worktree at %s; run `%s` and delete again: %w", ws.WorktreePath, unlock, err)
+			}
+			if before != nil && (condition.Reason == worktree.ReasonNestedWorktree ||
+				condition.Reason == worktree.ReasonBranchChanged ||
+				condition.Reason == worktree.ReasonDirty ||
+				condition.Reason == worktree.ReasonHeadChanged ||
+				condition.Reason == worktree.ReasonHiddenChanges) {
+				return &dirtyWorktreeError{files: []string{fmt.Sprintf("(%v)", condition)}}
+			}
 		}
 		if err != nil && (!result.CheckoutRemoved || !result.RegistrationRemoved) {
 			return err
@@ -4105,6 +4252,17 @@ func (m *Manager) cleanupWorkspaceArtifactsForDeleteLocked(
 			slog.Warn("workspace branch cleanup failed", "workspace_id", ws.ID, "err", err)
 		}
 		return nil
+	}
+	if len(branches) > 0 {
+		currentBranches, err := checkedOutRemovalBranches(ctx, gitDir, ws)
+		if err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(currentBranches, func(b managed.BranchRemoval) bool {
+			return b.Name == branches[0].Name
+		}) {
+			branches = nil
+		}
 	}
 	if _, err := scope.PruneRegistration(ctx, ws.WorktreePath); err != nil {
 		return err

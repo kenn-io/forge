@@ -351,7 +351,10 @@ describe("PR timeline filters", () => {
 
   it("keeps detail timestamps right aligned with comment actions immediately before them", async () => {
     await mountTimeline("/pulls/github/acme/widgets/1");
-    await vi.waitFor(() => expect(document.querySelector(".pull-detail .kit-comment-card")).not.toBeNull(), WAIT);
+    await vi.waitFor(() => {
+      expect(detailText(".kit-timeline")).toContain("Automated review summary");
+      expect(detailText(".kit-timeline")).toContain("abc1111");
+    }, WAIT);
 
     const commentCard = inDetail(".kit-comment-card").find((card) =>
       (card.textContent ?? "").includes("Automated review summary"),

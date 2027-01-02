@@ -176,6 +176,41 @@ type repoReleaseJSON struct {
 	PublishedAt     string `json:"published_at,omitempty"`
 }
 
+func marshalRepoReleases(history []RepoRelease) ([]byte, error) {
+	releases := make([]repoReleaseJSON, 0, len(history))
+	for _, release := range history {
+		item := repoReleaseJSON{
+			TagName:         release.TagName,
+			Name:            release.Name,
+			URL:             release.URL,
+			TargetCommitish: release.TargetCommitish,
+			Prerelease:      release.Prerelease,
+		}
+		if release.PublishedAt != nil {
+			item.PublishedAt = release.PublishedAt.UTC().Format(time.RFC3339)
+		}
+		releases = append(releases, item)
+	}
+	return json.Marshal(releases)
+}
+
+// SeedRepoRelease leaves any overview saved during the batch request intact.
+func (d *DB) SeedRepoRelease(ctx context.Context, repoID int64, release RepoRelease) error {
+	releases, err := marshalRepoReleases([]RepoRelease{release})
+	if err != nil {
+		return fmt.Errorf("marshal repo overview releases: %w", err)
+	}
+	_, err = d.execContext(ctx, `
+		INSERT INTO forge_repo_overviews
+		    (repo_id, latest_release_tag, latest_release_name, latest_release_url,
+		     latest_release_target, latest_release_prerelease, latest_release_published_at, releases_json)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(repo_id) DO NOTHING`,
+		repoID, release.TagName, release.Name, release.URL,
+		release.TargetCommitish, release.Prerelease, nullableTime(release.PublishedAt), string(releases))
+	return err
+}
+
 func (d *DB) UpsertRepoOverview(
 	ctx context.Context,
 	repoID int64,
@@ -193,21 +228,7 @@ func (d *DB) UpsertRepoOverview(
 	if err != nil {
 		return fmt.Errorf("marshal repo overview timeline: %w", err)
 	}
-	releases := make([]repoReleaseJSON, 0, len(overview.Releases))
-	for _, release := range overview.Releases {
-		item := repoReleaseJSON{
-			TagName:         release.TagName,
-			Name:            release.Name,
-			URL:             release.URL,
-			TargetCommitish: release.TargetCommitish,
-			Prerelease:      release.Prerelease,
-		}
-		if release.PublishedAt != nil {
-			item.PublishedAt = release.PublishedAt.UTC().Format(time.RFC3339)
-		}
-		releases = append(releases, item)
-	}
-	releasesJSON, err := json.Marshal(releases)
+	releasesJSON, err := marshalRepoReleases(overview.Releases)
 	if err != nil {
 		return fmt.Errorf("marshal repo overview releases: %w", err)
 	}

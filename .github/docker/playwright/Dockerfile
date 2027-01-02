@@ -7,7 +7,7 @@ FROM ${BUN_IMAGE} AS bun
 FROM node:26.13.0-bookworm-slim AS node
 FROM ${PLAYWRIGHT_BASE_IMAGE}
 
-LABEL org.opencontainers.image.source="https://github.com/kenn-io/middleman"
+LABEL org.opencontainers.image.source="https://github.com/kenn-io/forge"
 
 ENV DEBIAN_FRONTEND=noninteractive
 

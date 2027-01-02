@@ -184,6 +184,9 @@ type MergeRequestDetailResponse struct {
 	// Checks is the merge request's CI checks decoded from its cached
 	// ci_checks_json. Omitted when the merge request has no cached checks.
 	Checks []db.CICheck `json:"checks,omitempty"`
+	// DisallowedMergeMethods lists merge methods ("merge", "squash", "rebase")
+	// forbidden by rules on the pull request's base branch, when known.
+	DisallowedMergeMethods []string `json:"disallowed_merge_methods,omitempty"`
 }
 
 type (

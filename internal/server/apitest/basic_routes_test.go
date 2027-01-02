@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/forge/internal/apiclient/generated"
@@ -744,10 +745,11 @@ func TestAPIGetPullDetailRecordsHotView(t *testing.T) {
 	srv, database := setupTestServer(t)
 	viewedID := seedPR(t, database, "acme", "widget", 1)
 	laterID := seedPR(t, database, "acme", "widget", 2)
+	seedPR(t, database, "acme", "widget", 3)
 	client := setupTestClient(t, srv)
-	getPull := func(number int64) {
+	getPull := func(number int64, editors ...runtime.RequestEditorFn) {
 		t.Helper()
-		resp, err := client.HTTP.GetPullWithResponse(ctx, &generated.GetPullRequestOptions{PathParams: &generated.GetPullPath{Provider: "gh", Owner: "acme", Name: "widget", Number: number}})
+		resp, err := client.HTTP.GetPullWithResponse(ctx, &generated.GetPullRequestOptions{PathParams: &generated.GetPullPath{Provider: "gh", Owner: "acme", Name: "widget", Number: number}}, editors...)
 		require.NoError(err)
 		require.Equal(http.StatusOK, resp.StatusCode)
 	}
@@ -778,8 +780,12 @@ func TestAPIGetPullDetailRecordsHotView(t *testing.T) {
 	closedAt := time.Now().UTC()
 	require.NoError(database.UpdateMRState(ctx, repo.ID, 1, string(db.MergeRequestStateClosed), nil, &closedAt))
 	getPull(1)
+	getPull(3, func(_ context.Context, req *http.Request) error {
+		req.Header.Set("Cache-Control", "only-if-cached")
+		return nil
+	})
 	getPull(2)
-	hotIDsEventually([]int64{laterID}, "reading a terminal PR must not restore hot membership")
+	hotIDsEventually([]int64{laterID}, "a terminal PR or a search preview must not join the hot set")
 }
 
 func TestAPIGetPullDetailIncludesDiffSummaryRevisionFields(t *testing.T) {

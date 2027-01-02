@@ -126,6 +126,7 @@ type RepositoryDTO struct {
 	AllowSquash          bool
 	AllowMerge           bool
 	AllowRebase          bool
+	AllowRebaseMerge     bool
 	CanPush              *bool
 	CanAdmin             *bool
 	IssuesEnabled        *bool

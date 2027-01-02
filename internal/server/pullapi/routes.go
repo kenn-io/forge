@@ -638,11 +638,12 @@ func (s *Handler) getPull(ctx context.Context, input *repoNumberInput) (*getPull
 	item := ItemIdentity{
 		Provider: input.Provider, PlatformHost: input.PlatformHost,
 		Owner: input.Owner, Name: input.Name, Number: input.Number,
+		// Another server, or the app previewing a search result, is not a view.
+		CacheOnly: input.CacheControl == "only-if-cached",
 	}
 	var body MergeRequestDetailResponse
 	var err error
 	if _, federationRequest := federationauth.PrincipalFromContext(ctx); federationRequest {
-		item.CacheOnly = input.CacheControl == "only-if-cached"
 		body, err = s.GetProviderService(ctx, item)
 	} else {
 		body, err = s.GetService(ctx, item)
@@ -769,6 +770,14 @@ func (s *Handler) buildPullDetailResponse(
 			Branch:      queueTarget.BaseBranch,
 			MergeMethod: queueTarget.MergeMethod,
 		}
+	}
+	_, rulesBranch := mergeQueueOwner(mr.Number, mr.BaseBranch, stack, members)
+	if rulesBranch != "" {
+		branchRules, err := s.db.GetBranchMergeRules(ctx, repo.ID, rulesBranch)
+		if err != nil {
+			return MergeRequestDetailResponse{}, httpapi.Internal("load branch merge rules failed")
+		}
+		resp.DisallowedMergeMethods = branchRules.DisallowedMethods()
 	}
 	responseMR := *mr
 	if platform.IsBitbucketCloud(repo.Platform, repo.PlatformHost) {
@@ -1599,6 +1608,13 @@ func (s *Handler) approvePR(ctx context.Context, input *approvePRInput) (*action
 	}
 
 	expectedHeadSHA := approvalReviewHeadSHA(mr, input.Body.ExpectedHeadSHA)
+	if strings.TrimSpace(expectedHeadSHA) == "" {
+		return nil, httpapi.Conflict(
+			httpapi.CodeConflict,
+			"merge request head commit has not been synced; refresh and re-review it once the head commit is available",
+			map[string]any{"reason": "head_unknown"},
+		)
+	}
 
 	platformEvent, err := mutator.ApproveMergeRequest(
 		ctx, platformRepoRefFromDB(repo.Repo), input.Number, input.Body.Body,
@@ -1692,17 +1708,17 @@ func (s *Handler) requestChangesPR(ctx context.Context, input *requestChangesPRI
 }
 
 // approvalReviewHeadSHA resolves the provider commit to attach a direct
-// review to. Direct /approve and /request-changes are provider-head
-// mutations sharing this resolution on purpose: both come from the same
-// review form, and a change request must not be pinned more strictly (or
-// more loosely) than an approval. Clients should send the head captured
-// when the review UI opened, normally platform_head_sha. Omitting the pin
-// is a compatibility path for older clients; in that case kenn-forge binds
-// the review to the best stored provider head rather than rejecting the
-// request. Stale supplied pins are delegated to provider head-binding where
-// available and mapped through the normal stale_state path. Merge and
-// draft-review publish use reviewedHeadSHA instead because those paths
-// require a verified diff snapshot.
+// review to. Direct /approve and /request-changes share this resolution;
+// /approve additionally rejects an empty resolved head so an unverified
+// pull request (for example from an unreadable fork) cannot be approved.
+// Clients should send the head captured when the review UI opened, normally
+// platform_head_sha. Omitting the pin is a compatibility path for older
+// clients; in that case kenn-forge binds the review to the best stored
+// provider head rather than rejecting the request. Stale supplied pins are
+// delegated to provider head-binding where available and mapped through the
+// normal stale_state path. Merge and draft-review publish use
+// reviewedHeadSHA instead because those paths require a verified diff
+// snapshot.
 func approvalReviewHeadSHA(mr *db.MergeRequest, clientSHA string) string {
 	if sha := strings.TrimSpace(clientSHA); sha != "" {
 		return sha
@@ -2061,6 +2077,29 @@ func (s *Handler) mergePRWithBodyAdmitted(
 		}
 	}
 	if err != nil {
+		if errors.Is(err, platform.ErrStaleState) {
+			slog.Warn("provider merge rejected stale head",
+				"owner", owner, "repo", name,
+				"number", number, "method", body.Method,
+				"err", err)
+			// Resync on stale heads so the user can re-review current state,
+			// whether the mismatch came from a provider HTTP conflict or a
+			// preflight head check.
+			s.runBackground(func(bgCtx context.Context) {
+				if syncErr := s.syncer.SyncMROnProvider(
+					bgCtx,
+					repoProviderKind(repo.Repo), repoProviderHost(repo.Repo),
+					repo.Owner, repo.Name, number,
+				); syncErr != nil {
+					slog.Warn("background sync after merge failure", "err", syncErr)
+				}
+			})
+			return mergePRBody{}, httpapi.ProviderActionProblem(
+				err,
+				string(repoProviderKind(repo.Repo)), repoProviderHost(repo.Repo),
+				"the merge",
+			)
+		}
 		if status, message, ok := mergeHTTPErrorStatus(err); ok {
 			provider := string(repoProviderKind(repo.Repo))
 			var problem huma.StatusError
@@ -2072,14 +2111,12 @@ func (s *Handler) mergePRWithBodyAdmitted(
 				"err", err)
 
 			if status == http.StatusMethodNotAllowed || status == http.StatusConflict {
-				stale := errors.Is(err, platform.ErrStaleState)
-				// Resync on stale heads (the user must re-review current
-				// state) and on providers without hard head binding (the
-				// refresh only improves the local mergeable view). For
-				// head-binding providers a generic-conflict resync would
-				// persist a newer head and let a retry from the same stale
-				// UI mutate a commit nobody reviewed.
-				if stale || !s.capabilitiesForRepo(repo.Repo).MutationHeadBinding {
+				// Resync on providers without hard head binding (the refresh
+				// only improves the local mergeable view). For head-binding
+				// providers a generic-conflict resync would persist a newer
+				// head and let a retry from the same stale UI mutate a commit
+				// nobody reviewed.
+				if !s.capabilitiesForRepo(repo.Repo).MutationHeadBinding {
 					s.runBackground(func(bgCtx context.Context) {
 						if syncErr := s.syncer.SyncMROnProvider(
 							bgCtx,
@@ -2089,9 +2126,6 @@ func (s *Handler) mergePRWithBodyAdmitted(
 							slog.Warn("background sync after merge failure", "err", syncErr)
 						}
 					})
-				}
-				if stale {
-					return mergePRBody{}, httpapi.ProviderActionProblem(err, provider, repoProviderHost(repo.Repo), "the merge")
 				}
 				problem = httpapi.Conflict(httpapi.CodeConflict, message, map[string]any{"reason": "conflict"})
 			} else if status >= 400 && status < 500 {
@@ -2244,6 +2278,13 @@ func (s *Handler) preflightMergePR(
 	expectedHeadSHA, err := s.reviewedHeadSHA(repo, mr)
 	if err != nil {
 		return "", err
+	}
+	if strings.TrimSpace(expectedHeadSHA) == "" {
+		return "", httpapi.Conflict(
+			httpapi.CodeConflict,
+			"merge request head commit has not been synced; refresh and re-review it once the head commit is available",
+			map[string]any{"reason": "head_unknown"},
+		)
 	}
 	// Head-binding providers require the client to pin the head it
 	// rendered: an omitted pin would silently bind to whatever the cache

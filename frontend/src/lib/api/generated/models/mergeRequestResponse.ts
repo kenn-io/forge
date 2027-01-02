@@ -84,6 +84,7 @@ export interface MergeRequestResponse {
   roborev_verdict?: MergeRequestResponseRoborevVerdict;
   /** Similarity to q when semantic is set; compare only within one response. */
   search_score?: number;
+  squash_on_merge?: boolean;
   stack?: StackPlacementResponse;
   workflow_approval?: WorkflowApprovalResponse;
   workspace?: WorkspaceRef;

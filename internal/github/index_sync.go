@@ -817,11 +817,7 @@ func (s *Syncer) indexUpsertMergeRequest(
 	// cycle would add unbounded git work to large repos. Non-fatal
 	// like the bulk GitHub path: a missed snapshot only delays
 	// head-bound actions until the next successful sync.
-	snapshotCurrent := existing != nil &&
-		existing.DiffHeadSHA == normalized.PlatformHeadSHA &&
-		existing.DiffBaseSHA == normalized.PlatformBaseSHA &&
-		existing.MergeBaseSHA != ""
-	if s.clones != nil && cloneFetchOK && !snapshotCurrent {
+	if s.clones != nil && cloneFetchOK && !s.diffSnapshotCurrent(ctx, repo, existing, normalized) {
 		if err := s.syncProviderMRDiff(
 			ctx, repo, repoID, mrID, revision, mr.Number,
 			normalized, false,

@@ -92,11 +92,11 @@ func (c *Client) writeIssueComment(ctx context.Context, ref platform.RepoRef, nu
 		value, err = api.Repositories.Issues.UpdateComment(opts)
 	case http.MethodDelete:
 		_, err = api.Repositories.Issues.DeleteComment(opts)
-		return platform.IssueEvent{}, classify(err)
+		return platform.IssueEvent{}, c.issueError(classify(err))
 	}
 	row, err := decode[comment](value, err)
 	if err != nil {
-		return platform.IssueEvent{}, err
+		return platform.IssueEvent{}, c.issueError(err)
 	}
 	return row.issueEvent(ref, number), nil
 }
@@ -126,7 +126,7 @@ func (c *Client) CreateIssue(ctx context.Context, ref platform.RepoRef, title, b
 	}
 	row, err := decode[issue](api.Repositories.Issues.Create(opts))
 	if err != nil {
-		return platform.Issue{}, err
+		return platform.Issue{}, c.issueError(err)
 	}
 	return row.normalize(ref)
 }

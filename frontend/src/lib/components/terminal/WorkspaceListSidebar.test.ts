@@ -3962,6 +3962,43 @@ describe("WorkspaceListSidebar", () => {
     );
   });
 
+  it("sends discard_commits only to workspaces included in checked_ids during bulk delete", async () => {
+    mockGet.mockImplementation((path: string) =>
+      Promise.resolve(
+        path === "/workspaces/local-only-commits"
+          ? { data: { count: 1, checked_ids: ["ws-new"] } }
+          : { data: { workspaces: sortFixtures() } },
+      ),
+    );
+    mockDelete.mockResolvedValue({ response: { ok: true, status: 204 } });
+    render(WorkspaceListSidebar, { props: { selectedId: "ws-new" } });
+    const row = async (title: string) =>
+      (await screen.findByText(title, { selector: ".ws-name" })).closest<HTMLElement>(".ws-row")!;
+
+    await fireEvent.click(await row("Oldest without activity"), { shiftKey: true });
+    await fireEvent.contextMenu(await row("Oldest without activity"));
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Delete 2 workspaces..." }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete 2 workspaces?" });
+    await waitFor(() => expect(dialog.textContent).toContain("1 commit exists only in these workspaces."));
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Delete 2 workspaces" }));
+    const secondDialog = await screen.findByRole("dialog", { name: "Delete 1 commit?" });
+    await fireEvent.click(within(secondDialog).getByRole("button", { name: "Delete workspaces and commits" }));
+
+    await waitFor(() => expect(mockDelete).toHaveBeenCalledTimes(2));
+    expect(mockDelete).toHaveBeenCalledWith(
+      "/workspaces/{id}",
+      expect.objectContaining({
+        params: { path: { id: "ws-new" }, query: { discard_commits: true } },
+      }),
+    );
+    expect(mockDelete).toHaveBeenCalledWith(
+      "/workspaces/{id}",
+      expect.objectContaining({
+        params: { path: { id: "ws-old" } },
+      }),
+    );
+  });
+
   it("says remote workspaces were not checked when bulk-deleting them with local ones", async () => {
     const local = workspaceFixture({
       id: "ws-local",
@@ -4002,6 +4039,24 @@ describe("WorkspaceListSidebar", () => {
     const dialog = await screen.findByRole("dialog", { name: "Delete 2 workspaces?" });
 
     await waitFor(() => expect(dialog.textContent).toContain("remote workspaces were not checked"));
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Delete 2 workspaces" }));
+    const secondDialog = await screen.findByRole("dialog", { name: "Delete 1 commit?" });
+    mockDelete.mockResolvedValue({ response: { ok: true, status: 204 } });
+    await fireEvent.click(within(secondDialog).getByRole("button", { name: "Delete workspaces and commits" }));
+
+    await waitFor(() => expect(mockDelete).toHaveBeenCalledTimes(2));
+    expect(mockDelete).toHaveBeenCalledWith(
+      "/workspaces/{id}",
+      expect.objectContaining({
+        params: { path: { id: "ws-local" }, query: { discard_commits: true } },
+      }),
+    );
+    expect(mockDelete).toHaveBeenCalledWith(
+      "/fleet/hosts/{host_key}/workspaces/{id}",
+      expect.objectContaining({
+        params: { path: { host_key: "peer-a", id: "ws-remote" } },
+      }),
+    );
   });
 
   it("closes the bulk delete dialog while rows keep deleting in the background", async () => {

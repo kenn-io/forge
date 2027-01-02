@@ -1323,7 +1323,7 @@ func (d *DB) ListRepos(ctx context.Context) ([]Repo, error) {
 		        web_url, clone_url, default_branch, is_private,
 		        last_sync_started_at, last_sync_completed_at,
 		        last_sync_error, allow_squash_merge, allow_merge_commit,
-		        allow_rebase_merge, viewer_can_merge,
+		        allow_rebase_merge, fast_forward_merge, viewer_can_merge,
 		        label_catalog_synced_at, label_catalog_checked_at,
 		        label_catalog_sync_error,
 		        created_at
@@ -1348,7 +1348,7 @@ func (d *DB) ListRepos(ctx context.Context) ([]Repo, error) {
 			&r.LastSyncStartedAt, &r.LastSyncCompletedAt,
 			&r.LastSyncError,
 			&r.AllowSquashMerge, &r.AllowMergeCommit, &r.AllowRebaseMerge,
-			&r.ViewerCanMerge,
+			&r.FastForwardMerge, &r.ViewerCanMerge,
 			&r.LabelCatalogSyncedAt, &r.LabelCatalogCheckedAt,
 			&r.LabelCatalogSyncError,
 			&r.CreatedAt,
@@ -1432,6 +1432,59 @@ func (d *DB) EmptyUnreadRepos(ctx context.Context) (map[int64]bool, error) {
 		empty[id] = true
 	}
 	return empty, rows.Err()
+}
+
+type RepoCheck struct {
+	ID                   int64
+	Issues, PullRequests int
+	LatestRelease        *string
+}
+
+func (d *DB) DueRepoChecks(ctx context.Context, ids []int64, before time.Time, limit int) ([]RepoCheck, error) {
+	payload, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := d.roQueryContext(ctx, `SELECT r.id,
+        (SELECT count(*) FROM forge_issues i WHERE i.repo_id = r.id AND i.state = 'open'
+          AND NOT EXISTS (SELECT 1 FROM forge_archive_items ai
+            WHERE ai.repo_id = r.id AND ai.item_type = 'issue'
+              AND ai.item_number = i.number AND ai.lifecycle_state = 'removed_upstream')),
+        (SELECT count(*) FROM forge_merge_requests mr WHERE mr.repo_id = r.id AND mr.state = 'open'
+          AND NOT EXISTS (SELECT 1 FROM forge_archive_items ai
+            WHERE ai.repo_id = r.id AND ai.item_type = 'merge_request'
+              AND ai.item_number = mr.number AND ai.lifecycle_state = 'removed_upstream')),
+        CASE WHEN o.repo_id IS NULL THEN NULL WHEN o.latest_release_published_at IS NOT NULL AND NOT o.latest_release_prerelease THEN o.latest_release_tag ELSE '' END
+        FROM forge_repos r LEFT JOIN forge_repo_overviews o ON o.repo_id = r.id
+        WHERE r.id IN (SELECT value FROM json_each(?)) AND (issues_full_read_at IS NULL OR issues_full_read_at <= ?)
+        ORDER BY issues_full_read_at, r.id LIMIT ?`, string(payload), canonicalUTCTime(before), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []RepoCheck
+	for rows.Next() {
+		var row RepoCheck
+		if err := rows.Scan(&row.ID, &row.Issues, &row.PullRequests, &row.LatestRelease); err != nil {
+			return nil, err
+		}
+		result = append(result, row)
+	}
+	return result, rows.Err()
+}
+
+// MarkReposChecked also records an unfinished read when a difference needs reconciliation.
+func (d *DB) MarkReposChecked(ctx context.Context, ids []int64, at time.Time, owed *time.Time) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	payload, err := json.Marshal(ids)
+	if err != nil {
+		return err
+	}
+	_, err = d.execContext(ctx, `UPDATE forge_repos SET issues_full_read_at = ?, last_sync_started_at = coalesce(?, last_sync_started_at)
+        WHERE id IN (SELECT value FROM json_each(?))`, canonicalUTCTime(at), owed, string(payload))
+	return err
 }
 
 // MarkReposCurrent advances successful reads confirmed by an organization query.
@@ -1550,7 +1603,7 @@ func (d *DB) getRepoByID(ctx context.Context, id int64, activeOnly bool) (*Repo,
 		        web_url, clone_url, default_branch, is_private,
 		        last_sync_started_at, last_sync_completed_at,
 		        last_sync_error, allow_squash_merge, allow_merge_commit,
-		        allow_rebase_merge, viewer_can_merge,
+		        allow_rebase_merge, fast_forward_merge, viewer_can_merge,
 		        label_catalog_synced_at, label_catalog_checked_at,
 		        label_catalog_sync_error,
 		        created_at
@@ -1567,7 +1620,7 @@ func (d *DB) getRepoByID(ctx context.Context, id int64, activeOnly bool) (*Repo,
 		&r.LastSyncStartedAt, &r.LastSyncCompletedAt,
 		&r.LastSyncError,
 		&r.AllowSquashMerge, &r.AllowMergeCommit, &r.AllowRebaseMerge,
-		&r.ViewerCanMerge,
+		&r.FastForwardMerge, &r.ViewerCanMerge,
 		&r.LabelCatalogSyncedAt, &r.LabelCatalogCheckedAt,
 		&r.LabelCatalogSyncError,
 		&r.CreatedAt,
@@ -1898,9 +1951,9 @@ func upsertMergeRequestSnapshot(
 		     detail_fetched_at, ci_had_pending,
 		     created_at, updated_at,
 		     last_activity_at, merged_at, closed_at, mergeable_state, mergeable_state_observed_at,
-		     assignees_json, reviewers_json, requested_teams_json, auto_merge_enabled, auto_merge_enabled_by, head_repo_identity_stale,
+		     assignees_json, reviewers_json, requested_teams_json, auto_merge_enabled, auto_merge_enabled_by, squash_on_merge, head_repo_identity_stale,
 		     snapshot_revision)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1)
 		ON CONFLICT(repo_id, number) DO UPDATE SET
 		    platform_id          = excluded.platform_id,
 		    platform_external_id = COALESCE(NULLIF(excluded.platform_external_id, ''), forge_merge_requests.platform_external_id),
@@ -1967,6 +2020,7 @@ func upsertMergeRequestSnapshot(
 		                                WHEN excluded.auto_merge_enabled_by != '' THEN excluded.auto_merge_enabled_by
 		                                ELSE forge_merge_requests.auto_merge_enabled_by
 		                            END,
+		    squash_on_merge      = excluded.squash_on_merge,
 		    assignees_json       = CASE WHEN excluded.assignees_json = ''
 		                                THEN forge_merge_requests.assignees_json
 		                                ELSE excluded.assignees_json END,
@@ -1988,7 +2042,7 @@ func upsertMergeRequestSnapshot(
 		mr.DetailFetchedAt, mr.CIHadPending,
 		mr.CreatedAt, mr.UpdatedAt,
 		mr.LastActivityAt, mr.MergedAt, mr.ClosedAt, mr.MergeableState, mr.MergeableStateObservedAt,
-		mr.AssigneesJSON, mr.ReviewersJSON, mr.RequestedTeamsJSON, mr.AutoMergeEnabled, autoMergeEnabledBy,
+		mr.AssigneesJSON, mr.ReviewersJSON, mr.RequestedTeamsJSON, mr.AutoMergeEnabled, autoMergeEnabledBy, mr.SquashOnMerge,
 		mr.HeadRepoCloneURLUnknown,
 		mr.HeadRepoCloneURLUnknown,
 		mr.AdditionsKnown, mr.DeletionsKnown,
@@ -2110,7 +2164,7 @@ func (d *DB) GetMergeRequest(
 		       p.detail_fetched_at, p.ci_had_pending,
 		       p.workflow_approval_checked_at, p.workflow_approval_head_sha,
 		       p.workflow_approval_required, p.workflow_approval_count,
-		       p.merge_rules, p.auto_merge_enabled, p.auto_merge_enabled_by,
+		       p.merge_rules, p.auto_merge_enabled, p.auto_merge_enabled_by, p.squash_on_merge,
 		       p.assignees_json, p.reviewers_json, p.requested_teams_json,
 		       (s.number IS NOT NULL) AS starred
 		FROM forge_merge_requests p
@@ -2144,7 +2198,7 @@ func (d *DB) GetMergeRequest(
 		&mr.DetailFetchedAt, &mr.CIHadPending,
 		&mr.WorkflowApprovalCheckedAt, &mr.WorkflowApprovalHeadSHA,
 		&mr.WorkflowApprovalRequired, &mr.WorkflowApprovalCount,
-		&mr.MergeRules, &mr.AutoMergeEnabled, &mr.AutoMergeEnabledBy,
+		&mr.MergeRules, &mr.AutoMergeEnabled, &mr.AutoMergeEnabledBy, &mr.SquashOnMerge,
 		&mr.AssigneesJSON, &mr.ReviewersJSON, &mr.RequestedTeamsJSON,
 		&mr.Starred,
 	)
@@ -2206,7 +2260,7 @@ func (d *DB) getMergeRequestByRepoIDAndNumber(
 		       p.detail_fetched_at, p.ci_had_pending,
 		       p.workflow_approval_checked_at, p.workflow_approval_head_sha,
 		       p.workflow_approval_required, p.workflow_approval_count,
-		       p.merge_rules, p.auto_merge_enabled, p.auto_merge_enabled_by,
+		       p.merge_rules, p.auto_merge_enabled, p.auto_merge_enabled_by, p.squash_on_merge,
 		       p.assignees_json, p.reviewers_json, p.requested_teams_json,
 		       (s.number IS NOT NULL) AS starred
 		FROM forge_merge_requests p
@@ -2229,7 +2283,7 @@ func (d *DB) getMergeRequestByRepoIDAndNumber(
 		&mr.DetailFetchedAt, &mr.CIHadPending,
 		&mr.WorkflowApprovalCheckedAt, &mr.WorkflowApprovalHeadSHA,
 		&mr.WorkflowApprovalRequired, &mr.WorkflowApprovalCount,
-		&mr.MergeRules, &mr.AutoMergeEnabled, &mr.AutoMergeEnabledBy,
+		&mr.MergeRules, &mr.AutoMergeEnabled, &mr.AutoMergeEnabledBy, &mr.SquashOnMerge,
 		&mr.AssigneesJSON, &mr.ReviewersJSON, &mr.RequestedTeamsJSON,
 		&mr.Starred,
 	)
@@ -2585,7 +2639,7 @@ func (d *DB) listMergeRequests(ctx context.Context, q queryer, opts ListMergeReq
 		       p.detail_fetched_at, p.ci_had_pending,
 		       p.workflow_approval_checked_at, p.workflow_approval_head_sha,
 		       p.workflow_approval_required, p.workflow_approval_count,
-		       p.merge_rules, p.auto_merge_enabled, p.auto_merge_enabled_by,
+		       p.merge_rules, p.auto_merge_enabled, p.auto_merge_enabled_by, p.squash_on_merge,
 		       p.assignees_json, p.reviewers_json, p.requested_teams_json,
 		       (s.number IS NOT NULL) AS starred
 		%s
@@ -2619,7 +2673,7 @@ func (d *DB) listMergeRequests(ctx context.Context, q queryer, opts ListMergeReq
 			&mr.DetailFetchedAt, &mr.CIHadPending,
 			&mr.WorkflowApprovalCheckedAt, &mr.WorkflowApprovalHeadSHA,
 			&mr.WorkflowApprovalRequired, &mr.WorkflowApprovalCount,
-			&mr.MergeRules, &mr.AutoMergeEnabled, &mr.AutoMergeEnabledBy,
+			&mr.MergeRules, &mr.AutoMergeEnabled, &mr.AutoMergeEnabledBy, &mr.SquashOnMerge,
 			&mr.AssigneesJSON, &mr.ReviewersJSON, &mr.RequestedTeamsJSON,
 			&mr.Starred,
 		); err != nil {

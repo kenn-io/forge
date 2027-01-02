@@ -169,6 +169,7 @@ type GraphQLReviewThread struct {
 	StartLine         *int
 	OriginalStartLine *int
 	DiffSide          string
+	StartDiffSide     *string
 	Comments          struct {
 		Nodes    []GraphQLReviewThreadComment
 		PageInfo GraphQLPageInfo

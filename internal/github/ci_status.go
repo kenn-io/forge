@@ -36,13 +36,15 @@ func (s *Syncer) RefreshMRCIStatusOnProvider(
 		if err != nil {
 			return nil, fmt.Errorf("get MR #%d: %w", number, err)
 		}
-		result, err := s.fetchGitHubCIStatus(ctx, repo, number, ciRulesBranch(stored), headSHA)
+		branch := ciRulesBranch(stored)
+		result, err := s.fetchGitHubCIStatus(ctx, repo, number, branch, headSHA)
 		if err != nil {
 			return nil, err
 		}
 		if result.Warning != "" {
 			return []string{result.Warning}, nil
 		}
+		s.persistBranchMergeRules(ctx, repoID, branch, result.BranchMergeRules)
 		if !result.Updated {
 			return nil, nil
 		}
@@ -123,10 +125,12 @@ func (s *Syncer) refreshCIStatus(
 	if err != nil {
 		return fmt.Errorf("get MR #%d: %w", number, err)
 	}
-	result, err := s.fetchGitHubCIStatus(ctx, repo, number, ciRulesBranch(stored), headSHA)
+	branch := ciRulesBranch(stored)
+	result, err := s.fetchGitHubCIStatus(ctx, repo, number, branch, headSHA)
 	if err != nil {
 		return err
 	}
+	s.persistBranchMergeRules(ctx, repoID, branch, result.BranchMergeRules)
 	if !result.Updated {
 		return nil
 	}
@@ -144,10 +148,12 @@ func (s *Syncer) refreshCIStatusSnapshot(
 	expectedRevision int64,
 	mr *db.MergeRequest,
 ) (bool, error) {
-	result, err := s.fetchGitHubCIStatus(ctx, repo, mr.Number, ciRulesBranch(mr), mr.PlatformHeadSHA)
+	branch := ciRulesBranch(mr)
+	result, err := s.fetchGitHubCIStatus(ctx, repo, mr.Number, branch, mr.PlatformHeadSHA)
 	if err != nil {
 		return false, err
 	}
+	s.persistBranchMergeRules(ctx, mr.RepoID, branch, result.BranchMergeRules)
 	settle := s.applyCI(result.read())
 	if !result.Updated {
 		if !cistate.RulesUnread(mr) {
@@ -202,6 +208,24 @@ type ciStatusFetchResult struct {
 	Refused bool
 	// RequestedAt is when the check-runs request was sent.
 	RequestedAt time.Time
+	// BranchMergeRules is set when GitHub branch rulesets were readable for
+	// the PR's base branch, replacing previously stored rules for that branch.
+	BranchMergeRules *db.BranchMergeRules
+}
+
+func (s *Syncer) persistBranchMergeRules(
+	ctx context.Context, repoID int64, branch string, rules *db.BranchMergeRules,
+) {
+	if rules == nil || branch == "" {
+		return
+	}
+	if err := s.db.UpsertBranchMergeRules(ctx, repoID, branch, *rules); err != nil {
+		slog.Warn("persist branch merge rules failed",
+			"repo_id", repoID,
+			"branch", branch,
+			"err", err,
+		)
+	}
 }
 
 func (r ciStatusFetchResult) read() cistate.Read {
@@ -255,6 +279,7 @@ func (s *Syncer) fetchGitHubCIStatus(
 	}
 
 	var required platformgithub.RequiredChecks
+	var branchMergeRules *db.BranchMergeRules
 	if baseBranch != "" {
 		required, err = client.GetRequiredChecks(ctx, repo.Owner, repo.Name, baseBranch)
 		if err != nil {
@@ -265,14 +290,25 @@ func (s *Syncer) fetchGitHubCIStatus(
 			)
 			return ciStatusFetchResult{Warning: ciRefreshWarning}, nil
 		}
+		if required.RulesetsComplete {
+			branchMergeRules = &db.BranchMergeRules{
+				ForbidMergeCommit: required.ForbidMergeCommit,
+				ForbidSquashMerge: required.ForbidSquashMerge,
+				ForbidRebaseMerge: required.ForbidRebaseMerge,
+			}
+		}
 	}
 
 	workflowRuns, err := client.ListAllWorkflowRunsForHeadSHA(ctx, repo.Owner, repo.Name, headSHA)
 	switch {
+	case err == nil:
+		if fetcher := s.fetcherForContext(ctx, repo); fetcher != nil {
+			fetcher.ClearWorkflowRunsRefused(repo.Owner, repo.Name)
+		}
 	case platformgithub.IsAccessRefusal(err):
 		// A refused list says nothing about which required workflows ran.
 		required.WorkflowPaths = nil
-	case err != nil:
+	default:
 		s.observeSync(ctx, repo, telemetry.SyncSourceChecks, err)
 		logSyncFailure(ctx, slog.LevelWarn, "list workflow runs for CI failed", err,
 			"repo", repo.Owner+"/"+repo.Name,
@@ -296,10 +332,11 @@ func (s *Syncer) fetchGitHubCIStatus(
 		checksJSON = string(encoded)
 	}
 	return ciStatusFetchResult{
-		Status:      platformgithub.DeriveOverallCIStatus(checks, combined),
-		ChecksJSON:  checksJSON,
-		Updated:     true,
-		RequestedAt: requestedAt,
+		Status:           platformgithub.DeriveOverallCIStatus(checks, combined),
+		ChecksJSON:       checksJSON,
+		Updated:          true,
+		RequestedAt:      requestedAt,
+		BranchMergeRules: branchMergeRules,
 	}, nil
 }
 

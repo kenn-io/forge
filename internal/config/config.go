@@ -1595,7 +1595,7 @@ func homeDir() string {
 
 func defaultConfigContents() string {
 	const defaultConfig = `# kenn-forge configuration
-# See https://github.com/wesm/kenn-forge for documentation.
+# See https://github.com/kenn-io/forge for documentation.
 
 sync_interval = "5m"
 github_token_env = "KENN_FORGE_GITHUB_TOKEN"

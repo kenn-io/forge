@@ -3,7 +3,6 @@ package pullapi
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -35,7 +34,6 @@ type deferredMergeProviderBase struct {
 	ref           platform.RepoRef
 	mergeRequests []platform.MergeRequest
 	ciChecks      map[string][]platform.CICheck
-	ciErr         error
 }
 
 func (p *deferredMergeProviderBase) Platform() platform.Kind {
@@ -115,9 +113,6 @@ func (p *deferredMergeProviderBase) ListCIChecks(
 ) ([]platform.CICheck, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.ciErr != nil {
-		return nil, p.ciErr
-	}
 	return slices.Clone(p.ciChecks[sha]), nil
 }
 
@@ -1138,14 +1133,14 @@ func TestDeferMergeEndpointBroadcastsFailureWhenCIRefreshWarns(t *testing.T) {
 		Key:           platform.RepositoryIDKey(4242),
 		DefaultBranch: "main",
 	}
-	provider := &deferredMergeTestProvider{
-		ref:     ref,
-		ciErr:   errors.New("gitlab pipeline API unavailable"),
-		mergeCh: make(chan deferredMergeTestMergeCall, 1),
+	provider := &retryMergeProvider{
+		deferredMergeTestProvider: &deferredMergeTestProvider{ref: ref, mergeCh: make(chan deferredMergeTestMergeCall, 1)},
+		failCI:                    map[int]bool{1: true, 2: true, 3: true, 4: true, 5: true},
 	}
 	srv, _, _, client := newDeferredMergeRouteServer(t, provider, ref, now, []db.CICheck{{
 		App: "GitLab", Name: "pipeline", Status: "in_progress",
 	}})
+	srv.handler.deferredMergePollInterval = time.Millisecond
 	events, _ := srv.Hub().Subscribe(ctx, false)
 
 	expectedHeadSHA := "head-sha"
@@ -1172,7 +1167,7 @@ func TestDeferMergeEndpointBroadcastsFailureWhenCIRefreshWarns(t *testing.T) {
 	}
 	require.Equal("failed", completed.Status)
 	require.Contains(completed.Error, "could not refresh CI checks")
-	require.Equal("2026-06-15T12:00:00Z", completed.CompletedAt)
+	require.Len(provider.heads, 5)
 	select {
 	case call := <-provider.mergeCh:
 		require.Failf("unexpected merge", "merge call: %+v", call)

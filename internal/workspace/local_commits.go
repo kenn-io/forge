@@ -14,6 +14,19 @@ import (
 	gitworktree "go.kenn.io/kit/git/worktree"
 )
 
+// LocalOnlyCommitsError reports that deleting a workspace would leave commits
+// unreachable, and the caller did not opt in to discarding them.
+type LocalOnlyCommitsError struct {
+	Count int
+}
+
+func (e *LocalOnlyCommitsError) Error() string {
+	if e.Count == 1 {
+		return "workspace has 1 commit that exists nowhere else"
+	}
+	return fmt.Sprintf("workspace has %d commits that exist nowhere else", e.Count)
+}
+
 // LocalOnlyCommits counts the commits that deleting these workspaces would
 // leave unreachable: those held only by the branches and checkouts that delete
 // removes, including checkouts inside the workspaces and the submodule
@@ -23,29 +36,44 @@ import (
 func (m *Manager) LocalOnlyCommits(
 	ctx context.Context, ids []string, skipDirty bool,
 ) (int, error) {
+	count, _, err := m.LocalOnlyCommitsChecked(ctx, ids, skipDirty)
+	return count, err
+}
+
+// LocalOnlyCommitsChecked is LocalOnlyCommits plus the subset of requested
+// workspace IDs that were included in the count (excluding workspaces skipped
+// because they had uncommitted changes).
+func (m *Manager) LocalOnlyCommitsChecked(
+	ctx context.Context, ids []string, skipDirty bool,
+) (int, []string, error) {
 	repositories := map[string][]*Workspace{}
+	checkedIDs := make([]string, 0, len(ids))
 	for _, id := range ids {
 		ws, err := m.db.GetWorkspace(ctx, id)
 		if err != nil {
-			return 0, fmt.Errorf("get workspace: %w", err)
+			return 0, nil, fmt.Errorf("get workspace: %w", err)
 		}
 		// Delete removes no branch for these.
 		if ws == nil || ws.ExternalWorktree || workspaceRequiresExistingDirectory(ws) {
+			if ws != nil {
+				checkedIDs = append(checkedIDs, ws.ID)
+			}
 			continue
 		}
 		if skipDirty {
-			files, failures := m.uncommittedWork(ctx, ws)
+			files, failures, _ := m.uncommittedWork(ctx, ws)
 			if len(files) > 0 {
 				continue
 			}
 			// The check can work again by the time of the delete.
 			if len(failures) > 0 {
-				return 0, fmt.Errorf("check workspace %s for uncommitted changes: %s", ws.ID, failures[0])
+				return 0, nil, fmt.Errorf("check workspace %s for uncommitted changes: %s", ws.ID, failures[0])
 			}
 		}
+		checkedIDs = append(checkedIDs, ws.ID)
 		repository, ok, err := m.workspaceRemovalRepository(ctx, ws)
 		if err != nil {
-			return 0, fmt.Errorf("find repository of workspace %s: %w", ws.ID, err)
+			return 0, nil, fmt.Errorf("find repository of workspace %s: %w", ws.ID, err)
 		}
 		if ok {
 			repositories[repository] = append(repositories[repository], ws)
@@ -54,24 +82,43 @@ func (m *Manager) LocalOnlyCommits(
 
 	commits := map[string]struct{}{}
 	for repository, workspaces := range repositories {
-		shas, err := m.localOnlyRepositoryCommits(ctx, repository, workspaces, "")
-		if err != nil {
-			return 0, err
-		}
-		for _, sha := range shas {
-			commits[sha] = struct{}{}
-		}
-		for _, ws := range workspaces {
-			subSHAs, err := m.localOnlySubmoduleCommits(ctx, repository, ws)
-			if err != nil {
-				return 0, err
-			}
-			for _, sha := range subSHAs {
-				commits[sha] = struct{}{}
-			}
+		if err := m.collectRepositoryLocalOnlyCommits(ctx, repository, workspaces, commits); err != nil {
+			return 0, nil, err
 		}
 	}
+	return len(commits), checkedIDs, nil
+}
+
+func (m *Manager) workspaceLocalOnlyCommitCount(
+	ctx context.Context, repository string, ws *Workspace,
+) (int, error) {
+	commits := map[string]struct{}{}
+	if err := m.collectRepositoryLocalOnlyCommits(ctx, repository, []*Workspace{ws}, commits); err != nil {
+		return 0, err
+	}
 	return len(commits), nil
+}
+
+func (m *Manager) collectRepositoryLocalOnlyCommits(
+	ctx context.Context, repository string, workspaces []*Workspace, commits map[string]struct{},
+) error {
+	shas, err := m.localOnlyRepositoryCommits(ctx, repository, workspaces, "")
+	if err != nil {
+		return err
+	}
+	for _, sha := range shas {
+		commits[sha] = struct{}{}
+	}
+	for _, ws := range workspaces {
+		subSHAs, err := m.localOnlySubmoduleCommits(ctx, repository, ws)
+		if err != nil {
+			return err
+		}
+		for _, sha := range subSHAs {
+			commits[sha] = struct{}{}
+		}
+	}
+	return nil
 }
 
 // workspaceRemovalRepository returns the common Git directory that delete would

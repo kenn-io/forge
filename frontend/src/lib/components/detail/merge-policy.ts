@@ -128,6 +128,61 @@ export function reviewBlocksMerge(
   return pr.State === "open" && reviewIsRequired(pr) && merge !== undefined && merge.immediate !== "allowed";
 }
 
+const GIT_TRAILER_LINE = /^[A-Za-z0-9-]+[ \t]*:[ \t]*(?!\/\/)/;
+// Git's trailer.c matches git-generated prefixes case-sensitively.
+const GIT_SIGNED_OFF_BY = /^Signed-off-by: /;
+const GIT_CHERRY_PICK_LINE = /^\(cherry picked from commit /;
+
+/**
+ * Whether the final paragraph of a commit message is a Git trailer block, so
+ * appending another trailer must follow on the next line instead of starting a
+ * new paragraph that hides the earlier trailers from `git interpret-trailers`.
+ * Matches Git's trailer.c rules: either every line is a trailer/continuation,
+ * or the paragraph contains a Git-generated trailer (Signed-off-by / cherry
+ * pick) with at least 25% trailer lines.
+ */
+function endsWithGitTrailerBlock(message: string): boolean {
+  const trimmed = message.trimEnd();
+  if (trimmed === "") return false;
+  const lines = trimmed.split("\n");
+  let start = lines.length - 1;
+  while (start > 0 && lines[start - 1]!.trim() !== "") {
+    start -= 1;
+  }
+  let trailerLines = 0;
+  let nonTrailerLines = 0;
+  let hasGitGenerated = false;
+  let inTrailer = false;
+  for (let i = start; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    if (line.startsWith("#")) {
+      inTrailer = false;
+      continue;
+    }
+    if (GIT_CHERRY_PICK_LINE.test(line)) {
+      trailerLines += 1;
+      hasGitGenerated = true;
+      inTrailer = false;
+      continue;
+    }
+    if (GIT_TRAILER_LINE.test(line)) {
+      trailerLines += 1;
+      if (GIT_SIGNED_OFF_BY.test(line)) hasGitGenerated = true;
+      inTrailer = true;
+      continue;
+    }
+    if (inTrailer && /^[ \t]+\S/.test(line)) {
+      trailerLines += 1;
+      continue;
+    }
+    inTrailer = false;
+    nonTrailerLines += 1;
+  }
+  if (trailerLines === 0) return false;
+  if (nonTrailerLines === 0) return true;
+  return hasGitGenerated && trailerLines * 3 >= nonTrailerLines;
+}
+
 /**
  * The commit title and message a merge starts from, before the user edits them.
  * Only GitHub gives an author an address that follows from the login. On another
@@ -138,14 +193,17 @@ export function defaultMergeCommit(pr: {
   provider: string;
   number: number;
   title: string;
-  body: string;
+  body?: string | undefined;
   author: string;
   authorDisplayName: string;
 }): { title: string; message: string } {
   const title = `${pr.title} (#${pr.number})`;
-  if (canonicalProvider(pr.provider) !== "github") return { title, message: pr.body };
+  if (canonicalProvider(pr.provider) !== "github") return { title, message: pr.body ?? "" };
   const coAuthor = `Co-authored-by: ${pr.authorDisplayName || pr.author} <${pr.author}@users.noreply.github.com>`;
-  return { title, message: pr.body ? `${pr.body}\n\n${coAuthor}` : coAuthor };
+  const body = (pr.body ?? "").replace(/\r\n/g, "\n").trimEnd();
+  if (!body) return { title, message: coAuthor };
+  const separator = endsWithGitTrailerBlock(body) ? "\n" : "\n\n";
+  return { title, message: `${body}${separator}${coAuthor}` };
 }
 
 /** The merge dialog props that add a note, a warning, a choice, or a second action. */

@@ -340,12 +340,17 @@ func platformReviewThreadsFromGQL(threads []platformgithub.GraphQLReviewThread) 
 	var out []platform.MergeRequestReviewThread
 	for i := range threads {
 		thread := &threads[i]
+		startSide := ""
+		if thread.StartDiffSide != nil {
+			startSide = *thread.StartDiffSide
+		}
 		normalizedThread := platformgithub.PullRequestReviewThread{
 			NodeID:            fmt.Sprint(thread.ID),
 			IsResolved:        thread.IsResolved,
 			IsOutdated:        thread.IsOutdated,
 			Path:              thread.Path,
 			Side:              thread.DiffSide,
+			StartSide:         startSide,
 			StartLine:         thread.StartLine,
 			OriginalStartLine: thread.OriginalStartLine,
 			Line:              thread.Line,
@@ -681,6 +686,16 @@ func (g *GraphQLFetcher) FetchRepoPRs(
 
 func (g *GraphQLFetcher) FetchRepoPRsByID(ctx context.Context, owner, name string, nodeIDs []string, includeNativeStacks bool) (*RepoBulkResult, error) {
 	return g.fetchRepoPRs(ctx, owner, name, nodeIDs, includeNativeStacks, false)
+}
+
+// ClearWorkflowRunsRefused forgets a cached Actions-read refusal for owner/name
+// once a read succeeds with workflow runs, so later bulk refreshes include
+// workflow metadata again instead of resurrecting replaced failures.
+func (g *GraphQLFetcher) ClearWorkflowRunsRefused(owner, name string) {
+	if g == nil {
+		return
+	}
+	g.workflowRunsRefused.Delete(repoRouteMapKey(owner, name))
 }
 
 func (g *GraphQLFetcher) fetchRepoPRs(ctx context.Context, owner, name string, nodeIDs []string, includeNativeStacks, full bool) (*RepoBulkResult, error) {

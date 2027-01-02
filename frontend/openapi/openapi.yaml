@@ -6146,12 +6146,18 @@ components:
           format: uri
           readOnly: true
           type: string
+        checked_ids:
+          description: Requested workspace IDs included in the count (excluding workspaces skipped as dirty).
+          items:
+            type: string
+          type: array
         count:
           description: Commits that deleting these workspaces would leave unreachable.
           format: int64
           type: integer
       required:
         - count
+        - checked_ids
       type: object
     LocalPreparationSeal:
       additionalProperties: false
@@ -6551,6 +6557,8 @@ components:
           type:
             - string
             - "null"
+        squash_on_merge:
+          type: boolean
       required:
         - ID
         - RepoID
@@ -6615,6 +6623,10 @@ components:
           type: boolean
         diff_head_sha:
           type: string
+        disallowed_merge_methods:
+          items:
+            type: string
+          type: array
         events:
           items:
             $ref: "#/components/schemas/MergeRequestEventResponse"
@@ -6925,6 +6937,8 @@ components:
           description: Similarity to q when semantic is set; compare only within one response.
           format: float
           type: number
+        squash_on_merge:
+          type: boolean
         stack:
           $ref: "#/components/schemas/StackPlacementResponse"
         workflow_approval:
@@ -7701,6 +7715,7 @@ components:
             - workspaceAlreadyExists
             - workspaceDeletionInProgress
             - workspaceDirectoryNotReusable
+            - workspaceHasLocalCommits
             - workspaceNotFound
             - workspaceSetupInProgress
             - worktreeDirty
@@ -9475,6 +9490,8 @@ components:
         CreatedAt:
           format: date-time
           type: string
+        FastForwardMerge:
+          type: boolean
         ID:
           format: int64
           type: integer
@@ -9798,6 +9815,8 @@ components:
         CreatedAt:
           format: date-time
           type: string
+        FastForwardMerge:
+          type: boolean
         ID:
           format: int64
           type: integer
@@ -16108,6 +16127,13 @@ paths:
           name: force
           schema:
             type: boolean
+        - description: Allow deleting a clean workspace when commits exist only in it.
+          explode: false
+          in: query
+          name: discard_commits
+          schema:
+            description: Allow deleting a clean workspace when commits exist only in it.
+            type: boolean
         - in: path
           name: connection_id
           required: true
@@ -19357,6 +19383,11 @@ paths:
         - description: Forward force deletion to the owning host.
           in: query
           name: force
+          schema:
+            type: boolean
+        - description: Forward discard_commits confirmation to the owning host.
+          in: query
+          name: discard_commits
           schema:
             type: boolean
       responses:
@@ -32400,6 +32431,13 @@ paths:
           in: query
           name: force
           schema:
+            type: boolean
+        - description: Allow deleting a clean workspace when commits exist only in it.
+          explode: false
+          in: query
+          name: discard_commits
+          schema:
+            description: Allow deleting a clean workspace when commits exist only in it.
             type: boolean
       responses:
         "204":

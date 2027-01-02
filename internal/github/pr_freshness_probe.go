@@ -66,7 +66,7 @@ const prCompleteFreshnessFields = prCommonFreshnessFields + `
   reviewThreads(first: 25) {
     totalCount
     nodes {
-      isResolved isOutdated path line startLine originalLine originalStartLine diffSide
+      isResolved isOutdated path line startLine originalLine originalStartLine diffSide startDiffSide
       comments(first: 100) {
         totalCount
         nodes { updatedAt isMinimized minimizedReason }
@@ -160,36 +160,9 @@ func (g *GraphQLFetcher) fetchPullRequestFreshnessBatch(
 	ctx context.Context, batch []PullRequestFreshnessRef, out map[PullRequestFreshnessRef]PullRequestFreshness, fields string, complete bool,
 ) error {
 	query, variables := prFreshnessQuery(batch, fields)
-	payload, err := json.Marshal(map[string]any{"query": query, "variables": variables})
-	if err != nil {
-		return fmt.Errorf("encode pull request freshness query: %w", err)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.endpoint, bytes.NewReader(payload))
-	if err != nil {
-		return fmt.Errorf("build pull request freshness request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := g.httpClient.Do(req)
+	decoded, err := g.fetchBatch(ctx, query, variables)
 	if err != nil {
 		return fmt.Errorf("probe pull request freshness: %w", err)
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return fmt.Errorf("read pull request freshness response: %w", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("probe pull request freshness: HTTP %d", resp.StatusCode)
-	}
-	var decoded struct {
-		Data   map[string]jsontext.Value `json:"data"`
-		Errors []struct {
-			Type    string `json:"type"`
-			Message string `json:"message"`
-		} `json:"errors"`
-	}
-	if err := json.Unmarshal(body, &decoded); err != nil {
-		return fmt.Errorf("decode pull request freshness response: %w", err)
 	}
 	for _, gqlErr := range decoded.Errors {
 		// NOT_FOUND fails only its own alias; anything else, such as a
@@ -333,4 +306,45 @@ func rollupCIState(state string) string {
 	default:
 		return ""
 	}
+}
+
+type graphQLBatch struct {
+	Data   map[string]jsontext.Value `json:"data"`
+	Errors []struct {
+		Type    string `json:"type"`
+		Message string `json:"message"`
+		Path    []any  `json:"path"`
+	} `json:"errors"`
+}
+
+func (g *GraphQLFetcher) fetchBatch(ctx context.Context, query string, variables map[string]any) (graphQLBatch, error) {
+	var decoded graphQLBatch
+	if g.httpClient == nil {
+		return decoded, errors.ErrUnsupported
+	}
+	payload, err := json.Marshal(map[string]any{"query": query, "variables": variables})
+	if err != nil {
+		return decoded, fmt.Errorf("encode GraphQL batch query: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.endpoint, bytes.NewReader(payload))
+	if err != nil {
+		return decoded, fmt.Errorf("build GraphQL batch request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := g.httpClient.Do(req)
+	if err != nil {
+		return decoded, fmt.Errorf("probe GraphQL batch: %w", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return decoded, fmt.Errorf("read GraphQL batch response: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return decoded, fmt.Errorf("probe GraphQL batch: HTTP %d", resp.StatusCode)
+	}
+	if err := json.Unmarshal(body, &decoded); err != nil {
+		return decoded, fmt.Errorf("decode GraphQL batch response: %w", err)
+	}
+	return decoded, nil
 }

@@ -73,6 +73,7 @@ export interface WorkspaceRuntimePort {
   readonly delete: (
     target: WorkspaceRuntimeTarget,
     force: boolean,
+    discardCommits?: boolean,
   ) => Effect.Effect<WorkspaceRuntimeDeleteResult, TransientTransportError>;
   readonly isDeleted?:
     | ((target: WorkspaceRuntimeTarget) => Effect.Effect<boolean, WorkspaceRuntimeMutationFailure>)
@@ -99,6 +100,7 @@ export interface WorkspaceRuntimeDeleteResult {
 
 export interface WorkspaceRuntimeDeleteOptions {
   readonly force: boolean;
+  readonly discardCommits?: boolean | undefined;
   readonly identity?: WorkspaceItemIdentity | undefined;
   readonly presenterID: string;
 }
@@ -1104,7 +1106,7 @@ export function makeWorkspaceRuntimeWorkflow(
         case "Delete": {
           yield* runRecoverableMutation(
             request,
-            port.delete(request.target, request.options.force),
+            port.delete(request.target, request.options.force, request.options.discardCommits),
             reconcileDelete(request),
             (result) => ({ kind: "succeeded", operation: "Delete", request, result }),
           );
@@ -1567,8 +1569,10 @@ export const WorkspaceRuntimePortLive = Effect.gen(function* () {
   const deleteWorkspace = Effect.fn("WorkspaceRuntimePort.delete")(function* (
     target: WorkspaceRuntimeTarget,
     force: boolean,
+    discardCommits = false,
   ) {
     const { workspaceId, hostKey } = target;
+    const params = force ? { force: true } : discardCommits ? { discard_commits: true } : undefined;
     if (hostKey !== undefined) {
       const response = yield* Effect.tryPromise({
         try: (signal) =>
@@ -1576,12 +1580,9 @@ export const WorkspaceRuntimePortLive = Effect.gen(function* () {
             hostKey.startsWith("devbox:")
               ? api.client.DevboxesService.getDeleteDevboxWorkspaceUrl(
                   { connectionId: hostKey.slice(7), id: workspaceId },
-                  force ? { force: true } : undefined,
+                  params,
                 )
-              : api.client.FleetService.getDeleteFleetWorkspaceUrl(
-                  { hostKey, id: workspaceId },
-                  force ? { force: true } : undefined,
-                ),
+              : api.client.FleetService.getDeleteFleetWorkspaceUrl({ hostKey, id: workspaceId }, params),
             {
               method: "DELETE",
               signal,
@@ -1601,13 +1602,10 @@ export const WorkspaceRuntimePortLive = Effect.gen(function* () {
     }
     const response = yield* Effect.tryPromise({
       try: (signal) =>
-        orvalRequest(
-          api.client.WorkspacesService.getDeleteWorkspaceUrl({ id: workspaceId }, force ? { force: true } : undefined),
-          {
-            method: "DELETE",
-            signal,
-          },
-        ),
+        orvalRequest(api.client.WorkspacesService.getDeleteWorkspaceUrl({ id: workspaceId }, params), {
+          method: "DELETE",
+          signal,
+        }),
       catch: (cause) => TransientTransportError.make({ operation: "delete workspace", cause }),
     });
     const body = response.ok

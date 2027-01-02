@@ -5333,6 +5333,68 @@ describe("WorkspaceTerminalView", () => {
     expect(window.location.pathname).toBe("/terminal/ws-2");
   });
 
+  it("dismisses a local-commits delete prompt when switching workspaces", async () => {
+    const otherWorkspaceResponse = {
+      ...workspaceResponse,
+      id: "ws-2",
+      item_number: 8,
+      git_head_ref: "feat/other",
+      tmux_session: "forge-ws-2",
+    };
+    const fetchMock = vi.fn().mockImplementation((input: Request | URL | string, init?: RequestInit) => {
+      const url = input instanceof Request ? input.url : String(input);
+      const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+      const { pathname } = new URL(url, window.location.origin);
+      if (pathname.endsWith("/workspaces/local-only-commits")) {
+        return Promise.resolve(Response.json({ count: 0, checked_ids: ["ws-1"] }));
+      }
+      if (pathname.endsWith("/runtime")) {
+        return Promise.resolve(Response.json({ launch_targets: [], sessions: [] }));
+      }
+      if (pathname.endsWith("/workspaces/ws-1") && method === "DELETE") {
+        return Promise.resolve(
+          Response.json(
+            {
+              code: "workspaceHasLocalCommits",
+              detail: "workspace has 2 commits that exist nowhere else",
+              status: 409,
+              details: { commitCount: 2 },
+            },
+            { status: 409 },
+          ),
+        );
+      }
+      if (pathname.endsWith("/workspaces/ws-1")) {
+        return Promise.resolve(Response.json(workspaceResponse));
+      }
+      if (pathname.endsWith("/workspaces/ws-2")) {
+        return Promise.resolve(Response.json(otherWorkspaceResponse));
+      }
+      if (pathname.endsWith("/api/v1/workspaces")) {
+        return Promise.resolve(Response.json({ workspaces: [workspaceResponse, otherWorkspaceResponse] }));
+      }
+      return Promise.resolve(Response.json({}));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    window.history.pushState({}, "", "/terminal/ws-1");
+
+    const view = render(WorkspaceTerminalView, {
+      props: {
+        workspaceId: "ws-1",
+      },
+    });
+
+    await screen.findByRole("button", { name: "Delete" });
+    await clickDeleteAndConfirm();
+
+    expect(await screen.findByRole("dialog", { name: "Delete 2 commits?" })).toBeTruthy();
+
+    window.history.pushState({}, "", "/terminal/ws-2");
+    await view.rerender({ workspaceId: "ws-2" });
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Delete 2 commits?" })).toBeNull());
+  });
+
   it("disables active workflow terminal input while the selected workspace is deleting", async () => {
     const deleteRequest = deferred<Response>();
     const fetchMock = vi.fn().mockImplementation((input: Request | URL | string, init?: RequestInit) => {

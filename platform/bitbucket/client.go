@@ -88,6 +88,22 @@ func (c *Client) sdk(ctx context.Context) (*bitbucket.Client, error) {
 	return api, nil
 }
 
+func statusCode(err error) int {
+	if response, ok := errors.AsType[*bitbucket.UnexpectedResponseStatusError](err); ok {
+		return response.StatusCode
+	}
+	return 0
+}
+
+// Bitbucket Cloud deprecated its built-in issue tracker and returns 410 Gone
+// on issue endpoints even when the repository payload still reports has_issues.
+func (c *Client) issueError(err error) error {
+	if statusCode(err) == http.StatusGone {
+		return platform.RepositoryFeatureDisabled(c.Platform(), c.Host(), platform.RepositoryFeatureIssues, err)
+	}
+	return err
+}
+
 func classify(err error) error {
 	if err == nil {
 		return nil

@@ -583,7 +583,7 @@ func (s *Handler) registerFleetOperationRoutes(api huma.API) {
 			path:        "/fleet/hosts/{host_key}/workspaces/{id}",
 			summary:     "Delete workspace on fleet host",
 			pathParams:  []string{"host_key", "id"},
-			queryParams: []*huma.Param{fleetForceQueryParam()},
+			queryParams: []*huma.Param{fleetForceQueryParam(), fleetDiscardCommitsQueryParam()},
 			targetPath: func(r *http.Request) string {
 				return "/api/v1/workspaces/" + escapePath(r.PathValue("id"))
 			},
@@ -778,6 +778,17 @@ func fleetForceQueryParam() *huma.Param {
 		Name:        "force",
 		In:          "query",
 		Description: "Forward force deletion to the owning host.",
+		Schema: &huma.Schema{
+			Type: "boolean",
+		},
+	}
+}
+
+func fleetDiscardCommitsQueryParam() *huma.Param {
+	return &huma.Param{
+		Name:        "discard_commits",
+		In:          "query",
+		Description: "Forward discard_commits confirmation to the owning host.",
 		Schema: &huma.Schema{
 			Type: "boolean",
 		},
@@ -1057,10 +1068,6 @@ func (s *Handler) serveFleetWebSocketProxy(
 	}
 	defer clientConn.Close(websocket.StatusNormalClosure, "hub detached")
 
-	if r.URL.Query().Get("protocol") == "acp" {
-		clientConn.SetReadLimit(terminalwebsocket.ACPReadLimit)
-		peerConn.SetReadLimit(terminalwebsocket.ACPReadLimit)
-	}
 	endAttachSpan()
 	BridgeWebSocketProxy(r.Context(), clientConn, peerConn)
 }

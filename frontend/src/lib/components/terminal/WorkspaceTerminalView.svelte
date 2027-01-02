@@ -153,7 +153,7 @@
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
   import { AlertIcon, RefreshIcon } from "../../icons.ts";
   import { apiErrorMessage } from "../../api/runtime.js";
-  import { ProblemCodes } from "../../api/problems.js";
+  import { ProblemCodes, problemLocalCommitCount } from "../../api/problems.js";
   import {
     executeGeneratedApiRequest,
     executeOpaqueGeneratedApiRequest,
@@ -324,6 +324,7 @@
     identity: WorkspaceItemIdentity | undefined,
     presenterID: string,
     failurePresentationIsCurrent: () => boolean,
+    discardCommits = false,
   ) {
     return Effect.gen(function* () {
       const workflow = yield* WorkspaceRuntimeWorkflow;
@@ -341,6 +342,7 @@
       );
       yield* workflow.delete(target, {
         force,
+        ...(discardCommits ? { discardCommits: true } : {}),
         presenterID,
         ...(identity === undefined ? {} : { identity }),
       });
@@ -445,14 +447,25 @@
   // The server can drop its copy of the diff while this tab is hidden, and then
   // says only that a new copy is ready, not that the files changed.
   let hiddenSinceDiffReady = false;
-  let forcePromptMessage = $state<string | null>(null);
-  let forcePromptForId = $state<string | null>(null);
-  let forcePromptHostKey = $state<string | undefined>(undefined);
-  // Identity snapshot captured when the 409 arrived, while the loaded
-  // envelope still described the delete target: the user can switch
-  // workspaces before confirming the force delete, after which the live
-  // envelope belongs to someone else.
-  let forcePromptIdentity: WorkspaceItemIdentity | undefined;
+  type DeleteRetryPrompt =
+    | {
+        kind: "force";
+        id: string;
+        hostKey: string | undefined;
+        identity: WorkspaceItemIdentity | undefined;
+        message: string;
+      }
+    | {
+        kind: "commits";
+        id: string;
+        hostKey: string | undefined;
+        identity: WorkspaceItemIdentity | undefined;
+        commitCount: number;
+      };
+  // Target and identity snapshot captured when a 409 arrived, while the loaded
+  // envelope still described the delete target: the user can switch workspaces
+  // before confirming, after which the live envelope belongs to someone else.
+  let deleteRetryPrompt = $state<DeleteRetryPrompt | null>(null);
   let stopPromptSession = $state<RuntimeSession | null>(null);
   let deletePromptOpen = $state(false);
   let stopSessionStopping = $state(false);
@@ -1699,7 +1712,7 @@
     }
   });
   const modalOpen = $derived(
-    forcePromptMessage !== null ||
+    deleteRetryPrompt !== null ||
       stopPromptSession !== null ||
       deletePromptOpen ||
       renamePrompt !== null ||
@@ -3011,10 +3024,22 @@
           if (!force && response.status === 409) {
             if (error?.code === ProblemCodes.worktreeDirty) {
               previouslyFocusedEl = deleteTriggerElements.get(runtimeMutationTargetKey(state.request.target)) ?? null;
-              forcePromptForId = id;
-              forcePromptHostKey = hostKey;
-              forcePromptIdentity = state.request.options.identity;
-              forcePromptMessage = apiErrorMessage(error, "Workspace has uncommitted changes.");
+              deleteRetryPrompt = {
+                kind: "force",
+                id,
+                hostKey,
+                identity: state.request.options.identity,
+                message: apiErrorMessage(error, "Workspace has uncommitted changes."),
+              };
+            } else if (!state.request.options.discardCommits && error?.code === ProblemCodes.workspaceHasLocalCommits) {
+              previouslyFocusedEl = deleteTriggerElements.get(runtimeMutationTargetKey(state.request.target)) ?? null;
+              deleteRetryPrompt = {
+                kind: "commits",
+                id,
+                hostKey,
+                identity: state.request.options.identity,
+                commitCount: problemLocalCommitCount(error) ?? 1,
+              };
             } else if (
               error?.code === ProblemCodes.workspaceSetupInProgress ||
               error?.code === ProblemCodes.workspaceDeletionInProgress
@@ -3985,12 +4010,15 @@
       return;
     }
     previouslyFocusedEl = triggerEl ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-    forcePromptForId = workspace.id;
-    forcePromptHostKey = workspaceHostKey;
-    forcePromptIdentity = workspaceIdentitySnapshot(workspace.id);
-    forcePromptMessage =
-      workspace.error_message ??
-      "Workspace deletion failed. Force deletion can remove the remaining workspace artifacts.";
+    deleteRetryPrompt = {
+      kind: "force",
+      id: workspace.id,
+      hostKey: workspaceHostKey,
+      identity: workspaceIdentitySnapshot(workspace.id),
+      message:
+        workspace.error_message ??
+        "Workspace deletion failed. Force deletion can remove the remaining workspace artifacts.",
+    };
   }
 
   /**
@@ -4010,10 +4038,10 @@
     deletePromptOpen = false;
   }
 
-  function confirmDeletePrompt(): void {
+  function confirmDeletePrompt(_event: MouseEvent, { discardCommits }: { discardCommits: boolean }): void {
     const triggerEl = previouslyFocusedEl;
     deletePromptOpen = false;
-    void performDelete(triggerEl);
+    void performDelete(triggerEl, discardCommits);
   }
 
   function releaseRetainedRuntimePresenter(lease: RetainedRuntimePresenterLease): void {
@@ -4030,7 +4058,7 @@
     );
   }
 
-  function performDelete(triggerEl: HTMLElement | null = null): void {
+  function performDelete(triggerEl: HTMLElement | null = null, discardCommits = false): void {
     if (actionsBlocked) return;
     const targetId = workspaceId;
     const targetHostKey = workspaceHostKey;
@@ -4055,6 +4083,7 @@
         targetIdentity,
         lease.presenterID,
         () => workspacePresentationGeneration === presentationGeneration,
+        discardCommits,
       ),
       {
         operation: "workspace.delete",
@@ -4093,33 +4122,34 @@
     return window.location.pathname.endsWith(terminalRoute(targetId));
   }
 
-  function confirmForceDelete(): void {
-    const targetId = forcePromptForId;
-    if (targetId === null) return;
-    const targetHostKey = forcePromptHostKey;
+  function confirmDeleteRetry(): void {
+    const prompt = deleteRetryPrompt;
+    if (prompt === null) return;
+    const force = prompt.kind === "force";
     // Prefer the snapshot taken at 409 time; the live envelope may belong
     // to a different workspace after an A -> B switch.
-    const targetIdentity = forcePromptIdentity ?? workspaceIdentitySnapshot(targetId);
-    closeForceDeletePrompt();
-    const target = runtimeTarget(targetId, targetHostKey);
+    const targetIdentity = prompt.identity ?? workspaceIdentitySnapshot(prompt.id);
+    closeDeleteRetryPrompt();
+    const target = runtimeTarget(prompt.id, prompt.hostKey);
     const lease = { target, presenterID: makeWorkspaceRuntimePresenterID() };
     const presentationGeneration = workspacePresentationGeneration;
     retainedRuntimePresenterLeases = [...retainedRuntimePresenterLeases, lease];
-    addDeletingWorkspaceTarget(targetId, targetHostKey);
+    addDeletingWorkspaceTarget(prompt.id, prompt.hostKey);
     appRuntime.runCommand(
       deleteWorkspaceMutationProgram(
-        targetId,
-        targetHostKey,
-        true,
+        prompt.id,
+        prompt.hostKey,
+        force,
         targetIdentity,
         lease.presenterID,
         () => workspacePresentationGeneration === presentationGeneration,
+        !force,
       ),
       {
-        operation: "workspace.force-delete",
+        operation: force ? "workspace.force-delete" : "workspace.delete-discard-commits",
         safeContext: { surface: "workspace" },
         onFailure: () => {
-          removeDeletingWorkspaceTarget(targetId, targetHostKey);
+          removeDeletingWorkspaceTarget(prompt.id, prompt.hostKey);
           clearRetainedDeletePresentation(target);
           releaseRetainedRuntimePresenter(lease);
         },
@@ -4127,11 +4157,8 @@
     );
   }
 
-  function closeForceDeletePrompt(): void {
-    forcePromptMessage = null;
-    forcePromptForId = null;
-    forcePromptHostKey = undefined;
-    forcePromptIdentity = undefined;
+  function closeDeleteRetryPrompt(): void {
+    deleteRetryPrompt = null;
   }
 
   let previouslyFocusedEl: HTMLElement | null = null;
@@ -4254,11 +4281,12 @@
     // bleed across — clear them but don't touch workspace/runtime.
     loadError = null;
     runtimeError = null;
-    // A 409 force-delete prompt is bound to the workspace that
-    // produced it. Dismiss it on any route change so the user
-    // can't confirm a destructive action targeting a workspace
-    // they're no longer looking at.
-    closeForceDeletePrompt();
+    // A 409 force-delete or commit-loss prompt is bound to the workspace that
+    // produced it. Dismiss delete prompts on any route change so the user
+    // can't confirm a destructive action targeting a workspace they're no
+    // longer looking at.
+    closeDeleteRetryPrompt();
+    deletePromptOpen = false;
     stopPromptSession = null;
     stopSessionStopping = false;
     renamePrompt = null;
@@ -5344,7 +5372,7 @@
     hint={
       workspaceHostKey === undefined
         ? "Uncommitted changes are refused and prompt again."
-        : "Commits that exist nowhere but this worktree are lost with it. Uncommitted changes are refused and prompt again."
+        : "Uncommitted changes are refused and prompt again. Remote hosts running an older Forge may discard unpushed commits."
     }
     confirmLabel="Delete workspace"
     tone="danger"
@@ -5354,16 +5382,23 @@
   />
 
   <WorkspaceDeleteDialog
-    workspaceIds={forcePromptForId !== null && forcePromptHostKey === undefined ? [forcePromptForId] : []}
-    open={forcePromptMessage !== null && interactionVisible}
-    title="Force delete workspace?"
-    message={forcePromptMessage ?? ""}
-    hint="Force-deleting discards any uncommitted changes in the worktree. This cannot be undone."
-    confirmLabel="Force delete"
+    workspaceIds={deleteRetryPrompt !== null && deleteRetryPrompt.hostKey === undefined ? [deleteRetryPrompt.id] : []}
+    serverCommitCount={deleteRetryPrompt?.kind === "commits" ? deleteRetryPrompt.commitCount : undefined}
+    open={deleteRetryPrompt !== null && interactionVisible}
+    title={deleteRetryPrompt?.kind === "force" ? "Force delete workspace?" : "Delete workspace?"}
+    message={deleteRetryPrompt?.kind === "force" ? deleteRetryPrompt.message : ""}
+    hint={
+      deleteRetryPrompt?.kind === "force"
+        ? deleteRetryPrompt.hostKey === undefined
+          ? "Force-deleting discards any uncommitted changes in the worktree. This cannot be undone."
+          : "Force-deleting discards uncommitted changes and any commits that exist only in this remote worktree. This cannot be undone."
+        : undefined
+    }
+    confirmLabel={deleteRetryPrompt?.kind === "force" ? "Force delete" : "Delete workspace"}
     tone="danger"
-    frameId="workspace-force-delete"
-    onCancel={closeForceDeletePrompt}
-    onConfirm={confirmForceDelete}
+    frameId={deleteRetryPrompt?.kind === "force" ? "workspace-force-delete" : "workspace-delete-commits"}
+    onCancel={closeDeleteRetryPrompt}
+    onConfirm={confirmDeleteRetry}
   />
 </div>
 

@@ -12,6 +12,7 @@ export interface RepoResponse {
   AllowSquashMerge: boolean;
   BitbucketRepositoryUUID?: string;
   CreatedAt: string;
+  FastForwardMerge?: boolean;
   ID: number;
   /** @nullable */
   LastSyncCompletedAt: string | null;

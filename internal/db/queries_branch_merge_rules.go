@@ -1,0 +1,82 @@
+package db
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+)
+
+// BranchMergeRules records merge methods forbidden by a branch's rules
+// (for example GitHub ruleset allowed_merge_methods or required_linear_history).
+type BranchMergeRules struct {
+	ForbidMergeCommit bool
+	ForbidSquashMerge bool
+	ForbidRebaseMerge bool
+}
+
+// DisallowedMethods returns the canonical merge method names forbidden by
+// these branch rules, in deterministic order, or nil when none are forbidden.
+func (r BranchMergeRules) DisallowedMethods() []string {
+	var out []string
+	if r.ForbidMergeCommit {
+		out = append(out, "merge")
+	}
+	if r.ForbidSquashMerge {
+		out = append(out, "squash")
+	}
+	if r.ForbidRebaseMerge {
+		out = append(out, "rebase")
+	}
+	return out
+}
+
+// UpsertBranchMergeRules saves the observed merge-method restrictions for a
+// repository's base branch.
+func (d *DB) UpsertBranchMergeRules(
+	ctx context.Context, repoID int64, branch string, rules BranchMergeRules,
+) error {
+	if branch == "" {
+		return nil
+	}
+	_, err := d.rwExecContext(ctx, `
+		INSERT INTO forge_branch_merge_rules
+		    (repo_id, branch, forbid_merge_commit, forbid_squash_merge, forbid_rebase_merge, updated_at)
+		VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+		ON CONFLICT(repo_id, branch) DO UPDATE SET
+		    forbid_merge_commit = excluded.forbid_merge_commit,
+		    forbid_squash_merge = excluded.forbid_squash_merge,
+		    forbid_rebase_merge = excluded.forbid_rebase_merge,
+		    updated_at          = CURRENT_TIMESTAMP`,
+		repoID, branch,
+		rules.ForbidMergeCommit, rules.ForbidSquashMerge, rules.ForbidRebaseMerge,
+	)
+	if err != nil {
+		return fmt.Errorf("upsert branch merge rules: %w", err)
+	}
+	return nil
+}
+
+// GetBranchMergeRules returns stored merge-method restrictions for a
+// repository's base branch, or the zero value when none have been observed.
+func (d *DB) GetBranchMergeRules(
+	ctx context.Context, repoID int64, branch string,
+) (BranchMergeRules, error) {
+	if branch == "" {
+		return BranchMergeRules{}, nil
+	}
+	var rules BranchMergeRules
+	err := d.roQueryRowContext(ctx, `
+		SELECT forbid_merge_commit, forbid_squash_merge, forbid_rebase_merge
+		FROM forge_branch_merge_rules
+		WHERE repo_id = ? AND branch = ?`,
+		repoID, branch,
+	).Scan(&rules.ForbidMergeCommit, &rules.ForbidSquashMerge, &rules.ForbidRebaseMerge)
+	if errors.Is(err, sql.ErrNoRows) {
+		return BranchMergeRules{}, nil
+	}
+	if err != nil {
+		return BranchMergeRules{}, fmt.Errorf("get branch merge rules: %w", err)
+	}
+	return rules, nil
+}

@@ -3,6 +3,7 @@ package gitstatustest
 import (
 	"cmp"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -360,7 +361,7 @@ func TestDeleteKeepingCommits(t *testing.T) {
 	}{
 		{name: "no commits of its own", arrange: func(*testing.T, localCommitsFixture, *workspace.Workspace) {}, opts: keep},
 		{name: "unpushed commit", arrange: branchAhead, opts: keep, branchKept: true},
-		{name: "confirmed delete", arrange: branchAhead},
+		{name: "confirmed delete", arrange: branchAhead, opts: workspace.DeleteOptions{DiscardCommits: true}},
 		{name: "forced delete", arrange: branchAhead, opts: workspace.DeleteOptions{Force: true}},
 		{
 			name: "pushed commit", opts: keep,
@@ -1002,6 +1003,7 @@ func TestDeleteKeepingCommitsProtectsSubmodules(t *testing.T) {
 		},
 		{
 			name: "confirmed delete discards unpushed submodule branch",
+			opts: workspace.DeleteOptions{DiscardCommits: true},
 			arrange: func(t *testing.T, ws *workspace.Workspace, subDir string) {
 				t.Helper()
 				gitfixture.Run(t, subDir, "checkout", "-b", "wip")
@@ -1087,5 +1089,220 @@ func TestDeleteKeepingCommitsProtectsSubmodules(t *testing.T) {
 		require.NoError(err)
 		require.Empty(blockers)
 		require.NoDirExists(ws.WorktreePath)
+	})
+}
+
+func TestDeleteRefusesLocalOnlyCommitsWithoutDiscardCommits(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		setup     func(*testing.T, localCommitsFixture) *workspace.Workspace
+		wantCount int
+	}{
+		{
+			name:      "unpushed commit on checked-out branch",
+			wantCount: 1,
+			setup: func(t *testing.T, f localCommitsFixture) *workspace.Workspace {
+				t.Helper()
+				ws := f.workspace(t, "agent")
+				commitFiles(t, ws.WorktreePath, "one")
+				return ws
+			},
+		},
+		{
+			name:      "multiple unpushed commits on checked-out branch",
+			wantCount: 2,
+			setup: func(t *testing.T, f localCommitsFixture) *workspace.Workspace {
+				t.Helper()
+				ws := f.workspace(t, "agent")
+				commitFiles(t, ws.WorktreePath, "one", "two")
+				return ws
+			},
+		},
+		{
+			name:      "commit on detached HEAD",
+			wantCount: 1,
+			setup: func(t *testing.T, f localCommitsFixture) *workspace.Workspace {
+				t.Helper()
+				ws := f.workspace(t, "agent")
+				gitfixture.Run(t, ws.WorktreePath, "checkout", "--detach")
+				commitFiles(t, ws.WorktreePath, "detached")
+				return ws
+			},
+		},
+		{
+			name:      "commit on nested detached worktree",
+			wantCount: 1,
+			setup: func(t *testing.T, f localCommitsFixture) *workspace.Workspace {
+				t.Helper()
+				ws := f.workspace(t, "agent")
+				inner := f.nestedWorktree(t, ws, "--detach")
+				commitFiles(t, inner, "nested")
+				return ws
+			},
+		},
+		{
+			name:      "unpushed commit in submodule",
+			wantCount: 1,
+			setup: func(t *testing.T, f localCommitsFixture) *workspace.Workspace {
+				t.Helper()
+				f.addSubmodule(t, submoduleOrigin(t), "lib")
+				ws := f.workspace(t, "agent")
+				initWorkspaceSubmodules(t, ws.WorktreePath)
+				subDir := filepath.Join(ws.WorktreePath, "lib")
+				gitfixture.Run(t, subDir, "checkout", "-b", "wip")
+				commitFiles(t, subDir, "sub")
+				gitfixture.Run(t, ws.WorktreePath, "submodule", "update")
+				return ws
+			},
+		},
+		{
+			name:      "stash in submodule",
+			wantCount: 1,
+			setup: func(t *testing.T, f localCommitsFixture) *workspace.Workspace {
+				t.Helper()
+				f.addSubmodule(t, submoduleOrigin(t), "lib")
+				ws := f.workspace(t, "agent")
+				initWorkspaceSubmodules(t, ws.WorktreePath)
+				subDir := filepath.Join(ws.WorktreePath, "lib")
+				gitfixture.Run(t, subDir, "config", "user.name", "Test")
+				gitfixture.Run(t, subDir, "config", "user.email", "test@example.com")
+				stashEdit(t, subDir)
+				return ws
+			},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			require := require.New(t)
+			f := newLocalCommitsFixture(t)
+			ws := tt.setup(t, f)
+			stopped := false
+
+			blockers, err := f.manager.Delete(t.Context(), ws.ID, false, func(context.Context) error {
+				stopped = true
+				return nil
+			})
+
+			localErr, ok := errors.AsType[*workspace.LocalOnlyCommitsError](err)
+			require.True(ok, "want *LocalOnlyCommitsError, got %T (%v)", err, err)
+			require.Equal(tt.wantCount, localErr.Count)
+			require.Empty(blockers)
+			require.False(stopped, "a refused delete stops no session")
+			require.DirExists(ws.WorktreePath)
+			stored, getErr := f.manager.Get(t.Context(), ws.ID)
+			require.NoError(getErr)
+			require.NotNil(stored)
+
+			// Opting in with DiscardCommits deletes the clean workspace.
+			blockers, err = f.manager.DeleteWithOptions(t.Context(), ws.ID, workspace.DeleteOptions{DiscardCommits: true}, nil)
+			require.NoError(err)
+			require.Empty(blockers)
+			require.NoDirExists(ws.WorktreePath)
+		})
+	}
+
+	t.Run("dirty worktree with unpushed commit reports dirty first and blocks DiscardCommits", func(t *testing.T) {
+		require := require.New(t)
+		f := newLocalCommitsFixture(t)
+		ws := f.workspace(t, "agent")
+		commitFiles(t, ws.WorktreePath, "one")
+		writeNote(t, ws.WorktreePath)
+
+		for _, opts := range []workspace.DeleteOptions{{}, {DiscardCommits: true}} {
+			blockers, err := f.manager.DeleteWithOptions(t.Context(), ws.ID, opts, nil)
+			require.NoError(err)
+			require.Equal([]string{"note.txt"}, blockers)
+			require.DirExists(ws.WorktreePath)
+		}
+
+		blockers, err := f.manager.DeleteWithOptions(t.Context(), ws.ID, workspace.DeleteOptions{Force: true}, nil)
+		require.NoError(err)
+		require.Empty(blockers)
+		require.NoDirExists(ws.WorktreePath)
+	})
+
+	t.Run("pushed commit deletes without DiscardCommits", func(t *testing.T) {
+		require := require.New(t)
+		f := newLocalCommitsFixture(t)
+		ws := f.workspace(t, "agent")
+		commitFiles(t, ws.WorktreePath, "one")
+		gitfixture.Run(t, ws.WorktreePath, "update-ref", "refs/remotes/origin/agent", "HEAD")
+
+		blockers, err := f.manager.Delete(t.Context(), ws.ID, false, nil)
+		require.NoError(err)
+		require.Empty(blockers)
+		require.NoDirExists(ws.WorktreePath)
+	})
+
+	t.Run("concurrent sibling delete caught under repository lock", func(t *testing.T) {
+		require := require.New(t)
+		f := newLocalCommitsFixture(t)
+		first := f.workspace(t, "first")
+		commitFiles(t, first.WorktreePath, "shared")
+		second := f.workspace(t, "second")
+		gitfixture.Run(t, second.WorktreePath, "reset", "--hard", "first")
+
+		blockers, err := f.manager.Delete(t.Context(), second.ID, false, func(ctx context.Context) error {
+			started, err := f.database.BeginWorkspaceDeletion(ctx, first.ID)
+			require.True(started)
+			return err
+		})
+
+		localErr, ok := errors.AsType[*workspace.LocalOnlyCommitsError](err)
+		require.True(ok, "want *LocalOnlyCommitsError, got %T (%v)", err, err)
+		require.Equal(1, localErr.Count)
+		require.Empty(blockers)
+		require.DirExists(second.WorktreePath)
+	})
+
+	t.Run("other ref deleted during shutdown caught under repository lock", func(t *testing.T) {
+		require := require.New(t)
+		f := newLocalCommitsFixture(t)
+		ws := f.workspace(t, "agent")
+		commitFiles(t, ws.WorktreePath, "one")
+		gitfixture.Run(t, ws.WorktreePath, "branch", "backup", "HEAD")
+
+		blockers, err := f.manager.Delete(t.Context(), ws.ID, false, func(context.Context) error {
+			gitfixture.Run(t, f.repo, "branch", "-D", "backup")
+			return nil
+		})
+
+		localErr, ok := errors.AsType[*workspace.LocalOnlyCommitsError](err)
+		require.True(ok, "want *LocalOnlyCommitsError, got %T (%v)", err, err)
+		require.Equal(1, localErr.Count)
+		require.Empty(blockers)
+		require.DirExists(ws.WorktreePath)
+	})
+
+	t.Run("commit made during shutdown still refuses when DiscardCommits is true", func(t *testing.T) {
+		require := require.New(t)
+		f := newLocalCommitsFixture(t)
+		ws := f.workspace(t, "agent")
+		commitFiles(t, ws.WorktreePath, "one")
+
+		blockers, err := f.manager.DeleteWithOptions(
+			t.Context(), ws.ID, workspace.DeleteOptions{DiscardCommits: true},
+			func(context.Context) error {
+				commitFiles(t, ws.WorktreePath, "late")
+				return nil
+			},
+		)
+
+		require.NoError(err)
+		require.Len(blockers, 1)
+		require.Contains(blockers[0], "moved to ")
+		require.DirExists(ws.WorktreePath)
+	})
+
+	t.Run("corrupt git metadata fails closed as dirty blocker", func(t *testing.T) {
+		require := require.New(t)
+		f := newLocalCommitsFixture(t)
+		ws := f.workspace(t, "agent")
+		commitFiles(t, ws.WorktreePath, "one")
+		require.NoError(os.WriteFile(filepath.Join(f.repo, ".git", "packed-refs"), []byte("broken\n"), 0o644))
+
+		blockers, err := f.manager.Delete(t.Context(), ws.ID, false, nil)
+		require.NoError(err)
+		require.NotEmpty(blockers)
+		require.DirExists(ws.WorktreePath)
 	})
 }

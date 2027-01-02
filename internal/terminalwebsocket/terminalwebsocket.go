@@ -46,10 +46,16 @@ func WriteHeartbeat(ctx context.Context, conn *websocket.Conn) error {
 // Accept upgrades a terminal connection with compression suited to repetitive
 // terminal repaint streams.
 func Accept(w http.ResponseWriter, r *http.Request) (*websocket.Conn, error) {
-	return websocket.Accept(w, r, &websocket.AcceptOptions{
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		InsecureSkipVerify: true,
 		CompressionMode:    websocket.CompressionContextTakeover,
 	})
+	if err != nil {
+		return nil, err
+	}
+	// The browser sends a whole paste as one message, often larger than 32 KiB.
+	conn.SetReadLimit(-1)
+	return conn, nil
 }
 
 // Dial opens an upstream terminal connection with the same compression policy
@@ -60,9 +66,14 @@ func Dial(
 	header http.Header,
 	client *http.Client,
 ) (*websocket.Conn, *http.Response, error) {
-	return websocket.Dial(ctx, url, &websocket.DialOptions{
+	conn, resp, err := websocket.Dial(ctx, url, &websocket.DialOptions{
 		HTTPClient:      client,
 		HTTPHeader:      header,
 		CompressionMode: websocket.CompressionContextTakeover,
 	})
+	if err == nil {
+		// On reconnect the host can replay 64 KiB of output in one message.
+		conn.SetReadLimit(-1)
+	}
+	return conn, resp, err
 }

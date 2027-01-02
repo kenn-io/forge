@@ -113,3 +113,25 @@ func TestStartupRestoresCadenceAndRetries(t *testing.T) {
 		})
 	}
 }
+
+func TestStartupRetriesFailedOrgRepo(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		listed := make(chan string, 101)
+		client := &mockClient{listOpenPRsFn: func(_ context.Context, _, name string) ([]*gh.PullRequest, error) {
+			listed <- name
+			return nil, nil
+		}}
+		s := orgTestRepos(t, 101, "", client)
+		repo := s.TrackedRepos()[90]
+		_, err := s.db.WriteDB().ExecContext(t.Context(), "UPDATE forge_repos SET last_sync_started_at=NULL,last_sync_completed_at=NULL WHERE id=?", s.TrackedRepos()[91].RepoID)
+		require.NoError(t, err)
+		require.NoError(t, s.db.UpdateRepoSyncCompleted(t.Context(), repo.RepoID, time.Now().UTC().Add(-time.Minute), "provider unavailable"))
+		s.updateHosts(func(h *providerHostState) {
+			h.rateTrackers = map[string]*RateTracker{"github.com": NewRateTracker(s.db, "github.com", "host", "rest")}
+		})
+		s.Start(t.Context())
+		synctest.Wait()
+		require.Len(t, listed, 1)
+		require.Equal(t, repo.Name, <-listed)
+	})
+}

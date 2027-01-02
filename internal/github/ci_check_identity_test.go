@@ -25,7 +25,15 @@ import (
 type actionsJob struct {
 	id, suite, workflow int64
 	event, name         string
+	status              string
 	conclusion          string
+}
+
+func (j actionsJob) checkStatus() string {
+	if j.status != "" {
+		return j.status
+	}
+	return "completed"
 }
 
 func (j actionsJob) url() string {
@@ -36,14 +44,15 @@ func restClientFor(jobs []actionsJob, refuseWorkflowRuns bool) *mockClient {
 	mock := &mockClient{}
 	runs := map[int64]*gh.WorkflowRun{}
 	for _, job := range jobs {
+		status := job.checkStatus()
 		mock.checkRuns = append(mock.checkRuns, &gh.CheckRun{
-			ID: new(job.id), Name: new(job.name), Status: new("completed"), Conclusion: new(job.conclusion),
+			ID: new(job.id), Name: new(job.name), Status: new(status), Conclusion: new(job.conclusion),
 			HTMLURL: new(job.url()), App: &gh.App{Name: new("GitHub Actions")},
 			CheckSuite: &gh.CheckSuite{ID: new(job.suite)},
 		})
 		runs[job.suite] = &gh.WorkflowRun{
 			ID: new(job.suite + 1), WorkflowID: new(job.workflow), CheckSuiteID: new(job.suite), Event: new(job.event),
-			Status: new("completed"), Conclusion: new(job.conclusion),
+			Status: new(status), Conclusion: new(job.conclusion),
 		}
 	}
 	mock.listAllWorkflowRunsFn = func(context.Context, string, string, string) ([]*gh.WorkflowRun, error) {
@@ -74,8 +83,8 @@ func checkContextNodes(jobs []actionsJob, workflowRuns bool) string {
 				conclusion, job.suite+1, job.event, job.workflow)
 		}
 		nodes = append(nodes, fmt.Sprintf(
-			`{"__typename":"CheckRun","databaseId":%d,"name":%q,"status":"COMPLETED","conclusion":%s,"detailsUrl":%q,"checkSuite":{%s}}`,
-			job.id, job.name, conclusion, job.url(), suite))
+			`{"__typename":"CheckRun","databaseId":%d,"name":%q,"status":%q,"conclusion":%s,"detailsUrl":%q,"checkSuite":{%s}}`,
+			job.id, job.name, strings.ToUpper(job.checkStatus()), conclusion, job.url(), suite))
 	}
 	return strings.Join(nodes, ",")
 }
@@ -220,11 +229,63 @@ func TestCIReadsAgreeOnWhichJobsAreCurrent(t *testing.T) {
 			want:       []checkRow{{"lint", "success"}, {"test", ""}},
 		},
 		{
-			name:    "without workflow access the newest suite's job replaces the failure",
+			name:    "without workflow access an older failure may belong to another workflow",
 			refused: true,
 			jobs: []actionsJob{
 				{id: 1, suite: 100, workflow: 7, event: "pull_request", name: "test", conclusion: "failure"},
+				{id: 2, suite: 200, workflow: 8, event: "pull_request", name: "test", conclusion: "success"},
+			},
+			wantStatus: "failure",
+			want:       []checkRow{{"test", "failure"}, {"test", "success"}},
+		},
+		{
+			name:    "without workflow access an older running job stays visible next to a newer pass",
+			refused: true,
+			jobs: []actionsJob{
+				{id: 1, suite: 100, workflow: 7, event: "pull_request", name: "test", conclusion: ""},
+				{id: 2, suite: 200, workflow: 8, event: "pull_request", name: "test", conclusion: "success"},
+			},
+			wantStatus: "pending",
+			want:       []checkRow{{"test", ""}, {"test", "success"}},
+		},
+		{
+			name:    "without workflow access an older failure stays visible in reversed response order",
+			refused: true,
+			jobs: []actionsJob{
+				{id: 2, suite: 200, workflow: 8, event: "pull_request", name: "test", conclusion: "success"},
+				{id: 1, suite: 100, workflow: 7, event: "pull_request", name: "test", conclusion: "failure"},
+			},
+			wantStatus: "failure",
+			want:       []checkRow{{"test", "failure"}, {"test", "success"}},
+		},
+		{
+			name:    "without workflow access an older queued or in-progress job stays visible next to a newer pass",
+			refused: true,
+			jobs: []actionsJob{
+				{id: 1, suite: 100, workflow: 7, event: "pull_request", name: "test", status: "queued"},
+				{id: 2, suite: 150, workflow: 8, event: "pull_request", name: "test", status: "in_progress"},
+				{id: 3, suite: 200, workflow: 9, event: "pull_request", name: "test", conclusion: "success"},
+			},
+			wantStatus: "pending",
+			want:       []checkRow{{"test", ""}, {"test", ""}, {"test", "success"}},
+		},
+		{
+			name:    "without workflow access a newer suite still replaces what passed or was cancelled",
+			refused: true,
+			jobs: []actionsJob{
+				{id: 1, suite: 100, workflow: 7, event: "pull_request", name: "test", conclusion: "cancelled"},
 				{id: 2, suite: 200, workflow: 7, event: "pull_request", name: "test", conclusion: "success"},
+				{id: 3, suite: 300, workflow: 7, event: "pull_request", name: "test", conclusion: "success"},
+			},
+			wantStatus: "success",
+			want:       []checkRow{{"test", "success"}},
+		},
+		{
+			name:    "without workflow access a rerun in the same suite replaces the failure",
+			refused: true,
+			jobs: []actionsJob{
+				{id: 1, suite: 100, workflow: 7, event: "pull_request", name: "test", conclusion: "failure"},
+				{id: 2, suite: 100, workflow: 7, event: "pull_request", name: "test", conclusion: "success"},
 			},
 			wantStatus: "success",
 			want:       []checkRow{{"test", "success"}},
@@ -284,6 +345,85 @@ func TestBulkReadStopsAskingOnlyTheRepositoryThatRefusedWorkflowRuns(t *testing.
 	read(fetcher.FetchRepoPRs(t.Context(), "owner", "private", false))
 
 	assert.Equal(t, []bool{true, false, true, true, false}, *asked)
+}
+
+// Once a REST read succeeds with workflow runs after an earlier GraphQL
+// refusal, the next bulk refresh asks for workflow runs again so a replaced
+// failure is not resurrected on the same commit.
+func TestRESTWorkflowRunReadClearsCachedBulkRefusal(t *testing.T) {
+	jobs := []actionsJob{
+		{id: 1, suite: 100, workflow: 7, event: "pull_request", name: "test", conclusion: "failure"},
+		{id: 2, suite: 200, workflow: 7, event: "pull_request", name: "test", conclusion: "success"},
+	}
+	var refuseBulk bool
+	refuseBulk = true
+	asked := []bool{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var request struct {
+			Query     string
+			Variables struct {
+				WorkflowRuns bool
+			}
+		}
+		if err := json.Unmarshal(body, &request, json.MatchCaseInsensitiveNames(true)); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if !strings.Contains(request.Query, "pullRequests(") {
+			_, _ = w.Write([]byte(`{"data":{"repository":{"mergeQueue":null}}}`))
+			return
+		}
+		asked = append(asked, request.Variables.WorkflowRuns)
+		if request.Variables.WorkflowRuns && refuseBulk {
+			_, _ = w.Write([]byte(`{"data":null,"errors":[{"type":"FORBIDDEN","message":"Resource not accessible by integration"}]}`))
+			return
+		}
+		node := graphQLPRNode(blockingChecksHead, "MERGEABLE", "", fmt.Sprintf(
+			`{"contexts":{"nodes":[%s],"pageInfo":{"hasNextPage":false}}}`,
+			checkContextNodes(jobs, request.Variables.WorkflowRuns)))
+		_, _ = fmt.Fprintf(w, `{"data":{"repository":{"pullRequests":{"totalCount":1,"nodes":[%s],`+
+			`"pageInfo":{"hasNextPage":false,"endCursor":""}}}}}`, node)
+	}))
+	t.Cleanup(srv.Close)
+
+	fetcher := NewGraphQLFetcherWithClient(githubv4.NewEnterpriseClient(srv.URL, srv.Client()), nil)
+	syncer, repo, repoID := seedBlockingChecksMR(t, restClientFor(jobs, false), "")
+	syncer.SetFetchers(map[string]*GraphQLFetcher{"github.com": fetcher})
+
+	// Initial bulk read gets refused and caches the refusal.
+	result, err := fetcher.FetchRepoPRs(t.Context(), "owner", "repo", false)
+	require.NoError(t, err)
+	require.Len(t, result.PullRequests, 1)
+	result.PullRequests[0].PR.Base.Ref = new("release/1.x")
+	t0 := time.Date(2026, 4, 28, 12, 0, 0, 0, time.UTC)
+	require.NoError(t, syncer.syncOpenMRFromBulk(t.Context(), repo, repoID,
+		snapshotRevisions(t, syncer.db, repoID, db.ArchiveItemTypeMergeRequest), t0, &result.PullRequests[0], false))
+	status, _ := storedCheckRows(t, syncer.db, repoID)
+	assert.Equal(t, "failure", status)
+
+	// Access returns: REST sees workflow runs, collapses the replaced failure to success,
+	// and clears the cached GraphQL refusal.
+	refuseBulk = false
+	syncer.SetClock(func() time.Time { return t0.Add(time.Minute) })
+	_, err = syncer.RefreshMRCIStatusOnProvider(t.Context(), repo, repoID, 1, blockingChecksHead)
+	require.NoError(t, err)
+	status, rows := storedCheckRows(t, syncer.db, repoID)
+	assert.Equal(t, "success", status)
+	assert.Equal(t, []checkRow{{"test", "success"}}, rows)
+
+	// Next bulk refresh asks for workflow runs again and stays green.
+	result, err = fetcher.FetchRepoPRs(t.Context(), "owner", "repo", false)
+	require.NoError(t, err)
+	require.Len(t, result.PullRequests, 1)
+	result.PullRequests[0].PR.Base.Ref = new("release/1.x")
+	require.NoError(t, syncer.syncOpenMRFromBulk(t.Context(), repo, repoID,
+		snapshotRevisions(t, syncer.db, repoID, db.ArchiveItemTypeMergeRequest), t0.Add(2*time.Minute), &result.PullRequests[0], false))
+	status, rows = storedCheckRows(t, syncer.db, repoID)
+	assert.Equal(t, "success", status)
+	assert.Equal(t, []checkRow{{"test", "success"}}, rows)
+	assert.Equal(t, []bool{true, false, true}, asked)
 }
 
 // A commit status can carry any name, so one named after a missing required

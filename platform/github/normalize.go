@@ -499,8 +499,10 @@ func NormalizeIssueCommentEvent(
 }
 
 // NormalizeCIChecks lists the current result of each check. Workflows can share
-// a job name, so workflowRuns tells their jobs apart. A check whose workflow run
-// is not listed counts as the same check as others of its app and name.
+// a job name, so workflowRuns tells their jobs apart. A check outside GitHub
+// Actions counts as the same check as others of its app and name. So does a job
+// whose workflow run is not listed, except that a later run does not hide its
+// failure or that it still runs: the later run may be of another workflow.
 func NormalizeCIChecks(
 	repo platform.RepoRef,
 	runs []*gh.CheckRun,
@@ -606,6 +608,9 @@ func assignmentSummary(eventType, actor, assignee string) string {
 type ciCheckCandidate struct {
 	check platform.CICheck
 	key   string
+	// job is set on a GitHub Actions job whose workflow run is not listed. It is
+	// the app+name key without the check suite ID.
+	job   string
 	suite int64
 	at    time.Time
 	id    int64
@@ -623,7 +628,15 @@ func normalizeCIChecks(
 		triggers[run.GetCheckSuiteID()] = triggerOf(run)
 	}
 	candidates := make([]ciCheckCandidate, 0, len(runs)+len(statuses))
+	newestSuite := make(map[string]int64)
 	for _, r := range runs {
+		suite := r.GetCheckSuite().GetID()
+		trigger, listed := triggers[suite]
+		key, job := checkRunDedupeKey(r, trigger), ""
+		if !listed && suite != 0 && key != "" && appName(r) == "GitHub Actions" {
+			job, key = key, fmt.Sprintf("%s\x00%d", key, suite)
+			newestSuite[job] = max(newestSuite[job], suite)
+		}
 		candidates = append(candidates, ciCheckCandidate{
 			check: platform.CICheck{
 				Repo:       repo,
@@ -638,8 +651,9 @@ func normalizeCIChecks(
 					timestampTime(r.CompletedAt),
 				),
 			},
-			key:   checkRunDedupeKey(r, triggers[r.GetCheckSuite().GetID()]),
-			suite: r.GetCheckSuite().GetID(),
+			key:   key,
+			job:   job,
+			suite: suite,
 			at:    checkRunRecency(r),
 			id:    r.GetID(),
 			order: len(candidates),
@@ -685,7 +699,15 @@ func normalizeCIChecks(
 		}
 	}
 	for _, key := range orderedKeys {
-		checks = append(checks, byName[key].check)
+		candidate := byName[key]
+		conclusion := candidate.check.Conclusion
+		if candidate.job != "" &&
+			candidate.suite < newestSuite[candidate.job] &&
+			candidate.check.Status == "completed" &&
+			(conclusionPassed(conclusion) || conclusion == "cancelled") {
+			continue
+		}
+		checks = append(checks, candidate.check)
 	}
 	sortCIChecksByName(checks)
 	return checks

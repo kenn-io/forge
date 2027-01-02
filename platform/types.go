@@ -96,6 +96,9 @@ type RepositoryMergeSettings struct {
 	AllowSquashMerge bool
 	AllowMergeCommit bool
 	AllowRebaseMerge bool
+	// FastForwardMerge is true when non-squash merges fast-forward without
+	// creating a merge commit (GitLab merge_method = "ff").
+	FastForwardMerge bool
 }
 
 type MergeRequest struct {
@@ -162,6 +165,9 @@ type MergeRequest struct {
 	// AutoMergeEnabledBy is the login of the user who enabled provider
 	// auto-merge, when the provider reports it.
 	AutoMergeEnabledBy string
+	// SquashOnMerge is true when the provider merge request has squashing
+	// enabled on the merge request itself (GitLab squash / squash_on_merge).
+	SquashOnMerge bool
 }
 
 type Issue struct {

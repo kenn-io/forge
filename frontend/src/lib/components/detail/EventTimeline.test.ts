@@ -385,8 +385,10 @@ describe("EventTimeline", () => {
       props: { events, initialEntryLimit: 50, itemIdentity: "github:acme/widget#42" },
     });
 
-    expect(document.querySelectorAll(".event-timeline .kit-timeline-item")).toHaveLength(50);
+    const mounted = () => document.querySelectorAll(".event-timeline .kit-timeline-item").length;
+    expect(mounted()).toBe(10);
     const loadButton = screen.getByRole("button", { name: "Show 1 more" });
+    await waitFor(() => expect(mounted()).toBe(50));
 
     await fireEvent.click(loadButton);
 
@@ -477,8 +479,19 @@ describe("EventTimeline", () => {
       itemIdentity: "github:acme/widget#42",
     });
 
-    expect(document.querySelectorAll(".event-timeline .kit-timeline-item")).toHaveLength(50);
+    await waitFor(() => {
+      expect(document.querySelectorAll(".event-timeline .kit-timeline-item")).toHaveLength(50);
+    });
     expect(screen.getByRole("button", { name: "Show 1 more" })).toBeTruthy();
+  });
+
+  it("mounts every initial entry at once when the reader returns to a scrolled timeline", () => {
+    const events = Array.from({ length: 30 }, (_, index) =>
+      makeEvent({ ID: index + 1, EventType: "assigned", DedupeKey: `assigned-${index + 1}` }),
+    );
+    renderTimeline({ props: { events, mountInStages: false, itemIdentity: "github:acme/widget#42" } });
+
+    expect(document.querySelectorAll(".event-timeline .kit-timeline-item")).toHaveLength(30);
   });
 
   it("renders force-push label, actor, and SHA transition", () => {
@@ -1516,6 +1529,69 @@ describe("EventTimeline", () => {
     expect(removeButton.disabled).toBe(false);
     await fireEvent.click(removeButton);
     expect(screen.queryByRole("button", { name: "Remove from batch" })).toBeNull();
+  });
+
+  it("drops a batched suggestion when a same-head refresh marks its thread outdated", async () => {
+    const applySuggestion = suggestionResult(true);
+    const baseThread = makeReviewThreadEvent().diff_thread!;
+    const currentEvent = makeReviewThreadEvent({
+      ID: 1,
+      CreatedAt: "2024-06-01T12:01:00Z",
+      Body: ["First suggestion.", "", "```suggestion", "return firstSuggestion();", "```"].join("\n"),
+      diff_thread: {
+        ...baseThread,
+        id: "thread-1",
+        diff_head_sha: "abc123",
+      },
+    });
+    const props = {
+      events: [currentEvent],
+      provider: "github",
+      platformHost: "github.com",
+      repoOwner: "acme",
+      repoName: "widget",
+      repoPath: "acme/widget",
+      number: 7,
+      currentHeadSHA: "abc123",
+      onApplySuggestion: applySuggestion,
+    };
+    const context = new Map([
+      [
+        STORES_KEY,
+        {
+          diff: makeDiffStore(),
+          diffReviewDraft: {
+            setRouteContext: vi.fn(),
+            isSubmitting: () => false,
+          },
+        },
+      ],
+    ]);
+    const { rerender } = renderTimeline({ props, context });
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Add suggestion to batch" })).toBeTruthy();
+    });
+    await fireEvent.click(screen.getByRole("button", { name: "Add suggestion to batch" }));
+    expect(screen.getByText("1 suggestion in batch")).toBeTruthy();
+
+    // A same-head refresh marks the thread outdated (for example after the base branch moved).
+    const outdatedEvent = makeReviewThreadEvent({
+      ...currentEvent,
+      diff_thread: {
+        ...currentEvent.diff_thread!,
+        metadata_json: JSON.stringify({ provider_outdated: true }),
+      },
+    });
+    await rerender({ ...props, events: [outdatedEvent], orderingEvents: [outdatedEvent] });
+    expect(screen.queryByText("1 suggestion in batch")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Commit batch" })).toBeNull();
+
+    // Hiding the outdated thread behind a timeline filter must not restore it to the batch.
+    await rerender({ ...props, events: [], orderingEvents: [outdatedEvent] });
+    expect(screen.queryByText("1 suggestion in batch")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Commit batch" })).toBeNull();
+    expect(applySuggestion).not.toHaveBeenCalled();
   });
 
   it.each([

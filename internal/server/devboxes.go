@@ -442,10 +442,6 @@ func (s *Server) registerDevboxTerminalAPI(api huma.API) {
 				return
 			}
 			defer local.Close(websocket.StatusNormalClosure, "controller detached")
-			if r.URL.Query().Get("protocol") == "acp" {
-				local.SetReadLimit(terminalwebsocket.ACPReadLimit)
-				peer.SetReadLimit(terminalwebsocket.ACPReadLimit)
-			}
 			fleetapi.BridgeWebSocketProxy(r.Context(), local, peer)
 		})
 	}

@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
 import { Effect } from "effect";
 import { tick } from "svelte";
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import Palette from "./PaletteRuntimeHarness.svelte";
 import { dispatchKeydown as dispatchKeydownWithRuntime } from "../../stores/keyboard/dispatch.svelte.js";
@@ -758,6 +758,44 @@ describe("Palette", () => {
       target: { value: "1234" },
     });
     expect(within(screen.getByRole("listbox", { name: "Search results" })).getByText("Exact match")).toBeTruthy();
+  });
+
+  it("previews a pull request while it is highlighted, and at once when it is chosen before that", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const pulls = [7, 8].map((number) => ({
+      ...mockPullFixture(42),
+      ID: number,
+      Number: number,
+      Title: `Fix ${number}`,
+    }));
+    const previewPull = vi.fn();
+    const stores = {
+      pulls: { getPulls: () => pulls, getSelectedPR: () => null },
+      issues: { getIssues: () => [], getSelectedIssue: () => null },
+      detail: { previewPull },
+    };
+    const client = makeGeneratedClient({
+      PullRequestsService: { listPulls: vi.fn(async () => pulls as unknown as PullRequest[]) },
+      IssuesService: { listIssues: vi.fn(async () => []) },
+    });
+    render(Palette, { props: { client, onOpenItem: vi.fn() }, context: new Map([[STORES_KEY, stores]]) });
+    openPalette();
+    await vi.advanceTimersByTimeAsync(0);
+    const input = screen.getByRole("textbox", { name: "Search command palette" });
+    await fireEvent.input(input, { target: { value: "pr:Fix" } });
+    const previewed = () => previewPull.mock.calls.map(([pull]) => pull.Number);
+
+    await fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(previewed()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const highlighted = previewed();
+    expect(new Set(highlighted).size).toBe(1);
+
+    await fireEvent.keyDown(input, { key: "ArrowUp" });
+    await fireEvent.keyDown(input, { key: "Enter" });
+    expect(previewed().length).toBe(highlighted.length + 1);
+    expect(previewed().at(-1)).not.toBe(highlighted[0]);
   });
 
   it("shows a repeated search's last results at once, then the server's current ones", async () => {

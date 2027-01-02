@@ -16,6 +16,7 @@ type PullRequestReviewThread struct {
 	IsOutdated        bool
 	Path              string
 	Side              string
+	StartSide         string
 	StartLine         *int
 	OriginalStartLine *int
 	Line              int

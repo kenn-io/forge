@@ -16082,7 +16082,8 @@ func (c *Client) DeleteDevboxWorkspaceWithResponse(ctx context.Context, options 
 	var err error
 
 	queryEncoding := map[string]runtime.QueryEncoding{
-		"force": {Style: "form", Explode: &[]bool{false}[0]},
+		"discard_commits": {Style: "form", Explode: &[]bool{false}[0]},
+		"force":           {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/devboxes/{connection_id}/workspaces/{id}",
@@ -43075,7 +43076,8 @@ func (c *Client) DeleteWorkspaceWithResponse(ctx context.Context, options *Delet
 	var err error
 
 	queryEncoding := map[string]runtime.QueryEncoding{
-		"force": {Style: "form", Explode: &[]bool{false}[0]},
+		"discard_commits": {Style: "form", Explode: &[]bool{false}[0]},
+		"force":           {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/workspaces/{id}",
@@ -45839,7 +45841,8 @@ func (c *Client) CreateDevboxWorkspaceRaw(ctx context.Context, httpClient *http.
 func (c *Client) DeleteDevboxWorkspaceRaw(ctx context.Context, httpClient *http.Client, options *DeleteDevboxWorkspaceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
 	queryEncoding := map[string]runtime.QueryEncoding{
-		"force": {Style: "form", Explode: &[]bool{false}[0]},
+		"discard_commits": {Style: "form", Explode: &[]bool{false}[0]},
+		"force":           {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/devboxes/{connection_id}/workspaces/{id}",
@@ -52665,7 +52668,8 @@ func (c *Client) GetWorkspaceLocalOnlyCommitsRaw(ctx context.Context, httpClient
 func (c *Client) DeleteWorkspaceRaw(ctx context.Context, httpClient *http.Client, options *DeleteWorkspaceRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
 	queryEncoding := map[string]runtime.QueryEncoding{
-		"force": {Style: "form", Explode: &[]bool{false}[0]},
+		"discard_commits": {Style: "form", Explode: &[]bool{false}[0]},
+		"force":           {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/workspaces/{id}",
@@ -53725,7 +53729,8 @@ func NewDeleteDevboxWorkspaceRequest(ctx context.Context, baseURL string, option
 	c := NewClient(apiClient)
 
 	queryEncoding := map[string]runtime.QueryEncoding{
-		"force": {Style: "form", Explode: &[]bool{false}[0]},
+		"discard_commits": {Style: "form", Explode: &[]bool{false}[0]},
+		"force":           {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/devboxes/{connection_id}/workspaces/{id}",
@@ -60966,7 +60971,8 @@ func NewDeleteWorkspaceRequest(ctx context.Context, baseURL string, options *Del
 	c := NewClient(apiClient)
 
 	queryEncoding := map[string]runtime.QueryEncoding{
-		"force": {Style: "form", Explode: &[]bool{false}[0]},
+		"discard_commits": {Style: "form", Explode: &[]bool{false}[0]},
+		"force":           {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/workspaces/{id}",
@@ -61979,6 +61985,7 @@ const (
 	ProblemErrorCodeWorkspaceAlreadyExists        ProblemErrorCode = "workspaceAlreadyExists"
 	ProblemErrorCodeWorkspaceDeletionInProgress   ProblemErrorCode = "workspaceDeletionInProgress"
 	ProblemErrorCodeWorkspaceDirectoryNotReusable ProblemErrorCode = "workspaceDirectoryNotReusable"
+	ProblemErrorCodeWorkspaceHasLocalCommits      ProblemErrorCode = "workspaceHasLocalCommits"
 	ProblemErrorCodeWorkspaceNotFound             ProblemErrorCode = "workspaceNotFound"
 	ProblemErrorCodeWorkspaceSetupInProgress      ProblemErrorCode = "workspaceSetupInProgress"
 	ProblemErrorCodeWorktreeDirty                 ProblemErrorCode = "worktreeDirty"
@@ -65213,6 +65220,9 @@ type DiscoverDevboxesQuery struct {
 
 type DeleteDevboxWorkspaceQuery struct {
 	Force *bool `json:"force,omitempty"`
+
+	// DiscardCommits Allow deleting a clean workspace when commits exist only in it.
+	DiscardCommits *bool `json:"discard_commits,omitempty"`
 }
 
 type GetDevboxWorkspaceQuery struct {
@@ -65368,6 +65378,9 @@ type ValidateFleetFilesystemRepoQuery struct {
 type DeleteFleetWorkspaceQuery struct {
 	// Force Forward force deletion to the owning host.
 	Force *bool `json:"force,omitempty"`
+
+	// DiscardCommits Forward discard_commits confirmation to the owning host.
+	DiscardCommits *bool `json:"discard_commits,omitempty"`
 }
 
 type GetFleetWorkspaceDiffQuery struct {
@@ -65931,6 +65944,9 @@ type GetWorkspaceLocalOnlyCommitsQuery struct {
 
 type DeleteWorkspaceQuery struct {
 	Force *bool `json:"force,omitempty"`
+
+	// DiscardCommits Allow deleting a clean workspace when commits exist only in it.
+	DiscardCommits *bool `json:"discard_commits,omitempty"`
 }
 
 type GetWorkspaceQuery struct {
@@ -74443,6 +74459,9 @@ type LocalOnlyCommitsResponse struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema *string `json:"$schema,omitempty"`
 
+	// CheckedIds Requested workspace IDs included in the count (excluding workspaces skipped as dirty).
+	CheckedIds []string `json:"checked_ids"`
+
 	// Count Commits that deleting these workspaces would leave unreachable.
 	Count int64 `json:"count"`
 }
@@ -74608,38 +74627,40 @@ type MergeRequest struct {
 	RequestedReviewers       []string          `json:"requested_reviewers,omitempty"`
 	RequestedTeams           []string          `json:"requested_teams,omitempty"`
 	ReviewDecisionObservedAt *time.Time        `json:"review_decision_observed_at,omitempty"`
+	SquashOnMerge            *bool             `json:"squash_on_merge,omitempty"`
 }
 
 type MergeRequestDetailResponse struct {
 	// Schema A URL to the JSON Schema for this object.
-	Schema               *string                                `json:"$schema,omitempty"`
-	AutoMergeEnabled     *bool                                  `json:"auto_merge_enabled,omitempty"`
-	AutoMergeEnabledBy   *string                                `json:"auto_merge_enabled_by,omitempty"`
-	Checks               []CICheck                              `json:"checks,omitempty"`
-	DeferredMergeFailure *DeferredMergeFailure                  `json:"deferred_merge_failure,omitempty"`
-	DeferredMergePending bool                                   `json:"deferred_merge_pending"`
-	DetailFetchedAt      *string                                `json:"detail_fetched_at,omitempty"`
-	DetailLoaded         bool                                   `json:"detail_loaded"`
-	DiffHeadSha          string                                 `json:"diff_head_sha"`
-	Events               []MergeRequestEventResponse            `json:"events"`
-	HeadRepoKind         MergeRequestDetailResponseHeadRepoKind `json:"head_repo_kind"`
-	MergeBaseSha         string                                 `json:"merge_base_sha"`
-	MergeQueue           *MergeQueueEntryResponse               `json:"merge_queue,omitempty"`
-	MergeQueueRemoval    *MergeQueueRemovalResponse             `json:"merge_queue_removal,omitempty"`
-	MergeQueueTarget     *MergeQueueTargetResponse              `json:"merge_queue_target,omitempty"`
-	MergeRequest         MergeRequest                           `json:"merge_request"`
-	PlatformBaseSha      string                                 `json:"platform_base_sha"`
-	PlatformHeadSha      string                                 `json:"platform_head_sha"`
-	PlatformHost         string                                 `json:"platform_host"`
-	Repo                 RepoRefResponse                        `json:"repo"`
-	RepoName             string                                 `json:"repo_name"`
-	RepoOwner            string                                 `json:"repo_owner"`
-	ReviewedHeadSha      string                                 `json:"reviewed_head_sha"`
-	Stack                *StackContextResponse                  `json:"stack,omitempty"`
-	Warnings             []string                               `json:"warnings,omitempty"`
-	WorkflowApproval     WorkflowApprovalResponse               `json:"workflow_approval"`
-	Workspace            *WorkspaceRef                          `json:"workspace,omitempty"`
-	WorktreeLinks        []WorktreeLinkResponse                 `json:"worktree_links"`
+	Schema                 *string                                `json:"$schema,omitempty"`
+	AutoMergeEnabled       *bool                                  `json:"auto_merge_enabled,omitempty"`
+	AutoMergeEnabledBy     *string                                `json:"auto_merge_enabled_by,omitempty"`
+	Checks                 []CICheck                              `json:"checks,omitempty"`
+	DeferredMergeFailure   *DeferredMergeFailure                  `json:"deferred_merge_failure,omitempty"`
+	DeferredMergePending   bool                                   `json:"deferred_merge_pending"`
+	DetailFetchedAt        *string                                `json:"detail_fetched_at,omitempty"`
+	DetailLoaded           bool                                   `json:"detail_loaded"`
+	DiffHeadSha            string                                 `json:"diff_head_sha"`
+	DisallowedMergeMethods []string                               `json:"disallowed_merge_methods,omitempty"`
+	Events                 []MergeRequestEventResponse            `json:"events"`
+	HeadRepoKind           MergeRequestDetailResponseHeadRepoKind `json:"head_repo_kind"`
+	MergeBaseSha           string                                 `json:"merge_base_sha"`
+	MergeQueue             *MergeQueueEntryResponse               `json:"merge_queue,omitempty"`
+	MergeQueueRemoval      *MergeQueueRemovalResponse             `json:"merge_queue_removal,omitempty"`
+	MergeQueueTarget       *MergeQueueTargetResponse              `json:"merge_queue_target,omitempty"`
+	MergeRequest           MergeRequest                           `json:"merge_request"`
+	PlatformBaseSha        string                                 `json:"platform_base_sha"`
+	PlatformHeadSha        string                                 `json:"platform_head_sha"`
+	PlatformHost           string                                 `json:"platform_host"`
+	Repo                   RepoRefResponse                        `json:"repo"`
+	RepoName               string                                 `json:"repo_name"`
+	RepoOwner              string                                 `json:"repo_owner"`
+	ReviewedHeadSha        string                                 `json:"reviewed_head_sha"`
+	Stack                  *StackContextResponse                  `json:"stack,omitempty"`
+	Warnings               []string                               `json:"warnings,omitempty"`
+	WorkflowApproval       WorkflowApprovalResponse               `json:"workflow_approval"`
+	Workspace              *WorkspaceRef                          `json:"workspace,omitempty"`
+	WorktreeLinks          []WorktreeLinkResponse                 `json:"worktree_links"`
 }
 
 type MergeRequestEventResponse struct {
@@ -74728,6 +74749,7 @@ type MergeRequestResponse struct {
 
 	// SearchScore Similarity to q when semantic is set; compare only within one response.
 	SearchScore      *float32                  `json:"search_score,omitempty"`
+	SquashOnMerge    *bool                     `json:"squash_on_merge,omitempty"`
 	Stack            *StackPlacementResponse   `json:"stack,omitempty"`
 	WorkflowApproval *WorkflowApprovalResponse `json:"workflow_approval,omitempty"`
 	Workspace        *WorkspaceRef             `json:"workspace,omitempty"`
@@ -75690,6 +75712,7 @@ type RepoListItemResponse struct {
 	Archived                *bool      `json:"Archived,omitempty"`
 	BitbucketRepositoryUUID *uuid.UUID `json:"BitbucketRepositoryUUID,omitempty"`
 	CreatedAt               time.Time  `json:"CreatedAt"`
+	FastForwardMerge        *bool      `json:"FastForwardMerge,omitempty"`
 	ID                      int64      `json:"ID"`
 	LastSyncCompletedAt     *time.Time `json:"LastSyncCompletedAt"`
 	LastSyncError           string     `json:"LastSyncError"`
@@ -75803,6 +75826,7 @@ type RepoResponse struct {
 	AllowSquashMerge        bool                         `json:"AllowSquashMerge"`
 	BitbucketRepositoryUUID *uuid.UUID                   `json:"BitbucketRepositoryUUID,omitempty"`
 	CreatedAt               time.Time                    `json:"CreatedAt"`
+	FastForwardMerge        *bool                        `json:"FastForwardMerge,omitempty"`
 	ID                      int64                        `json:"ID"`
 	LastSyncCompletedAt     *time.Time                   `json:"LastSyncCompletedAt"`
 	LastSyncError           string                       `json:"LastSyncError"`

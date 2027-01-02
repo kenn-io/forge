@@ -66,9 +66,14 @@ func Dial(
 	header http.Header,
 	client *http.Client,
 ) (*websocket.Conn, *http.Response, error) {
-	return websocket.Dial(ctx, url, &websocket.DialOptions{
+	conn, resp, err := websocket.Dial(ctx, url, &websocket.DialOptions{
 		HTTPClient:      client,
 		HTTPHeader:      header,
 		CompressionMode: websocket.CompressionContextTakeover,
 	})
+	if err == nil {
+		// On reconnect the host can replay 64 KiB of output in one message.
+		conn.SetReadLimit(-1)
+	}
+	return conn, resp, err
 }

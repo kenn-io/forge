@@ -203,6 +203,26 @@ func (a *ACP) Updates(after uint64) (ACPBatch, error) {
 	return encodeACPBatch(state, false)
 }
 
+func clonePublishedState(state ACPState) ACPState {
+	state.Elicitations = slices.Clone(state.Elicitations)
+	state.Queue = slices.Clone(state.Queue)
+	state.Steers = slices.Clone(state.Steers)
+	state.Turns = slices.Clone(state.Turns)
+	state.Withdrawn = slices.Clone(state.Withdrawn)
+	state.Uncertain = slices.Clone(state.Uncertain)
+	state.Notices = slices.Clone(state.Notices)
+	if state.Messages != nil {
+		messages := slices.Clone(state.Messages)
+		for i := range messages {
+			messages[i].ToolContent = slices.Clone(messages[i].ToolContent)
+			messages[i].Locations = slices.Clone(messages[i].Locations)
+			messages[i].Images = slices.Clone(messages[i].Images)
+		}
+		state.Messages = messages
+	}
+	return state
+}
+
 // copyChanges returns the published metadata, the published messages changed
 // since after, the current cursor, and whether a transcript reset requires a
 // full snapshot frame. Nothing it returns changes once mu is released, so it
@@ -211,17 +231,11 @@ func (a *ACP) copyChanges(after uint64) (ACPState, []ACPMessage, uint64, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.messageReset > after {
-		state := a.publishedStateLocked()
+		state := clonePublishedState(a.publishedStateLocked())
 		return state, nil, state.MessageCursor, true
 	}
-	state := a.publishedMetadataLocked()
+	state := clonePublishedState(a.publishedMetadataLocked())
 	state.MessageCursor = after
-	state.Elicitations = slices.Clone(state.Elicitations)
-	state.Queue = slices.Clone(state.Queue)
-	state.Steers = slices.Clone(state.Steers)
-	state.Turns = slices.Clone(state.Turns)
-	state.Withdrawn = slices.Clone(state.Withdrawn)
-	state.Uncertain = slices.Clone(state.Uncertain)
 	var changed []ACPMessage
 	for entry := a.firstChangeAfterLocked(after); entry != nil; entry = entry.Next() {
 		index := entry.Value.(*acpMessagePosition).index
@@ -231,6 +245,8 @@ func (a *ACP) copyChanges(after uint64) (ACPState, []ACPMessage, uint64, bool) {
 		}
 		message := a.publishedMessageLocked(index)
 		message.ToolContent = slices.Clone(message.ToolContent)
+		message.Locations = slices.Clone(message.Locations)
+		message.Images = slices.Clone(message.Images)
 		changed = append(changed, message)
 	}
 	return state, changed, a.messageCursor, false

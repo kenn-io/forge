@@ -52,6 +52,14 @@ func (r claudeTranscriptRecord) parent() string {
 	return r.LogicalParentUUID
 }
 
+func (r claudeTranscriptRecord) isQueuedPrompt() bool {
+	if r.Type != "attachment" || r.IsSidechain || r.IsMeta || r.IsCompactSummary {
+		return false
+	}
+	a := r.Attachment
+	return a.Type == "queued_command" && !a.IsMeta && (a.Origin == nil || a.Origin.Kind == "human") && a.CommandMode == "prompt"
+}
+
 func (r claudeTranscriptRecord) isConversationLeaf() bool {
 	if r.IsSidechain || r.IsMeta || r.IsCompactSummary {
 		return false
@@ -60,16 +68,18 @@ func (r claudeTranscriptRecord) isConversationLeaf() bool {
 	case "user", "assistant":
 		return true
 	case "attachment":
-		a := r.Attachment
-		return a.Type == "queued_command" && !a.IsMeta && (a.Origin == nil || a.Origin.Kind == "human") && a.CommandMode == "prompt"
+		return r.isQueuedPrompt()
 	}
 	return false
 }
 
-// isPrompt reports whether a user record is a human prompt rather than a tool
-// result or injected meta record.
+// isPrompt reports whether a record is a human prompt (ordinary or queued)
+// rather than a tool result or injected meta record.
 func (r claudeTranscriptRecord) isPrompt() bool {
-	if r.Type != "user" || r.IsMeta || r.IsCompactSummary {
+	if r.isQueuedPrompt() {
+		return true
+	}
+	if r.Type != "user" || r.IsSidechain || r.IsMeta || r.IsCompactSummary {
 		return false
 	}
 	blocks, _ := claudeBlocks(r.Message.Content)
@@ -179,16 +189,22 @@ func (r *claudeTranscriptReader) rebuildActiveBranch(transcript *acpMirrorTransc
 		cur = rec.parent()
 	}
 
-	// Build parent -> children links so sibling tool branches of an active
-	// assistant reply stay in the transcript, while branches that lead to
-	// another reply or an abandoned prompt (e.g. before /rewind) stay out.
+	// Build parent -> children links and group assistant records by active
+	// reply in a single pass so sibling tool branches of an active reply stay
+	// in the transcript while branches leading to another reply or an
+	// abandoned prompt stay out.
 	children := make(map[string][]string, len(r.entries))
+	replyRecords := make(map[string][]string, len(activeReplies))
 	for _, entry := range r.entries {
-		if entry.record.UUID == "" {
+		rec := entry.record
+		if rec.UUID == "" {
 			continue
 		}
-		if parent := entry.record.parent(); parent != "" {
-			children[parent] = append(children[parent], entry.record.UUID)
+		if parent := rec.parent(); parent != "" {
+			children[parent] = append(children[parent], rec.UUID)
+		}
+		if rec.Type == "assistant" && activeReplies[rec.Message.ID] {
+			replyRecords[rec.Message.ID] = append(replyRecords[rec.Message.ID], rec.UUID)
 		}
 	}
 
@@ -198,15 +214,11 @@ func (r *claudeTranscriptReader) rebuildActiveBranch(transcript *acpMirrorTransc
 	}
 	// Seed every assistant record belonging to an active reply (parallel tool
 	// calls share message.id) and walk its non-diverging descendants.
-	for replyID := range activeReplies {
-		var queue []string
-		for _, entry := range r.entries {
-			rec := entry.record
-			if rec.UUID == "" || rec.Type != "assistant" || rec.Message.ID != replyID {
-				continue
-			}
-			active[rec.UUID] = true
-			queue = append(queue, rec.UUID)
+	for replyID, seeds := range replyRecords {
+		queue := make([]string, 0, len(seeds))
+		for _, uuid := range seeds {
+			active[uuid] = true
+			queue = append(queue, uuid)
 		}
 		diverges := make(map[string]bool)
 		visited := make(map[string]bool)
@@ -284,9 +296,8 @@ func applyClaudeRecord(offset int64, parsed claudeTranscriptRecord, transcript *
 			applyClaudeUser(offset, parsed.Message.Content, transcript)
 		}
 	case "attachment":
-		a := parsed.Attachment
-		if a.Type == "queued_command" && !a.IsMeta && (a.Origin == nil || a.Origin.Kind == "human") && a.CommandMode == "prompt" {
-			applyClaudeUser(offset, a.Prompt, transcript)
+		if parsed.isQueuedPrompt() {
+			applyClaudeUser(offset, parsed.Attachment.Prompt, transcript)
 		}
 	case "assistant":
 		applyClaudeAssistant(offset, parsed.Message.ID, parsed.Message.Content, transcript)

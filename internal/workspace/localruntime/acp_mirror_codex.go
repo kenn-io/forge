@@ -80,10 +80,13 @@ func (r *codexReviewOutput) markdown() string {
 		return ""
 	}
 	var sections []string
-	if explanation := strings.TrimSpace(r.OverallExplanation); explanation != "" {
-		sections = append(sections, explanation)
-	} else if correctness := strings.TrimSpace(r.OverallCorrectness); correctness != "" {
+	correctness := strings.TrimSpace(r.OverallCorrectness)
+	explanation := strings.TrimSpace(r.OverallExplanation)
+	if correctness != "" {
 		sections = append(sections, correctness)
+	}
+	if explanation != "" && explanation != correctness {
+		sections = append(sections, explanation)
 	}
 	for _, finding := range r.Findings {
 		var parts []string
@@ -127,12 +130,42 @@ func (codexTranscriptReader) apply(offset int64, record []byte, transcript *acpM
 		parsed.Payload.Type != "item_completed" || len(parsed.Payload.Item) == 0 || string(parsed.Payload.Item) == "null" {
 		return
 	}
-	var item codexItem
-	if json.Unmarshal(parsed.Payload.Item, &item, jsontext.AllowInvalidUTF8(true)) != nil {
+	var header struct {
+		Type   string `json:"type"`
+		ID     string `json:"id"`
+		Status string `json:"status"`
+	}
+	if json.Unmarshal(parsed.Payload.Item, &header, jsontext.AllowInvalidUTF8(true)) != nil || header.Type == "" {
 		return
 	}
 	transcript.createdAt = parsed.Timestamp
 	id := acpTranscriptEntryID(offset, 0)
+	addRawItem := func() {
+		status := "completed"
+		if header.Status == "failed" || header.Status == "declined" {
+			status = "failed"
+		}
+		transcript.add(id, ACPMessage{
+			Role: "tool", Text: header.Type, ToolCallID: header.ID, Status: status, Kind: "other",
+			RawOutput: strings.ToValidUTF8(string(parsed.Payload.Item), "\uFFFD"),
+		})
+	}
+	switch header.Type {
+	case "ContextCompaction", "HookPrompt":
+		// Internal housekeeping and injected hook prompts are not shown.
+		return
+	case "UserMessage", "AgentMessage", "Plan", "Reasoning", "CommandExecution",
+		"FileChange", "McpToolCall", "WebSearch", "ImageView", "ImageGeneration",
+		"ExitedReviewMode":
+	default:
+		addRawItem()
+		return
+	}
+	var item codexItem
+	if json.Unmarshal(parsed.Payload.Item, &item, jsontext.AllowInvalidUTF8(true)) != nil {
+		addRawItem()
+		return
+	}
 	switch item.Type {
 	case "UserMessage":
 		transcript.add(id, ACPMessage{Role: "user", Text: item.text()})
@@ -199,19 +232,7 @@ func (codexTranscriptReader) apply(offset int64, record []byte, transcript *acpM
 		if text := item.ReviewOutput.markdown(); text != "" {
 			transcript.add(id, ACPMessage{Role: "assistant", Text: text, MessageID: item.ID})
 		} else {
-			transcript.add(id, ACPMessage{
-				Role: "tool", Text: item.Type, ToolCallID: item.ID, Status: "completed", Kind: "other",
-				RawOutput: strings.ToValidUTF8(string(parsed.Payload.Item), "\uFFFD"),
-			})
-		}
-	case "ContextCompaction", "HookPrompt":
-		// Internal housekeeping and injected hook prompts are not shown.
-	default:
-		if item.Type != "" {
-			transcript.add(id, ACPMessage{
-				Role: "tool", Text: item.Type, ToolCallID: item.ID, Status: "completed", Kind: "other",
-				RawOutput: strings.ToValidUTF8(string(parsed.Payload.Item), "\uFFFD"),
-			})
+			addRawItem()
 		}
 	}
 }

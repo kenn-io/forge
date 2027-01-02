@@ -730,14 +730,15 @@ func TestMirrorCodexShowsPlansReviewsMediaAndUnknownItems(t *testing.T) {
 {"timestamp":"2026-01-02T03:04:07Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"WebSearch","id":"w1","query":"go json v2 utf8"}}}
 {"timestamp":"2026-01-02T03:04:08Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"ImageView","id":"iv1","path":"/tmp/screen.png"}}}
 {"timestamp":"2026-01-02T03:04:09Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"ImageGeneration","id":"ig1","status":"completed","saved_path":"/tmp/out.png"}}}
-{"timestamp":"2026-01-02T03:04:10Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"ExitedReviewMode","id":"rev1","review_output":{"overall_explanation":"One issue found.","findings":[{"title":"Nil check","body":"Guard before deref.","code_location":{"absolute_file_path":"auth.go","line_range":{"start":12,"end":15}}}]}}}}
+{"timestamp":"2026-01-02T03:04:10Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"ExitedReviewMode","id":"rev1","review_output":{"overall_correctness":"patch is incorrect","overall_explanation":"One issue found.","findings":[{"title":"Nil check","body":"Guard before deref.","code_location":{"absolute_file_path":"auth.go","line_range":{"start":12,"end":15}}}]}}}}
 {"timestamp":"2026-01-02T03:04:11Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"ContextCompaction","id":"cc1"}}}
 {"timestamp":"2026-01-02T03:04:12Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"HookPrompt","id":"hp1"}}}
-{"timestamp":"2026-01-02T03:04:13Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"FutureWidget","id":"fw1","detail":"hello"}}}
+{"timestamp":"2026-01-02T03:04:13Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"FutureWidget","id":"fw1","content":"plain string","command":{"argv":["run"]},"detail":"hello"}}}
+{"timestamp":"2026-01-02T03:04:14Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"FutureWidget","id":"fw2","status":"failed","content":"boom"}}}
 `
 	_, chat, _, _ := newMirrorFixture(t, "codex", records, ACPMirrorStatus{Running: true})
 	messages := dormantState(t, chat).Messages
-	require.Len(t, messages, 7)
+	require.Len(t, messages, 8)
 	assert := assert.New(t)
 
 	assert.Equal("assistant", messages[1].Role)
@@ -757,6 +758,7 @@ func TestMirrorCodexShowsPlansReviewsMediaAndUnknownItems(t *testing.T) {
 	assert.Equal("completed", messages[4].Status)
 
 	assert.Equal("assistant", messages[5].Role)
+	assert.Contains(messages[5].Text, "patch is incorrect")
 	assert.Contains(messages[5].Text, "One issue found.")
 	assert.Contains(messages[5].Text, "**Nil check** (`auth.go:12-15`)")
 	assert.Contains(messages[5].Text, "Guard before deref.")
@@ -765,6 +767,11 @@ func TestMirrorCodexShowsPlansReviewsMediaAndUnknownItems(t *testing.T) {
 	assert.Equal("FutureWidget", messages[6].Text)
 	assert.Equal("completed", messages[6].Status)
 	assert.Contains(messages[6].RawOutput, `"detail":"hello"`)
+
+	assert.Equal("tool", messages[7].Role)
+	assert.Equal("FutureWidget", messages[7].Text)
+	assert.Equal("failed", messages[7].Status)
+	assert.Contains(messages[7].RawOutput, `"content":"boom"`)
 }
 
 func TestMirrorKeepsRecordsWithHalfEmoji(t *testing.T) {
@@ -847,6 +854,20 @@ func TestMirrorClaudeRewindDropsAbandonedTurns(t *testing.T) {
 		"compaction links via logicalParentUuid keep earlier history",
 	)
 
+	// Rewinding past an unanswered queued prompt drops it when its
+	// replacement shares the same assistant parent.
+	_, err = file.WriteString(
+		`{"type":"attachment","uuid":"q1","parentUuid":"a3","timestamp":"2026-01-02T03:04:10Z","attachment":{"type":"queued_command","commandMode":"prompt","prompt":"abandoned queued prompt"}}` + "\n" +
+			`{"type":"user","uuid":"u5","parentUuid":"a3","timestamp":"2026-01-02T03:04:10Z","message":{"role":"user","content":"replacement prompt"}}` + "\n",
+	)
+	require.NoError(t, err)
+	chat.pollMirror()
+	assert.Equal(
+		[]string{"first question", "Read a.go", "Read b.go", "first answer", "better question", "better answer", "replacement prompt"},
+		messageTexts(dormantState(t, chat)),
+		"rewinding past an unanswered queued prompt drops it",
+	)
+
 	// Rewinding all the way to root drops everything before the new root.
 	_, err = file.WriteString(
 		`{"type":"user","uuid":"u-root","parentUuid":null,"timestamp":"2026-01-02T03:04:11Z","message":{"role":"user","content":"fresh start"}}` + "\n",
@@ -854,4 +875,39 @@ func TestMirrorClaudeRewindDropsAbandonedTurns(t *testing.T) {
 	require.NoError(t, err)
 	chat.pollMirror()
 	assert.Equal([]string{"fresh start"}, messageTexts(dormantState(t, chat)))
+}
+
+func TestACPResetSnapshotClonesMutableStateForConcurrentUpdates(t *testing.T) {
+	view := &ACP{}
+	view.mu.Lock()
+	view.replaceMessagesLocked([]ACPMessage{
+		{ID: "m1", Role: "tool", Text: "run", ToolCallID: "c1", Status: "in_progress", ToolContent: []ACPToolContent{{Type: "content", Content: &ACPContent{Type: "text", Text: "a"}}}},
+		{ID: "m2", Role: "assistant", Text: "old"},
+	})
+	cursorBefore := view.messageCursor
+	view.replaceMessagesLocked([]ACPMessage{
+		{ID: "m1", Role: "tool", Text: "run", ToolCallID: "c1", Status: "completed", ToolContent: []ACPToolContent{{Type: "content", Content: &ACPContent{Type: "text", Text: "a"}}}},
+	})
+	view.mu.Unlock()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 50 {
+			view.mu.Lock()
+			view.state.Messages[0].ToolContent = append(view.state.Messages[0].ToolContent, ACPToolContent{Type: "content", Content: &ACPContent{Type: "text", Text: "x"}})
+			view.replaceMessagesLocked([]ACPMessage{
+				{ID: "m1", Role: "tool", Text: "run", ToolCallID: "c1", Status: "completed", ToolContent: []ACPToolContent{{Type: "content", Content: &ACPContent{Type: "text", Text: "a"}}}},
+			})
+			view.mu.Unlock()
+		}
+	}()
+	for range 50 {
+		batch, err := view.Updates(cursorBefore)
+		require.NoError(t, err)
+		var state ACPState
+		require.NoError(t, json.Unmarshal(batch.Data, &state))
+		require.Len(t, state.Messages, 1)
+	}
+	<-done
 }

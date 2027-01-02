@@ -7674,28 +7674,27 @@ func TestManagerEnsureTmuxCreatesSessionOnMiss(t *testing.T) {
 		[]string{"has-session", "-t", "=sess-B"},
 		argvs[0],
 	)
-	// new-session argv: "new-session -d -s sess-B -P -F #{window_id} -c /tmp/cwd <handoff> ; <lifecycle options>"
+	// new-session argv: "new-session -d -s sess-B -c /tmp/cwd <handoff> ; <lifecycle options>"
 	// where <handoff> is the /bin/sh env-file bootstrap that delivers
 	// the credential-sanitized environment and login shell to the pane.
 	wantLifecycle := []string{
 		"set-option", "-q", "-t", "=sess-B:", "destroy-unattached", "off", ";",
 		"set-option", "-q", "-t", "=sess-B:", "detach-on-destroy", "on", ";",
 		"if-shell", "-t", "=sess-B:", "-F", "#{==:#{window_linked},0}",
-		"set-option -q -w -t =sess-B: remain-on-exit off",
+		"set-option -q -w -t =sess-B: remain-on-exit off", ";",
+		"list-panes", "-a", "-f", "#{==:#{session_name},sess-B}",
+		"-F", "#{window_id}:#{window_linked}:#{remain-on-exit}:#{pane_id}:#{pane_dead}",
 	}
-	require.Len(argvs[1], 11+len(wantLifecycle))
+	require.Len(argvs[1], 8+len(wantLifecycle))
 	assert.Equal("new-session", argvs[1][0])
 	assert.Equal("-d", argvs[1][1])
 	assert.Equal("-s", argvs[1][2])
 	assert.Equal("sess-B", argvs[1][3])
-	assert.Equal("-P", argvs[1][4])
-	assert.Equal("-F", argvs[1][5])
-	assert.Equal("#{window_id}", argvs[1][6])
-	assert.Equal("-c", argvs[1][7])
-	assert.Equal("/tmp/cwd", argvs[1][8])
-	assert.Contains(argvs[1][9], "/bin/sh ")
-	assert.Equal(";", argvs[1][10])
-	assert.Equal(wantLifecycle, argvs[1][11:])
+	assert.Equal("-c", argvs[1][4])
+	assert.Equal("/tmp/cwd", argvs[1][5])
+	assert.Contains(argvs[1][6], "/bin/sh ")
+	assert.Equal(";", argvs[1][7])
+	assert.Equal(wantLifecycle, argvs[1][8:])
 	assert.Equal(
 		[]string{
 			"set-option", "-t", "=sess-B:",
@@ -8441,4 +8440,14 @@ func TestManagerEnsureTmuxAndStartupLifecycleResistHostileUserConfig(t *testing.
 	require.NotEmpty(createdWinID)
 	require.Equal("off", runTmux("show-options", "-qv", "-w", "-t", createdWinID, "remain-on-exit"),
 		"EnsureTmux must still configure remain-on-exit off on Forge's newly created window")
+
+	// A user after-new-session hook that links Forge's newly created window into
+	// an unowned session must leave that linked window's remain-on-exit intact.
+	runTmux("set-hook", "-g", "after-new-session", "link-window -s =forge-linked-out: -t =user-own:")
+	require.NoError(mgr.EnsureTmux(ctx, "forge-linked-out", dir))
+	runTmux("set-hook", "-gu", "after-new-session")
+	linkedOutWinID := runTmux("display-message", "-p", "-t", "=forge-linked-out:", "#{window_id}")
+	require.Equal("1", runTmux("display-message", "-p", "-t", linkedOutWinID, "#{window_linked}"))
+	require.Empty(runTmux("show-options", "-qv", "-w", "-t", linkedOutWinID, "remain-on-exit"),
+		"EnsureTmux must not mutate Forge's initial window once after-new-session linked it into an unowned session")
 }

@@ -5596,7 +5596,6 @@ func (m *Manager) newTmuxSession(
 	args := append([]string{
 		"new-session", "-d",
 		"-s", session,
-		"-P", "-F", "#{window_id}",
 		"-c", cwd,
 		paneCommand,
 		";",
@@ -5606,19 +5605,18 @@ func (m *Manager) newTmuxSession(
 		return err
 	}
 	created = true
-	if !dedicatedServer {
-		if windowID := localruntime.TmuxCreatedWindowID(out); windowID != "" {
-			if err := runBuiltCmd(ctx, m.tmuxExec(ctx, localruntime.TmuxWindowRemainOnExitOffArgs(windowID)...)); err != nil &&
-				!isTmuxKillSessionGone(err) {
-				if killErr := m.killTmuxSession(ctx, session); killErr != nil &&
-					!isTmuxKillSessionGone(killErr) {
-					return fmt.Errorf(
-						"configure tmux initial window lifecycle: %w; cleanup new tmux session: %w",
-						err, killErr,
-					)
-				}
-				return fmt.Errorf("configure tmux initial window lifecycle: %w", err)
+	windowRemainOffArgs, deadPaneKillArgs := localruntime.TmuxPostCreatePaneCleanupArgs(out, dedicatedServer)
+	if len(windowRemainOffArgs) > 0 {
+		if err := runBuiltCmd(ctx, m.tmuxExec(ctx, windowRemainOffArgs...)); err != nil &&
+			!localruntime.IsTmuxTargetGone(err) {
+			if killErr := m.killTmuxSession(ctx, session); killErr != nil &&
+				!isTmuxKillSessionGone(killErr) {
+				return fmt.Errorf(
+					"configure tmux initial window lifecycle: %w; cleanup new tmux session: %w",
+					err, killErr,
+				)
 			}
+			return fmt.Errorf("configure tmux initial window lifecycle: %w", err)
 		}
 	}
 	if err := m.setTmuxOwnerMarker(ctx, session); err != nil {
@@ -5651,6 +5649,19 @@ func (m *Manager) newTmuxSession(
 				)
 			}
 			return fmt.Errorf("hide tmux status: %w", err)
+		}
+	}
+	if len(deadPaneKillArgs) > 0 {
+		if err := runBuiltCmd(ctx, m.tmuxExec(ctx, deadPaneKillArgs...)); err != nil &&
+			!localruntime.IsTmuxTargetGone(err) {
+			if killErr := m.killTmuxSession(ctx, session); killErr != nil &&
+				!isTmuxKillSessionGone(killErr) {
+				return fmt.Errorf(
+					"clean up dead tmux initial panes: %w; cleanup new tmux session: %w",
+					err, killErr,
+				)
+			}
+			return fmt.Errorf("clean up dead tmux initial panes: %w", err)
 		}
 	}
 	return nil

@@ -1224,9 +1224,45 @@ func TestTmuxLauncherProtectsSessionsFromUserTmuxConfig(t *testing.T) {
 	require.Equal("off", runTmux("show-options", "-qv", "-w", "-t", createdWinID, "remain-on-exit"),
 		"Forge's newly created unlinked window must get remain-on-exit off even when after-new-session selects a linked window")
 
+	// A user after-new-session hook that links Forge's newly created window into
+	// an unowned session must leave that linked window's remain-on-exit intact.
+	runTmux("set-hook", "-g", "after-new-session", "link-window -s =forge-linked-out: -t =user-own:")
+	launcherLinkedOut := tmuxLauncher{
+		TmuxCommand: tmuxCmd,
+		Session:     "forge-linked-out",
+		OwnerMarker: "owner-1",
+		Pane:        tmuxAgentEnvPolicy.paneEnvironment(os.Environ(), []string{"sleep", "60"}, nil),
+	}
+	_, err = launcherLinkedOut.prepare(ctx)
+	require.NoError(err)
+	runTmux("set-hook", "-gu", "after-new-session")
+	linkedOutWinID := runTmux("display-message", "-p", "-t", "=forge-linked-out:", "#{window_id}")
+	require.Equal("1", runTmux("display-message", "-p", "-t", linkedOutWinID, "#{window_linked}"))
+	require.Empty(runTmux("show-options", "-qv", "-w", "-t", linkedOutWinID, "remain-on-exit"),
+		"new-session must not mutate Forge's initial window once after-new-session linked it into an unowned session")
+
+	// A blocking after-new-session hook can let a fast-exiting pane finish while
+	// inherited remain-on-exit is still on; Forge must still close the dead
+	// unlinked pane instead of leaving pane_dead=1 behind on shared servers.
+	runTmux("set-hook", "-g", "after-new-session", "run-shell 'sleep 0.2'")
+	launcherBlockingShared := tmuxLauncher{
+		TmuxCommand: tmuxCmd,
+		Session:     "forge-blocking-shared",
+		OwnerMarker: "owner-1",
+		Pane:        tmuxAgentEnvPolicy.paneEnvironment(os.Environ(), []string{"/bin/sh", "-c", "exit 0"}, nil),
+	}
+	_, err = launcherBlockingShared.prepare(ctx)
+	require.NoError(err)
+	runTmux("set-hook", "-gu", "after-new-session")
+	require.Eventually(func() bool {
+		err := exec.CommandContext(ctx, tmuxCmd[0], append(slices.Clone(tmuxCmd[1:]), "has-session", "-t", "=forge-blocking-shared:")...).Run()
+		return err != nil
+	}, 5*time.Second, 20*time.Millisecond, "fast-exiting pane behind a blocking after-new-session hook must not leave a dead pane on shared servers")
+
 	// On Forge's dedicated server (ConfigureServer=true), global remain-on-exit
 	// is set to off without installing any hooks so additional windows also
-	// close cleanly on exit.
+	// close cleanly on exit, and a blocking after-new-session hook still closes
+	// a fast-exiting initial pane cleanly.
 	dedicatedCmd := tmuxCommandWithConfig(t, privateTmuxOwner.Command(t, tmuxPath), conf)
 	runDedicated := func(args ...string) string {
 		t.Helper()
@@ -1254,6 +1290,31 @@ func TestTmuxLauncherProtectsSessionsFromUserTmuxConfig(t *testing.T) {
 	require.Eventually(func() bool {
 		return !strings.Contains(runDedicated("list-windows", "-t", "=forge-dedicated:", "-F", "#{window_name}"), "extra-win")
 	}, 5*time.Second, 20*time.Millisecond, "additional windows on Forge's dedicated server must close on exit without dead panes")
+
+	// Also verify a fresh dedicated server whose ~/.tmux.conf installs both
+	// remain-on-exit on and a blocking after-new-session hook closes a
+	// fast-exiting pane without leaving pane_dead=1 behind.
+	blockingConf := filepath.Join(dir, "tmux-blocking.conf")
+	require.NoError(os.WriteFile(blockingConf, []byte(
+		"set -g detach-on-destroy off\n"+
+			"set -gw remain-on-exit on\n"+
+			"set -g destroy-unattached on\n"+
+			"set-hook -g after-new-session \"run-shell 'sleep 0.2'\"\n",
+	), 0o600))
+	blockingDedicatedCmd := tmuxCommandWithConfig(t, privateTmuxOwner.Command(t, tmuxPath), blockingConf)
+	launcherBlockingDedicated := tmuxLauncher{
+		TmuxCommand:     blockingDedicatedCmd,
+		Session:         "forge-blocking-dedicated",
+		OwnerMarker:     "owner-1",
+		ConfigureServer: true,
+		Pane:            tmuxAgentEnvPolicy.paneEnvironment(os.Environ(), []string{"/bin/sh", "-c", "exit 0"}, nil),
+	}
+	_, err = launcherBlockingDedicated.prepare(ctx)
+	require.NoError(err)
+	require.Eventually(func() bool {
+		err := exec.CommandContext(ctx, blockingDedicatedCmd[0], append(slices.Clone(blockingDedicatedCmd[1:]), "has-session", "-t", "=forge-blocking-dedicated:")...).Run()
+		return err != nil
+	}, 5*time.Second, 20*time.Millisecond, "fast-exiting pane behind a blocking after-new-session hook must not leave a dead pane on dedicated servers")
 }
 
 func TestTmuxClipboardArgsMatchesTmux37ListKeysSpacing(t *testing.T) {

@@ -551,7 +551,7 @@ func TestRegisterProject_WithoutOriginHeadPreservesStatedAndPrefersMainOverHead(
 		projectID, _ := registered["id"].(string)
 
 		// Remove origin/HEAD and add an auxiliary fork pointing at trunk.
-		runGit(t, repoDir, "update-ref", "-d", "refs/remotes/origin/HEAD")
+		runGit(t, repoDir, "symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
 		runGit(t, repoDir, "update-ref", "refs/remotes/fork/trunk", "refs/heads/trunk")
 		runGit(t, repoDir, "symbolic-ref", "refs/remotes/fork/HEAD", "refs/remotes/fork/trunk")
 		srv.fleetWorktreeDiscoverer.refreshProject(ctx, projectID, repoDir)

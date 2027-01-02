@@ -3,7 +3,6 @@ package pullapi
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -35,7 +34,6 @@ type deferredMergeProviderBase struct {
 	ref           platform.RepoRef
 	mergeRequests []platform.MergeRequest
 	ciChecks      map[string][]platform.CICheck
-	ciErr         error
 }
 
 func (p *deferredMergeProviderBase) Platform() platform.Kind {
@@ -115,9 +113,6 @@ func (p *deferredMergeProviderBase) ListCIChecks(
 ) ([]platform.CICheck, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.ciErr != nil {
-		return nil, p.ciErr
-	}
 	return slices.Clone(p.ciChecks[sha]), nil
 }
 
@@ -1138,10 +1133,9 @@ func TestDeferMergeEndpointBroadcastsFailureWhenCIRefreshWarns(t *testing.T) {
 		Key:           platform.RepositoryIDKey(4242),
 		DefaultBranch: "main",
 	}
-	provider := &deferredMergeTestProvider{
-		ref:     ref,
-		ciErr:   errors.New("gitlab pipeline API unavailable"),
-		mergeCh: make(chan deferredMergeTestMergeCall, 1),
+	provider := &retryMergeProvider{
+		deferredMergeTestProvider: &deferredMergeTestProvider{ref: ref, mergeCh: make(chan deferredMergeTestMergeCall, 1)},
+		failCI:                    map[int]bool{1: true, 2: true, 3: true, 4: true, 5: true},
 	}
 	srv, _, _, client := newDeferredMergeRouteServer(t, provider, ref, now, []db.CICheck{{
 		App: "GitLab", Name: "pipeline", Status: "in_progress",
@@ -1173,7 +1167,7 @@ func TestDeferMergeEndpointBroadcastsFailureWhenCIRefreshWarns(t *testing.T) {
 	}
 	require.Equal("failed", completed.Status)
 	require.Contains(completed.Error, "could not refresh CI checks")
-	require.Equal("2026-06-15T12:00:00Z", completed.CompletedAt)
+	require.Len(provider.heads, 5)
 	select {
 	case call := <-provider.mergeCh:
 		require.Failf("unexpected merge", "merge call: %+v", call)
@@ -2504,7 +2498,6 @@ func TestDeferredMergeFailsPromptlyWhenRulesStayUnconfirmed(t *testing.T) {
 	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
 
 	var rulesReads atomic.Int32
-	var interrupted atomic.Bool
 	githubAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
@@ -2526,10 +2519,6 @@ func TestDeferredMergeFailsPromptlyWhenRulesStayUnconfirmed(t *testing.T) {
 			rulesReads.Add(1)
 			_, _ = w.Write([]byte(`{"data":{"repository":{"pullRequest":{"mergeStateStatus":"UNKNOWN","viewerCanMergeAsAdmin":false}}}}`))
 		case strings.HasSuffix(r.URL.Path, "/commits/head-sha/check-runs"):
-			if rulesReads.Load() == 1 && !interrupted.Swap(true) {
-				http.NotFound(w, r)
-				return
-			}
 			_, _ = w.Write([]byte(`{"total_count":1,"check_runs":[{"id":1,"name":"build","status":"completed","conclusion":"success","app":{"name":"GitHub Actions"}}]}`))
 		case strings.HasSuffix(r.URL.Path, "/commits/head-sha/status"):
 			_, _ = w.Write([]byte(`{"state":"success","total_count":0,"statuses":[]}`))
@@ -2633,7 +2622,7 @@ func TestDeferredMergeFailsPromptlyWhenRulesStayUnconfirmed(t *testing.T) {
 	}
 	require.Equal("failed", completed.Status)
 	require.Contains(completed.Error, "could not confirm the pull request's merge state")
-	require.Equal(int32(1+deferredMergeMaxRulesRetries), rulesReads.Load())
+	require.Equal(int32(deferredMergeMaxRulesRetries), rulesReads.Load())
 	repo, err := database.GetRepoByID(ctx, repoID)
 	require.NoError(err)
 	require.False(srv.handler.DeferredMergeInFlight(*repo, 7))

@@ -170,6 +170,9 @@ Immediate merge, not a queue target
 
 State machine (`internal/server/pullapi/deferred_merge.go::deferredMergeNextStep`):
 
+- If a CI refresh fails or warns, or the final pull request read fails, retry the whole poll on the next tick.
+  After a failed read, check the saved target and stack members, and stop on a blocker.
+  Fail the merge after five consecutive failed polls (`deferredMergeMaxReadFailures`). A poll without a read failure resets the count.
 - **WaitingForCI**
   - CI fails: Failed("a current CI check failed").
   - CI passes: go to Recheck.

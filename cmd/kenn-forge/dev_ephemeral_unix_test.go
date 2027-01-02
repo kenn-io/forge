@@ -82,13 +82,14 @@ func TestDevEphemeralDefaultStartsWithoutProviderAccess(t *testing.T) {
 		filepath.Join(commandDir, "scripts", "frontend-dev.sh"),
 		[]byte("#!/usr/bin/env sh\ntrap 'exit 0' INT TERM\nwhile :; do sleep 1; done\n"), 0o700,
 	))
-	airPath := filepath.Join(root, "air")
-	require.NoError(os.WriteFile(airPath, []byte(`#!/usr/bin/env sh
+	binDir := filepath.Join(root, "bin")
+	require.NoError(os.Mkdir(binDir, 0o700))
+	require.NoError(os.WriteFile(filepath.Join(binDir, "air"), []byte(`#!/usr/bin/env sh
 while [ "$1" != "--" ]; do shift; done
 shift
 exec "$FORGE_TEST_BIN" "$@"
 `), 0o700))
-	t.Setenv("AIR_BIN", airPath)
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("FORGE_TEST_BIN", forgeBin)
 	t.Setenv("KENN_FORGE_HOME", filepath.Join(root, "runtime"))
 	t.Setenv("BACKEND_ARGS", "")

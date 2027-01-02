@@ -105,7 +105,10 @@ jobs:
               - .github/scripts/configure-docker-mirror.sh
               - Makefile
               - mise.toml
+              - mise.lock
               - mise.ci.toml
+              - mise.ci.lock
+              - .mise/locks/**
               - .golangci.yml
               - .golangci.overlay.yml
               - .custom-gcl.yml
@@ -384,6 +387,15 @@ jobs:
           go-version-file: go.mod
           cache: false
 
+      # Tasks find their own tools, so keep mise's Go, Node and Vite+ off PATH.
+      - name: Set up mise
+        if: matrix.lane == 'go'
+        uses: jdx/mise-action@v5.2.7
+        with:
+          cache_save: ${{ github.ref == 'refs/heads/main' }}
+          env: false
+          add_shims_to_path: false
+
       - name: Restore Bun package downloads
         id: bun-cache
         uses: actions/cache/restore@v6.1.0
@@ -452,11 +464,11 @@ jobs:
         timeout-minutes: 2
         with:
           path: custom-gcl
-          key: custom-gcl-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('.custom-gcl.yml', 'Makefile') }}
+          key: custom-gcl-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('.custom-gcl.yml', 'mise.toml') }}
 
       - name: Build custom Go linter
         if: matrix.lane != 'frontend'
-        # Make rebuilds a binary older than .custom-gcl.yml or Makefile, which checkout just wrote.
+        # Make rebuilds a binary older than .custom-gcl.yml or mise.toml, which checkout just wrote.
         run: |
           if [ -x custom-gcl ]; then touch custom-gcl; fi
           make custom-gcl DOWNLOAD_RETRY="kit-retry 3 5"
@@ -483,11 +495,6 @@ jobs:
           key: golangci-${{ matrix.lane }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.custom-gcl.yml') }}-${{ steps.lint-start.outputs.hour }}
           restore-keys: |
             golangci-${{ matrix.lane }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.custom-gcl.yml') }}-
-
-      - name: Fetch Go checkers
-        if: matrix.lane == 'go'
-        # Go's -n preparation fetches tool modules without running the checkers.
-        run: GOFLAGS="${GOFLAGS:+$GOFLAGS }-n" kit-retry 3 5 make lint-config-check lint-workflow-retries huma-check
 
       - name: Check Go formatters
         if: matrix.lane == 'go'

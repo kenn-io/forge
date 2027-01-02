@@ -64,7 +64,6 @@ func TestGitLabContainerE2E(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Minute)
 	defer cancel()
 
-	image := envOrDefault("KENN_FORGE_GITLAB_IMAGE", "gitlab/gitlab-ce:19.1.1-ce.0")
 	rootPassword := envOrDefault("GITLAB_ROOT_PASSWORD", "V9q!T3m#R7p-L2x@N6s")
 	httpPort := envOrDefault("GITLAB_HTTP_PORT", freeLoopbackPort(t))
 	stackID := compose.StackIdentifier(envOrDefault("KENN_FORGE_GITLAB_COMPOSE_PROJECT", "kenn-forge-gitlab-e2e"))
@@ -76,7 +75,7 @@ func TestGitLabContainerE2E(t *testing.T) {
 
 	composeStack := stack.
 		WithEnv(map[string]string{
-			"KENN_FORGE_GITLAB_IMAGE": image,
+			"KENN_FORGE_GITLAB_IMAGE": os.Getenv("KENN_FORGE_GITLAB_IMAGE"), // docker-compose.yml names the default
 			"GITLAB_ROOT_PASSWORD":    rootPassword,
 			"GITLAB_HTTP_PORT":        httpPort,
 		}).

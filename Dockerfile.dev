@@ -1,30 +1,32 @@
+FROM jdxcode/mise:2026.12.23@sha256:dd4b1599cfb3b0d7c06ce8bb91e1bae6d54a871c9734daab45143dfcd176f8b9 AS mise
+
+FROM oven/bun:1.4.4@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d AS bun
+
+FROM node:26.13.0-bookworm-slim@sha256:add5c17c14752c54d2f3d519ec46a3815684d41c33f198bcb09fb998f7dcbf68 AS node
+
 FROM golang:1.27.5
 
 # "|" falls back to the source repo on any proxy error, including HTTP/2 stream resets mid-download.
 ENV GOPROXY="https://proxy.golang.org|direct"
 
-RUN apt-get update && apt-get install -y --no-install-recommends curl git make openssh-client openssl socat tmux unzip && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends curl git make openssh-client openssl socat tmux && rm -rf /var/lib/apt/lists/*
 
-# Bun from GitHub release (pinned to match frontend/package.json)
-ARG TARGETARCH
-RUN case "$TARGETARCH" in \
-      amd64) BUN_ARCH=x64 ;; \
-      arm64) BUN_ARCH=aarch64 ;; \
-      *) echo "unsupported arch: $TARGETARCH" && exit 1 ;; \
-    esac \
-    && curl -fsSL -o /tmp/bun.zip "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-${BUN_ARCH}.zip" \
-    && unzip -q /tmp/bun.zip -d /tmp/bun \
-    && mv /tmp/bun/bun-linux-${BUN_ARCH}/bun /usr/local/bin/bun \
-    && chmod +x /usr/local/bin/bun \
-    && rm -rf /tmp/bun /tmp/bun.zip
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+# The frontend service runs Vite+ on Node.
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+
+# Go live reload
+COPY --from=mise /usr/local/bin/mise /usr/local/bin/mise
+COPY docker/mise.toml docker/mise.lock /opt/forge/
+RUN cd /opt/forge && export MISE_DATA_DIR=/opt/mise MISE_TRUSTED_CONFIG_PATHS=/opt/forge \
+    && mise install \
+    && find $(mise bin-paths) -mindepth 1 -maxdepth 1 -type f -executable -exec ln -s {} /usr/local/bin/ \; \
+    && air -v
 
 # Compose and the fleet fixture mount volumes on these directories. A new volume
 # takes the owner of the directory it covers.
 RUN useradd --uid 1000 --create-home dev \
     && install -d -o dev -g dev /data /data/hub /data/member /go/cache /pki
 USER 1000:1000
-
-# Air for Go live reload
-RUN go install github.com/air-verse/air@v1.65.0
 
 WORKDIR /app

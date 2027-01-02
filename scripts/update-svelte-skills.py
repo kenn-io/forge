@@ -10,31 +10,16 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import urllib.error
 import urllib.parse
-import urllib.request
-from dataclasses import dataclass
 from pathlib import Path
 
 
-REPO_API_ROOT = "https://api.github.com/repos/sveltejs/ai-tools/contents"
-DEFAULT_REF = "e429cd783992de3d39770aab480c5489cd0a5dca"
-SKILLS_API_PATH = "tools/skills"
 MANIFEST_NAME = ".svelte-managed.json"
-SVELTE_MCP_VERSION = "0.1.24"
 
 TARGETS = {
     "codex": Path(".agents/skills"),
     "claude": Path(".claude/skills"),
 }
-
-
-@dataclass(frozen=True)
-class RemoteEntry:
-    entry_type: str
-    path: str
-    name: str
-    download_url: str | None = None
 
 
 def parse_args() -> argparse.Namespace:
@@ -45,23 +30,25 @@ def parse_args() -> argparse.Namespace:
         ),
         epilog=(
             "Notes:\n"
+            "- Run `make svelte-skills`. It passes the releases that mise.lock pins.\n"
             "- Run with Python 3.10+ and the Go toolchain specified in go.mod.\n"
             "- Reference links are parsed with the repo-pinned Goldmark via go run ./tools/svelterefs.\n"
             "- skills/ is checked-in source of truth.\n"
             "- .agents/skills/ and .claude/skills/ entries are managed as symlinks.\n"
             "- Existing non-symlink paths at target locations are preserved as local overrides.\n"
-            "- Default sync source is pinned to an immutable upstream commit.\n"
-            "- Pass --ref explicitly if you intentionally want a different upstream ref.\n"
             "- If an older clone still has generated directories where tracked symlinks should land, remove those directories once and rerun this command."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
-        "--ref",
-        default=DEFAULT_REF,
+        "--skill",
+        action="append",
+        nargs=2,
+        required=True,
+        metavar=("NAME", "DIR"),
         help=(
-            "Git ref to read from the upstream repository. Defaults to pinned "
-            f"commit {DEFAULT_REF}."
+            "A skill and the directory that holds its released files. Repeat for each skill."
+            " Skills that an earlier run installed and this list leaves out are removed."
         ),
     )
     parser.add_argument(
@@ -82,80 +69,16 @@ def repo_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
+def check_skill_name(name: str) -> None:
+    # The name becomes a directory that this script replaces or deletes.
+    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name) is None:
+        raise RuntimeError(f"Invalid skill name: {name!r}")
+
+
 def selected_targets(target_arg: str) -> dict[str, Path]:
     if target_arg == "all":
         return TARGETS.copy()
     return {target_arg: TARGETS[target_arg]}
-
-
-def fetch_json(url: str) -> object:
-    request = urllib.request.Request(
-        url,
-        headers={
-            "Accept": "application/vnd.github+json",
-            "User-Agent": "kenn-forge-svelte-skills",
-        },
-    )
-    with urllib.request.urlopen(request) as response:
-        return json.load(response)
-
-
-def contents_url(api_path: str, ref: str) -> str:
-    quoted_path = urllib.parse.quote(api_path.strip("/"), safe="/")
-    return f"{REPO_API_ROOT}/{quoted_path}?ref={urllib.parse.quote(ref, safe='')}"
-
-
-def list_remote_directory(api_path: str, ref: str) -> list[RemoteEntry]:
-    payload = fetch_json(contents_url(api_path, ref))
-    if not isinstance(payload, list):
-        raise RuntimeError(f"Unexpected API response for {api_path}")
-
-    entries: list[RemoteEntry] = []
-    for entry in payload:
-        entry_type = entry.get("type")
-        path = entry.get("path")
-        name = entry.get("name")
-        download_url = entry.get("download_url")
-
-        if not isinstance(entry_type, str) or not isinstance(path, str) or not isinstance(name, str):
-            raise RuntimeError(f"Malformed entry in GitHub API response for {api_path}")
-
-        if download_url is not None and not isinstance(download_url, str):
-            raise RuntimeError(f"Malformed download URL for {path}")
-
-        entries.append(
-            RemoteEntry(
-                entry_type=entry_type,
-                path=path,
-                name=name,
-                download_url=download_url,
-            )
-        )
-
-    return entries
-
-
-def download_file(url: str, destination: Path) -> None:
-    request = urllib.request.Request(url, headers={"User-Agent": "kenn-forge-svelte-skills"})
-    with urllib.request.urlopen(request) as response, destination.open("wb") as output:
-        shutil.copyfileobj(response, output)
-
-
-def download_directory(api_path: str, destination: Path, ref: str) -> None:
-    entries = list_remote_directory(api_path, ref)
-    destination.mkdir(parents=True, exist_ok=True)
-
-    for entry in entries:
-        target_path = destination / entry.name
-        if entry.entry_type == "dir":
-            download_directory(entry.path, target_path, ref)
-            continue
-
-        if entry.entry_type != "file" or entry.download_url is None:
-            raise RuntimeError(f"Unsupported entry in upstream skills tree: {entry.path}")
-
-        target_path.parent.mkdir(parents=True, exist_ok=True)
-        download_file(entry.download_url, target_path)
 
 
 def normalize_markdown_code_examples(text: str) -> str:
@@ -246,7 +169,7 @@ def apply_repo_skill_overrides(skill_name: str, source_dir: Path) -> None:
     text = skill_path.read_text()
     text = text.replace(
         "You have access to `@sveltejs/mcp` CLI for Svelte-specific assistance. Use these commands via `npx`:",
-        f"Use the repo-installed `@sveltejs/mcp@{SVELTE_MCP_VERSION}` CLI for Svelte-specific assistance:\n\n"
+        "Use the repo-installed `@sveltejs/mcp` CLI for Svelte-specific assistance:\n\n"
         "```bash\n"
         "vp exec -- svelte-mcp <command>\n"
         "```\n\n"
@@ -333,6 +256,8 @@ def read_managed_skills(shared_root: Path) -> set[str]:
     skills = payload.get("skills")
     if not isinstance(skills, list) or not all(isinstance(skill, str) for skill in skills):
         raise RuntimeError(f"Malformed managed skills manifest: {path}")
+    for skill in skills:
+        check_skill_name(skill)
 
     return set(skills)
 
@@ -430,18 +355,16 @@ def main() -> int:
     shared_root = root / "skills"
 
     print(f"repo: {root}")
-    print(f"upstream ref: {args.ref}")
     print("targets:")
     for name, rel_path in targets.items():
         print(f"  - {name}: {root / rel_path}")
     if args.dry_run:
         print("mode: dry-run")
 
-    upstream_skills = sorted(
-        [entry for entry in list_remote_directory(SKILLS_API_PATH, args.ref) if entry.entry_type == "dir"],
-        key=lambda entry: entry.name,
-    )
-    skill_names = [entry.name for entry in upstream_skills]
+    released = {name: Path(directory) for name, directory in sorted(args.skill)}
+    skill_names = list(released)
+    for skill_name in skill_names:
+        check_skill_name(skill_name)
     print("skills:")
     for skill_name in skill_names:
         print(f"  - {skill_name}")
@@ -452,16 +375,14 @@ def main() -> int:
         skill_name_set = set(skill_names)
         previous_managed = read_managed_skills(shared_root)
 
-        for skill in upstream_skills:
-            print(f"fetch: {skill.name}")
-            local_dir = workspace / skill.name
-            download_directory(skill.path, local_dir, args.ref)
+        for skill_name, released_dir in released.items():
+            if not (released_dir / "SKILL.md").is_file():
+                raise RuntimeError(f"{skill_name}: missing SKILL.md in {released_dir}")
 
-            if not (local_dir / "SKILL.md").is_file():
-                raise RuntimeError(f"{skill.name}: missing SKILL.md")
-
-            apply_repo_skill_overrides(skill.name, local_dir)
-            extracted[skill.name] = local_dir
+            local_dir = workspace / skill_name
+            shutil.copytree(released_dir, local_dir)
+            apply_repo_skill_overrides(skill_name, local_dir)
+            extracted[skill_name] = local_dir
 
         for skill_name, source_dir in extracted.items():
             install_directory(source_dir, shared_root / skill_name, args.dry_run)
@@ -494,9 +415,6 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except urllib.error.HTTPError as exc:
-        print(f"error: upstream fetch failed with HTTP {exc.code}: {exc.reason}", file=sys.stderr)
-        raise SystemExit(1)
     except Exception as exc:
         print(f"error: {exc}", file=sys.stderr)
         raise SystemExit(1)

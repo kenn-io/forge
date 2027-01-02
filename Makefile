@@ -20,27 +20,12 @@ GOPATH_FIRST := $(shell go env GOPATH | sed -E 's/^([A-Za-z]:)?([^;:]*).*/\1\2/'
 
 ROBOREV_SRC ?= $(HOME)/code/roborev
 ROBOREV_REF ?= main
-# renovate: datasource=go depName=go.kenn.io/kit
-HUMA_CHECK_VERSION := v0.88.0
-# fastgcl builds ./custom-gcl: golangci-lint with the kit analyzers and a faster
-# engine. .custom-gcl.yml pins the golangci-lint version, and each fastgcl
-# release supports exactly one, so update both together.
-FASTGCL_VERSION := v0.0.6
 GOLANGCI_LINT_CACHE ?= $(CURDIR)/.golangci-cache
 export GOLANGCI_LINT_CACHE
 CUSTOM_GCL := ./custom-gcl
 DOWNLOAD_RETRY ?= ./scripts/retry-linter-build.sh
-KIT_MODULE := go.kenn.io/kit
-# Tooling pin must match .custom-gcl.yml.
-# renovate: datasource=go depName=go.kenn.io/kit
-KIT_VERSION := v0.88.0
-KENNLINT := go run $(KIT_MODULE)/cmd/kennlint@$(KIT_VERSION)
 # Static-analysis and code-generation tools do not need VCS stamping.
 GO_ANALYSIS_ENV = GOFLAGS="$${GOFLAGS:+$$GOFLAGS }-buildvcs=false"
-AIR_BIN := $(shell if command -v air >/dev/null 2>&1; then command -v air; \
-	elif [ -n "$$(go env GOBIN)" ] && [ -x "$$(go env GOBIN)/air$(EXE_SUFFIX)" ]; then printf "%s" "$$(go env GOBIN)/air$(EXE_SUFFIX)"; \
-	elif [ -x "$(GOPATH_FIRST)/bin/air$(EXE_SUFFIX)" ]; then printf "%s" "$(GOPATH_FIRST)/bin/air$(EXE_SUFFIX)"; \
-	fi)
 # Compile without absolute source paths so every checkout and worktree shares
 # one Go build cache instead of each compiling its own copy of every package.
 # Read `go env` first so flags saved with `go env -w GOFLAGS=...` survive the
@@ -55,8 +40,6 @@ endif
 export GOFLAGS
 DEV_LOG_DIR ?= tmp/logs
 DEV_BACKEND_LOG ?= $(DEV_LOG_DIR)/backend-dev.log
-# renovate: datasource=npm depName=vite-plus
-VITE_PLUS_VERSION := 1.12.0
 VITE_PLUS_BIN := node ./node_modules/vite-plus/bin/vp
 VITE_PLUS_FRONTEND_BIN := node ../node_modules/vite-plus/bin/vp
 VITE_PLUS_PACKAGE_BIN := node ../../node_modules/vite-plus/bin/vp
@@ -65,8 +48,8 @@ DEV_CLONE_DB_DIR ?= tmp/dev-db-clone
 DEV_CLONE_PORT ?= 8092
 DEV_CLONE_FRONTEND_PORT ?= 5175
 
-.PHONY: ensure-embed-dir ensure-tmp-dir check-air air-install build build-release install \
-        rust-pty-manager rust-test vite-plus-install frontend-deps check-vite-plus-bin frontend githubapp-frontend frontend-dev frontend-dev-bun frontend-check frontend-check-no-deps frontend-check-core-no-deps frontend-effect-diagnostics api-generate roborev-api-generate \
+.PHONY: ensure-embed-dir ensure-tmp-dir build build-release install \
+        rust-pty-manager rust-test frontend-deps check-vite-plus-bin frontend githubapp-frontend frontend-dev frontend-dev-bun frontend-check frontend-check-no-deps frontend-check-core-no-deps frontend-effect-diagnostics api-generate roborev-api-generate \
         docs-frontmatter docs-build docs-check docs-screenshots docs-branding-check \
         dev dev-ephemeral dev-ephemeral-stop test test-short test-integration test-e2e test-e2e-roborev huma-check test-reboot-sim test-fleet-container test-fleet-drive-container test-gitlab-container gitlab-fixture-bake vet lint lint-check lint-ci lint-config lint-config-check custom-gcl fmt fmt-check nilaway \
         profile-workspace-switch otel-lgtm test-custom-gcl \
@@ -140,15 +123,6 @@ frontend-deps:
 check-vite-plus-bin:
 	@test -f node_modules/vite-plus/bin/vp || { echo "vite-plus is not installed; run make frontend-deps" >&2; exit 1; }
 
-# Install the global Vite+ launcher when it is not already on PATH.
-vite-plus-install:
-	@if command -v vp >/dev/null 2>&1; then \
-		vp --version | head -n 1; \
-	else \
-		echo "vp not found; installing vite-plus@$(VITE_PLUS_VERSION) with Bun"; \
-		bun install -g vite-plus@$(VITE_PLUS_VERSION); \
-	fi
-
 # Build frontend SPA and copy into embed directory
 frontend: frontend-deps
 	cd frontend && $(VITE_PLUS_FRONTEND_BIN) build --logLevel warn
@@ -170,7 +144,7 @@ frontend-dev:
 
 # Clone the configured database into this worktree and run the backend against it.
 # Override with DEV_CLONE_DB_DIR=... DEV_CLONE_PORT=... KENN_FORGE_CONFIG=...
-dev-clone-db: ensure-embed-dir check-air
+dev-clone-db: ensure-embed-dir
 	@clone_config="$$(KENN_FORGE_DEV_CLONE_DIR="$(abspath $(DEV_CLONE_DB_DIR))" KENN_FORGE_DEV_CLONE_PORT="$(DEV_CLONE_PORT)" ./scripts/dev-clone-db.sh)"; \
 		echo "cloned dev config: $$clone_config"; \
 		echo "cloned dev database: $(abspath $(DEV_CLONE_DB_DIR))/forge.db"; \
@@ -216,7 +190,7 @@ frontend-effect-diagnostics: check-vite-plus-bin
 # Check the header of every Markdown page. Forge serves the embedded MCP guidance
 # as it is, so it has none.
 docs-frontmatter:
-	$(KENNLINT) frontmatter -exclude internal/mcpserver/guidance.md -exclude CONTRIBUTING.md
+	mise run kennlint -- frontmatter -exclude internal/mcpserver/guidance.md -exclude CONTRIBUTING.md
 
 # Build the public documentation from the published screenshot assets.
 docs-build:
@@ -252,7 +226,7 @@ font-size-token-check: check-vite-plus-bin
 huma-route-check:
 	$(GO_ANALYSIS_ENV) go run ./tools/nohttpmux ./...
 
-# Keep the browser CI image in lockstep with the Playwright, Bun, and Vite+ pins
+# Keep the browser CI image and setup-vp in lockstep with the Playwright, Bun, and Vite+ pins
 playwright-version-check: check-vite-plus-bin
 	$(VITE_PLUS_BIN) exec -- node scripts/check-playwright-version.mjs
 
@@ -337,19 +311,8 @@ roborev-api-generate: frontend-deps
 	mv frontend/src/lib/api/roborev/generated-next frontend/src/lib/api/roborev/generated
 	go generate ./internal/apiclient/roborev
 
-# Ensure air is installed for backend live reload
-check-air:
-	@if [ -z "$(AIR_BIN)" ]; then \
-		echo "air not found. Install with: make air-install" >&2; \
-		exit 1; \
-	fi
-
-# Install air for backend live reload
-air-install:
-	go install github.com/air-verse/air@latest
-
 # Run Go server in dev mode with live reload and API artifact refresh (use alongside `make frontend-dev`)
-dev: ensure-embed-dir check-air
+dev: ensure-embed-dir
 	@mkdir -p "$(DEV_LOG_DIR)"
 	@echo "backend debug log: $${KENN_FORGE_LOG_FILE:-$(DEV_BACKEND_LOG)}"
 	@echo "backend console log level: $${KENN_FORGE_LOG_STDERR_LEVEL:-info}"
@@ -359,18 +322,18 @@ dev: ensure-embed-dir check-air
 		KENN_FORGE_LOG_LEVEL="$${KENN_FORGE_LOG_LEVEL:-debug}" \
 		KENN_FORGE_LOG_FILE="$${KENN_FORGE_LOG_FILE:-$(DEV_BACKEND_LOG)}" \
 		KENN_FORGE_LOG_STDERR_LEVEL="$${KENN_FORGE_LOG_STDERR_LEVEL:-info}" \
-		"$(AIR_BIN)" -c .air.toml -- serve -config "$(KENN_FORGE_CONFIG)" $(ARGS); \
+		mise run dev -- -config "$(KENN_FORGE_CONFIG)" $(ARGS); \
 	else \
 		KENN_FORGE_DEV_RESTART=1 \
 		KENN_FORGE_LOG_LEVEL="$${KENN_FORGE_LOG_LEVEL:-debug}" \
 		KENN_FORGE_LOG_FILE="$${KENN_FORGE_LOG_FILE:-$(DEV_BACKEND_LOG)}" \
 		KENN_FORGE_LOG_STDERR_LEVEL="$${KENN_FORGE_LOG_STDERR_LEVEL:-info}" \
-		"$(AIR_BIN)" -c .air.toml -- serve $(ARGS); \
+		mise run dev -- $(ARGS); \
 	fi
 
 # Run backend and frontend dev servers on free ports with isolated config/data and sync disabled.
 dev-ephemeral: ensure-embed-dir ensure-tmp-dir
-	go run ./tools/devephemeral $(ARGS)
+	mise run dev-ephemeral -- $(ARGS)
 
 # Stop an ephemeral dev stack from its status JSON.
 dev-ephemeral-stop:
@@ -458,20 +421,19 @@ vet: ensure-embed-dir
 # Verify mise is available for pinned repository tools.
 # Render .golangci.yml from kit's canonical config plus the overlay.
 lint-config:
-	$(KENNLINT) config
+	mise run kennlint -- config
 
 lint-config-check:
-	$(KENNLINT) config -check
+	mise run kennlint -- config -check
 
 # Build golangci-lint with the plugins in .custom-gcl.yml. Strip repo-local
 # Git env vars so a hook-spawned build does not inherit GIT_DIR. An existing
 # binary is reused while it comes from fastgcl and is newer than
-# .custom-gcl.yml and this file, which pin all versions.
+# .custom-gcl.yml and mise.toml, which pin all versions.
 custom-gcl:
-	@if [ -x "$(CUSTOM_GCL)" ] && [ "$(CUSTOM_GCL)" -nt .custom-gcl.yml ] && [ "$(CUSTOM_GCL)" -nt Makefile ]; then case "$$($(CUSTOM_GCL) version --short 2>/dev/null)" in *-custom-gcl-fast-*) exit 0;; esac; fi; \
+	@if [ -x "$(CUSTOM_GCL)" ] && [ "$(CUSTOM_GCL)" -nt .custom-gcl.yml ] && [ "$(CUSTOM_GCL)" -nt mise.toml ]; then case "$$($(CUSTOM_GCL) version --short 2>/dev/null)" in *-custom-gcl-fast-*) exit 0;; esac; fi; \
 	unset_args=$$(git rev-parse --local-env-vars 2>/dev/null | sed 's/^/-u /' | tr '\n' ' '); \
-	$(DOWNLOAD_RETRY) env $$unset_args GOFLAGS=-buildvcs=false \
-	go run go.kenn.io/fastgcl@$(FASTGCL_VERSION) -destination . -name custom-gcl
+	$(DOWNLOAD_RETRY) env $$unset_args GOFLAGS=-buildvcs=false mise run custom-gcl
 
 # Lint Go code and auto-fix where possible. Runs kit's shared policy through
 # custom-gcl (canonical golangci-lint plus kennlint analyzers).
@@ -522,7 +484,7 @@ tidy:
 
 # Install or update repo-local Svelte AI skills and per-agent symlinks
 svelte-skills:
-	python3 scripts/update-svelte-skills.py $(ARGS)
+	mise run svelte-skills -- $(ARGS)
 
 # Alias for explicit sync wording
 svelte-skills-sync: svelte-skills
@@ -549,7 +511,6 @@ help:
 	@echo "  build          - Build with embedded frontend"
 	@echo "  build-release  - Release build (optimized, stripped)"
 	@echo "  install        - Build and install to ~/.local/bin or GOPATH"
-	@echo "  air-install    - Install air live reload tool"
 	@echo ""
 	@echo "  dev            - Run Go server with air live reload, debug file logs, and info-level console logs"
 	@echo "  dev-ephemeral  - Run backend and frontend on free ports with copied DB state and sync disabled (ARGS=-sync opts in)"
@@ -557,7 +518,6 @@ help:
 	@echo "  dev-clone-db   - Clone current DB into tmp/dev-db-clone and run backend on DEV_CLONE_PORT (default 8092)"
 	@echo "  frontend-dev-clone-db - Run Vite against cloned DB backend (default port $(DEV_CLONE_FRONTEND_PORT))"
 	@echo "  frontend-deps  - Install Bun workspace dependencies for the frontend packages"
-	@echo "  vite-plus-install - Install global Vite+ launcher with Bun when vp is missing"
 	@echo "  frontend       - Build frontend SPA with Vite+"
 	@echo "  frontend-dev   - Install deps and run Vite dev server, logging to tmp/logs/frontend-dev.log (honors KENN_FORGE_CONFIG)"
 	@echo "  frontend-dev-bun - Install deps with Bun and run Vite+ dev server (honors KENN_FORGE_CONFIG)"
@@ -599,8 +559,8 @@ help:
 
 # Enforce the shared API contract without rewriting files during verification.
 huma-check:
-	$(GO_ANALYSIS_ENV) go run go.kenn.io/kit/cmd/huma-check@$(HUMA_CHECK_VERSION) -fix=false ./...
+	$(GO_ANALYSIS_ENV) mise run huma-check
 
 .PHONY: lint-workflow-retries
 lint-workflow-retries:
-	GOOS= GOARCH= go run go.kenn.io/kit/cmd/kennlint@v0.88.0 workflow-retries
+	mise run kennlint -- workflow-retries

@@ -6,8 +6,6 @@ import { fileURLToPath } from "node:url";
 
 const scriptPath = fileURLToPath(import.meta.url);
 const repoRoot = path.resolve(path.dirname(scriptPath), "..");
-// renovate: datasource=pypi depName=zensical
-const zensicalVersion = "0.0.51";
 
 const publishedFiles = new Set([
   "activity-relay.md",
@@ -219,7 +217,7 @@ export async function buildDocs() {
     );
     await copyFile(path.join(sourceDir, "zensical.toml"), path.join(stagingRoot, "zensical.toml"));
 
-    await run("uvx", ["--from", `zensical==${zensicalVersion}`, "zensical", "build"], {
+    await run("uv", ["run", "--isolated", "--frozen", "--project", sourceDir, "zensical", "build"], {
       cwd: stagingRoot,
       env: process.env,
     });

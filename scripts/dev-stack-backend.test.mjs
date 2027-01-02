@@ -20,8 +20,8 @@ test("backend dev launcher starts the explicit serve command", async (t) => {
   );
 
   const capturePath = fixture.capturePath("air");
-  const airPath = await fixture.executable(
-    "fake-air.sh",
+  await fixture.executable(
+    "air",
     '#!/usr/bin/env sh\nprintf "%s\\n" "$@" > "$CAPTURE_PATH"\n',
   );
 
@@ -29,10 +29,10 @@ test("backend dev launcher starts the explicit serve command", async (t) => {
     cwd: root,
     env: {
       ...process.env,
-      AIR_BIN: airPath,
       BACKEND_ARGS: "--read-only",
       CAPTURE_PATH: capturePath,
       KENN_FORGE_CONFIG: "/tmp/kenn-forge-dev/config.toml",
+      PATH: `${root}:${process.env.PATH}`,
     },
   });
 

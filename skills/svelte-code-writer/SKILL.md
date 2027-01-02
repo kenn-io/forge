@@ -7,7 +7,7 @@ description: CLI tools for Svelte 5 documentation lookup and code analysis. MUST
 
 ## CLI Tools
 
-Use the repo-installed `@sveltejs/mcp@0.1.24` CLI for Svelte-specific assistance:
+Use the repo-installed `@sveltejs/mcp` CLI for Svelte-specific assistance:
 
 ```bash
 vp exec -- svelte-mcp <command>

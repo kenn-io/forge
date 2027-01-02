@@ -1,17 +1,14 @@
-variable "GITLAB_VERSION" {
-  default = "19.1.1-ce.0"
-}
-
+# When unset, Dockerfile.fixture names the GitLab release.
 variable "GITLAB_BASE_IMAGE" {
-  default = "gitlab/gitlab-ce:${GITLAB_VERSION}"
+  default = null
 }
 
 variable "GITLAB_FIXTURE_RUNTIME_IMAGE" {
-  default = "kenn-forge/gitlab-ce-fixture-runtime:${GITLAB_VERSION}"
+  default = "kenn-forge/gitlab-ce-fixture-runtime"
 }
 
 variable "GITLAB_FIXTURE_IMAGE" {
-  default = "kenn-forge/gitlab-ce-fixture:${GITLAB_VERSION}"
+  default = "kenn-forge/gitlab-ce-fixture"
 }
 
 group "default" {
@@ -22,7 +19,7 @@ target "gitlab-fixture-runtime" {
   context = "scripts/e2e/gitlab"
   dockerfile = "Dockerfile.fixture"
   args = {
-    GITLAB_BASE_IMAGE = "${GITLAB_BASE_IMAGE}"
+    GITLAB_BASE_IMAGE = GITLAB_BASE_IMAGE
   }
   tags = ["${GITLAB_FIXTURE_RUNTIME_IMAGE}"]
 }

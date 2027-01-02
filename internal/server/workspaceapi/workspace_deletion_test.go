@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -582,4 +583,445 @@ func TestStartMarksInterruptedWorkspaceSetupFailed(t *testing.T) {
 	assert.Equal("error", got.Status)
 	require.NotNil(got.ErrorMessage)
 	assert.Equal(interruptedWorkspaceSetupMessage, *got.ErrorMessage)
+}
+
+func insertDeletionTestWorkspaceWithBranch(
+	t *testing.T, database *db.DB, id, branch, path string, itemNumber int,
+) {
+	t.Helper()
+	require.NoError(t, database.InsertWorkspace(t.Context(), &db.Workspace{
+		ID:              id,
+		Platform:        "github",
+		PlatformHost:    "github.com",
+		RepoOwner:       "acme",
+		RepoName:        "widget",
+		ItemType:        db.WorkspaceItemTypePullRequest,
+		ItemNumber:      itemNumber,
+		GitHeadRef:      branch,
+		WorkspaceBranch: branch,
+		WorktreePath:    path,
+		TmuxSession:     "kenn-forge-" + id,
+		Status:          "ready",
+	}))
+}
+
+// runConcurrentSharedCommitDeletes runs two DeleteWorkspace calls so both pass
+// preflight and reach status "deleting" before either acquires the repository
+// lock for final cleanup.
+func runConcurrentSharedCommitDeletes(
+	t *testing.T,
+	database *db.DB,
+	manager *workspace.Manager,
+	first, second *DeleteWorkspaceInput,
+) (error, error) {
+	t.Helper()
+	var admittedMu sync.Mutex
+	admitted := map[string]bool{}
+	bothAdmitted := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(bothAdmitted) }) }
+	handler := New(Deps{
+		DB:         database,
+		Workspaces: manager,
+		Broadcast: func(event Event) uint64 {
+			if event.Type != "workspace_status" {
+				return 1
+			}
+			data, ok := event.Data.(map[string]string)
+			if !ok {
+				return 1
+			}
+			id := data["id"]
+			if id != first.ID && id != second.ID {
+				return 1
+			}
+			admittedMu.Lock()
+			firstAdmission := !admitted[id]
+			if firstAdmission {
+				admitted[id] = true
+				if len(admitted) == 2 {
+					release()
+				}
+			}
+			admittedMu.Unlock()
+			if firstAdmission {
+				select {
+				case <-bothAdmitted:
+				case <-t.Context().Done():
+				}
+			}
+			return 1
+		},
+	})
+
+	errs := make([]error, 2)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		defer release()
+		_, errs[0] = handler.DeleteWorkspace(t.Context(), first)
+	}()
+	go func() {
+		defer wg.Done()
+		defer release()
+		_, errs[1] = handler.DeleteWorkspace(t.Context(), second)
+	}()
+	wg.Wait()
+	return errs[0], errs[1]
+}
+
+func TestDeleteWorkspaceConcurrentSharedCommitPreservesOneAndDeletesOther(t *testing.T) {
+	t.Parallel()
+	assert := assert.New(t)
+	require := require.New(t)
+	database := dbtest.Open(t)
+	base := t.TempDir()
+	repo := gitfixture.NewRepository(t, false)
+	gitfixture.Run(t, repo.Dir, "remote", "add", "origin", "https://github.com/acme/widget.git")
+
+	designPath := filepath.Join(base, "ws-design")
+	previewPath := filepath.Join(base, "ws-preview")
+	gitfixture.Run(t, repo.Dir, "worktree", "add", designPath, "-b", "kenn-forge/pr-101", "HEAD")
+	gitfixture.Run(t, designPath, "commit", "--allow-empty", "-m", "shared commit")
+	sharedSHA := strings.TrimSpace(string(gitfixture.Run(t, designPath, "rev-parse", "HEAD")))
+	gitfixture.Run(t, repo.Dir, "worktree", "add", previewPath, "-b", "kenn-forge/pr-102", sharedSHA)
+
+	insertDeletionTestWorkspaceWithBranch(t, database, "ws-design", "kenn-forge/pr-101", designPath, 101)
+	insertDeletionTestWorkspaceWithBranch(t, database, "ws-preview", "kenn-forge/pr-102", previewPath, 102)
+
+	manager := workspacetest.NewManager(t, database, base)
+	manager.SetWorktreeBasePathResolver(func(context.Context, workspace.WorktreeBaseRepository) (string, bool, error) {
+		return repo.Dir, true, nil
+	})
+
+	// Both pre-delete checks see 0 commits before either delete starts.
+	designCount, _, designToken, err := manager.LocalOnlyCommitsChecked(t.Context(), []string{"ws-design"}, false)
+	require.NoError(err)
+	assert.Equal(0, designCount)
+	assert.Empty(designToken)
+	previewCount, _, previewToken, err := manager.LocalOnlyCommitsChecked(t.Context(), []string{"ws-preview"}, false)
+	require.NoError(err)
+	assert.Equal(0, previewCount)
+	assert.Empty(previewToken)
+
+	errDesign, errPreview := runConcurrentSharedCommitDeletes(
+		t, database, manager,
+		&DeleteWorkspaceInput{ID: "ws-design"},
+		&DeleteWorkspaceInput{ID: "ws-preview"},
+	)
+
+	var keptID, keptPath string
+	var refusedErr error
+	switch {
+	case errDesign == nil && errPreview != nil:
+		keptID, keptPath, refusedErr = "ws-preview", previewPath, errPreview
+		assert.NoDirExists(designPath)
+	case errPreview == nil && errDesign != nil:
+		keptID, keptPath, refusedErr = "ws-design", designPath, errDesign
+		assert.NoDirExists(previewPath)
+	default:
+		require.Failf("expected one delete to succeed and one to refuse", "design=%v preview=%v", errDesign, errPreview)
+	}
+
+	problem, ok := errors.AsType[*httpapi.ProblemError](refusedErr)
+	require.True(ok, "want *ProblemError, got %T", refusedErr)
+	assert.Equal(http.StatusConflict, problem.Status)
+	assert.Equal(httpapi.CodeWorkspaceHasLocalCommits, problem.Code)
+	assert.Equal(1, problem.Details["commitCount"])
+	retryToken, _ := problem.Details["discardToken"].(string)
+	require.NotEmpty(retryToken)
+	assert.DirExists(keptPath)
+	assert.Equal(sharedSHA, strings.TrimSpace(string(gitfixture.Run(t, keptPath, "rev-parse", "HEAD"))))
+
+	kept, err := database.GetWorkspace(t.Context(), keptID)
+	require.NoError(err)
+	require.NotNil(kept)
+	assert.Contains([]string{"ready", "deletion_failed"}, kept.Status)
+
+	handler := New(Deps{DB: database, Workspaces: manager})
+	_, err = handler.DeleteWorkspace(t.Context(), &DeleteWorkspaceInput{
+		ID:             keptID,
+		DiscardCommits: true,
+		DiscardToken:   retryToken,
+	})
+	require.NoError(err)
+	assert.NoDirExists(keptPath)
+}
+
+func TestRunWorkspaceDeletionBothAdmittedSerializesUnderRepoLock(t *testing.T) {
+	t.Parallel()
+	assert := assert.New(t)
+	require := require.New(t)
+	database := dbtest.Open(t)
+	base := t.TempDir()
+	repo := gitfixture.NewRepository(t, false)
+	gitfixture.Run(t, repo.Dir, "remote", "add", "origin", "https://github.com/acme/widget.git")
+
+	designPath := filepath.Join(base, "ws-design")
+	previewPath := filepath.Join(base, "ws-preview")
+	gitfixture.Run(t, repo.Dir, "worktree", "add", designPath, "-b", "kenn-forge/pr-111", "HEAD")
+	gitfixture.Run(t, designPath, "commit", "--allow-empty", "-m", "shared commit")
+	sharedSHA := strings.TrimSpace(string(gitfixture.Run(t, designPath, "rev-parse", "HEAD")))
+	gitfixture.Run(t, repo.Dir, "worktree", "add", previewPath, "-b", "kenn-forge/pr-112", sharedSHA)
+
+	insertDeletionTestWorkspaceWithBranch(t, database, "ws-design", "kenn-forge/pr-111", designPath, 111)
+	insertDeletionTestWorkspaceWithBranch(t, database, "ws-preview", "kenn-forge/pr-112", previewPath, 112)
+
+	manager := workspacetest.NewManager(t, database, base)
+	manager.SetWorktreeBasePathResolver(func(context.Context, workspace.WorktreeBaseRepository) (string, bool, error) {
+		return repo.Dir, true, nil
+	})
+	handler := New(Deps{DB: database, Workspaces: manager})
+
+	// Phase 1: wait until both deletes have passed preflight while both rows are still "ready".
+	// Phase 2: wait until both rows have transitioned to "deleting" before either acquires the repo lock.
+	var preflightWG, deletingWG sync.WaitGroup
+	preflightWG.Add(2)
+	deletingWG.Add(2)
+
+	runOne := func(id string) error {
+		admitted := false
+		failurePersisted := false
+		err := handler.runWorkspaceDeletion(t.Context(), id, nil, workspace.DeleteOptions{
+			OnLockedFailure: func(lockCtx context.Context, lockErr error) {
+				if !admitted || failurePersisted {
+					return
+				}
+				handler.persistWorkspaceDeletionFailure(lockCtx, id, lockErr.Error())
+				failurePersisted = true
+			},
+		}, func(admitCtx context.Context) error {
+			preflightWG.Done()
+			preflightWG.Wait()
+			started, err := database.BeginWorkspaceDeletion(admitCtx, id)
+			if err != nil {
+				deletingWG.Done()
+				return err
+			}
+			if !started {
+				deletingWG.Done()
+				return errWorkspaceDeletionInProgress
+			}
+			admitted = true
+			deletingWG.Done()
+			deletingWG.Wait()
+			return nil
+		})
+		if err != nil && admitted && !failurePersisted {
+			handler.persistWorkspaceDeletionFailure(t.Context(), id, err.Error())
+		}
+		return err
+	}
+
+	errs := make([]error, 2)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		errs[0] = runOne("ws-design")
+	}()
+	go func() {
+		defer wg.Done()
+		errs[1] = runOne("ws-preview")
+	}()
+	wg.Wait()
+
+	var keptID, keptPath string
+	var refusedErr error
+	switch {
+	case errs[0] == nil && errs[1] != nil:
+		keptID, keptPath, refusedErr = "ws-preview", previewPath, errs[1]
+		assert.NoDirExists(designPath)
+	case errs[1] == nil && errs[0] != nil:
+		keptID, keptPath, refusedErr = "ws-design", designPath, errs[0]
+		assert.NoDirExists(previewPath)
+	default:
+		require.Failf("expected one delete to succeed and one to refuse under repo lock", "design=%v preview=%v", errs[0], errs[1])
+	}
+
+	localErr, ok := errors.AsType[*workspace.LocalOnlyCommitsError](refusedErr)
+	require.True(ok, "want *LocalOnlyCommitsError, got %T (%v)", refusedErr, refusedErr)
+	assert.Equal(1, localErr.Count)
+	require.NotEmpty(localErr.DiscardToken)
+	assert.DirExists(keptPath)
+	assert.Equal(sharedSHA, strings.TrimSpace(string(gitfixture.Run(t, keptPath, "rev-parse", "HEAD"))))
+
+	kept, err := database.GetWorkspace(t.Context(), keptID)
+	require.NoError(err)
+	require.NotNil(kept)
+	assert.Equal("deletion_failed", kept.Status)
+}
+
+func TestDeleteWorkspaceConcurrentScopedDiscardTokensPreserveSharedCommit(t *testing.T) {
+	t.Parallel()
+	assert := assert.New(t)
+	require := require.New(t)
+	database := dbtest.Open(t)
+	base := t.TempDir()
+	repo := gitfixture.NewRepository(t, false)
+	gitfixture.Run(t, repo.Dir, "remote", "add", "origin", "https://github.com/acme/widget.git")
+
+	designPath := filepath.Join(base, "ws-design")
+	previewPath := filepath.Join(base, "ws-preview")
+	gitfixture.Run(t, repo.Dir, "worktree", "add", designPath, "-b", "kenn-forge/pr-201", "HEAD")
+	gitfixture.Run(t, designPath, "commit", "--allow-empty", "-m", "shared commit")
+	sharedSHA := strings.TrimSpace(string(gitfixture.Run(t, designPath, "rev-parse", "HEAD")))
+	gitfixture.Run(t, repo.Dir, "worktree", "add", previewPath, "-b", "kenn-forge/pr-202", sharedSHA)
+	gitfixture.Run(t, designPath, "commit", "--allow-empty", "-m", "design unique")
+	gitfixture.Run(t, previewPath, "commit", "--allow-empty", "-m", "preview unique")
+
+	insertDeletionTestWorkspaceWithBranch(t, database, "ws-design", "kenn-forge/pr-201", designPath, 201)
+	insertDeletionTestWorkspaceWithBranch(t, database, "ws-preview", "kenn-forge/pr-202", previewPath, 202)
+
+	manager := workspacetest.NewManager(t, database, base)
+	manager.SetWorktreeBasePathResolver(func(context.Context, workspace.WorktreeBaseRepository) (string, bool, error) {
+		return repo.Dir, true, nil
+	})
+
+	// Each separate check only counts its own unique commit, not the shared commit.
+	designCount, _, designToken, err := manager.LocalOnlyCommitsChecked(t.Context(), []string{"ws-design"}, false)
+	require.NoError(err)
+	require.Equal(1, designCount)
+	require.NotEmpty(designToken)
+	previewCount, _, previewToken, err := manager.LocalOnlyCommitsChecked(t.Context(), []string{"ws-preview"}, false)
+	require.NoError(err)
+	require.Equal(1, previewCount)
+	require.NotEmpty(previewToken)
+
+	errDesign, errPreview := runConcurrentSharedCommitDeletes(
+		t, database, manager,
+		&DeleteWorkspaceInput{ID: "ws-design", DiscardCommits: true, DiscardToken: designToken},
+		&DeleteWorkspaceInput{ID: "ws-preview", DiscardCommits: true, DiscardToken: previewToken},
+	)
+
+	var keptID, keptPath string
+	var refusedErr error
+	switch {
+	case errDesign == nil && errPreview != nil:
+		keptID, keptPath, refusedErr = "ws-preview", previewPath, errPreview
+		assert.NoDirExists(designPath)
+	case errPreview == nil && errDesign != nil:
+		keptID, keptPath, refusedErr = "ws-design", designPath, errDesign
+		assert.NoDirExists(previewPath)
+	default:
+		require.Failf("expected one delete to succeed and one to refuse", "design=%v preview=%v", errDesign, errPreview)
+	}
+
+	problem, ok := errors.AsType[*httpapi.ProblemError](refusedErr)
+	require.True(ok, "want *ProblemError, got %T", refusedErr)
+	assert.Equal(http.StatusConflict, problem.Status)
+	assert.Equal(httpapi.CodeWorkspaceHasLocalCommits, problem.Code)
+	assert.Equal(2, problem.Details["commitCount"])
+	retryToken, _ := problem.Details["discardToken"].(string)
+	require.NotEmpty(retryToken)
+	assert.DirExists(keptPath)
+	assert.Equal(sharedSHA, strings.TrimSpace(string(gitfixture.Run(t, keptPath, "rev-parse", "HEAD~1"))))
+
+	handler := New(Deps{DB: database, Workspaces: manager})
+	_, err = handler.DeleteWorkspace(t.Context(), &DeleteWorkspaceInput{
+		ID:             keptID,
+		DiscardCommits: true,
+		DiscardToken:   retryToken,
+	})
+	require.NoError(err)
+	assert.NoDirExists(keptPath)
+}
+
+func TestDeleteWorkspaceBulkDiscardTokenCoversSharedCommit(t *testing.T) {
+	t.Parallel()
+	assert := assert.New(t)
+	require := require.New(t)
+	database := dbtest.Open(t)
+	base := t.TempDir()
+	repo := gitfixture.NewRepository(t, false)
+	gitfixture.Run(t, repo.Dir, "remote", "add", "origin", "https://github.com/acme/widget.git")
+
+	designPath := filepath.Join(base, "ws-design")
+	previewPath := filepath.Join(base, "ws-preview")
+	gitfixture.Run(t, repo.Dir, "worktree", "add", designPath, "-b", "kenn-forge/pr-301", "HEAD")
+	gitfixture.Run(t, designPath, "commit", "--allow-empty", "-m", "shared commit")
+	sharedSHA := strings.TrimSpace(string(gitfixture.Run(t, designPath, "rev-parse", "HEAD")))
+	gitfixture.Run(t, repo.Dir, "worktree", "add", previewPath, "-b", "kenn-forge/pr-302", sharedSHA)
+	gitfixture.Run(t, designPath, "commit", "--allow-empty", "-m", "design unique")
+	gitfixture.Run(t, previewPath, "commit", "--allow-empty", "-m", "preview unique")
+
+	insertDeletionTestWorkspaceWithBranch(t, database, "ws-design", "kenn-forge/pr-301", designPath, 301)
+	insertDeletionTestWorkspaceWithBranch(t, database, "ws-preview", "kenn-forge/pr-302", previewPath, 302)
+
+	manager := workspacetest.NewManager(t, database, base)
+	manager.SetWorktreeBasePathResolver(func(context.Context, workspace.WorktreeBaseRepository) (string, bool, error) {
+		return repo.Dir, true, nil
+	})
+
+	count, checkedIDs, bulkToken, err := manager.LocalOnlyCommitsChecked(t.Context(), []string{"ws-design", "ws-preview"}, true)
+	require.NoError(err)
+	require.Equal(3, count)
+	assert.Equal([]string{"ws-design", "ws-preview"}, checkedIDs)
+	require.NotEmpty(bulkToken)
+
+	errDesign, errPreview := runConcurrentSharedCommitDeletes(
+		t, database, manager,
+		&DeleteWorkspaceInput{ID: "ws-design", DiscardCommits: true, DiscardToken: bulkToken},
+		&DeleteWorkspaceInput{ID: "ws-preview", DiscardCommits: true, DiscardToken: bulkToken},
+	)
+	require.NoError(errDesign)
+	require.NoError(errPreview)
+	assert.NoDirExists(designPath)
+	assert.NoDirExists(previewPath)
+}
+
+func TestDeleteWorkspaceScopedTokenRefusesNewCommitMadeBeforeDelete(t *testing.T) {
+	t.Parallel()
+	assert := assert.New(t)
+	require := require.New(t)
+	database := dbtest.Open(t)
+	base := t.TempDir()
+	repo := gitfixture.NewRepository(t, false)
+	gitfixture.Run(t, repo.Dir, "remote", "add", "origin", "https://github.com/acme/widget.git")
+
+	wsPath := filepath.Join(base, "ws-agent")
+	gitfixture.Run(t, repo.Dir, "worktree", "add", wsPath, "-b", "kenn-forge/pr-401", "HEAD")
+	gitfixture.Run(t, wsPath, "commit", "--allow-empty", "-m", "confirmed commit")
+	insertDeletionTestWorkspaceWithBranch(t, database, "ws-agent", "kenn-forge/pr-401", wsPath, 401)
+
+	manager := workspacetest.NewManager(t, database, base)
+	manager.SetWorktreeBasePathResolver(func(context.Context, workspace.WorktreeBaseRepository) (string, bool, error) {
+		return repo.Dir, true, nil
+	})
+	count, _, token, err := manager.LocalOnlyCommitsChecked(t.Context(), []string{"ws-agent"}, false)
+	require.NoError(err)
+	require.Equal(1, count)
+	require.NotEmpty(token)
+
+	// A new commit lands after the user opened the confirmation dialog.
+	gitfixture.Run(t, wsPath, "commit", "--allow-empty", "-m", "unconfirmed commit")
+
+	handler := New(Deps{DB: database, Workspaces: manager})
+	_, err = handler.DeleteWorkspace(t.Context(), &DeleteWorkspaceInput{
+		ID:             "ws-agent",
+		DiscardCommits: true,
+		DiscardToken:   token,
+	})
+	problem, ok := errors.AsType[*httpapi.ProblemError](err)
+	require.True(ok, "want *ProblemError, got %T", err)
+	assert.Equal(http.StatusConflict, problem.Status)
+	assert.Equal(httpapi.CodeWorkspaceHasLocalCommits, problem.Code)
+	assert.Equal(2, problem.Details["commitCount"])
+	freshToken, _ := problem.Details["discardToken"].(string)
+	require.NotEmpty(freshToken)
+	assert.DirExists(wsPath)
+
+	got, err := database.GetWorkspace(t.Context(), "ws-agent")
+	require.NoError(err)
+	require.NotNil(got)
+	assert.Equal("ready", got.Status)
+
+	_, err = handler.DeleteWorkspace(t.Context(), &DeleteWorkspaceInput{
+		ID:             "ws-agent",
+		DiscardCommits: true,
+		DiscardToken:   freshToken,
+	})
+	require.NoError(err)
+	assert.NoDirExists(wsPath)
 }

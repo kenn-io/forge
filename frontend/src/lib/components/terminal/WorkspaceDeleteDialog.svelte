@@ -17,9 +17,15 @@
     uncheckedRemote?: boolean;
     /** Local-only commit count already reported by a refused delete response. */
     serverCommitCount?: number | undefined;
+    /** Confirmation token reported by a refused delete response. */
+    serverDiscardToken?: string | undefined;
     onConfirm: (
       event: MouseEvent,
-      confirmation: { discardCommits: boolean; discardCommitIds?: readonly string[] },
+      confirmation: {
+        discardCommits: boolean;
+        discardCommitIds?: readonly string[];
+        discardToken?: string | undefined;
+      },
     ) => void;
   };
 
@@ -28,6 +34,7 @@
     bulk = false,
     uncheckedRemote = false,
     serverCommitCount = undefined,
+    serverDiscardToken = undefined,
     open,
     title,
     message,
@@ -40,7 +47,7 @@
   const runtime = getAppRuntime();
   // A string, so a rebuilt array of the same IDs does not start a new check.
   const idsKey = $derived(JSON.stringify(workspaceIds));
-  type Check = { count: number; checkedIds: string[] } | "checking" | "failed";
+  type Check = { count: number; checkedIds: string[]; discardToken?: string | undefined } | "checking" | "failed";
   let check = $state.raw<Check>("checking");
   // Stops the running check, so a closed dialog ignores its answer.
   let interruptCheck: (() => void) | undefined;
@@ -50,9 +57,14 @@
     if (!open) return;
     const ids = JSON.parse(idsKey) as string[];
     const reportedCount = serverCommitCount;
+    const reportedToken = serverDiscardToken;
     return untrack(() => {
       if (reportedCount !== undefined && reportedCount > 0) {
-        check = { count: reportedCount, checkedIds: ids };
+        check = {
+          count: reportedCount,
+          checkedIds: ids,
+          ...(reportedToken ? { discardToken: reportedToken } : {}),
+        };
         secondAsk = true;
         return;
       }
@@ -76,7 +88,15 @@
           signal,
         }),
       ).pipe(
-        Effect.tap(({ count, checked_ids }) => Effect.sync(() => settle({ count, checkedIds: checked_ids ?? ids }))),
+        Effect.tap(({ count, checked_ids, discard_token }) =>
+          Effect.sync(() =>
+            settle({
+              count,
+              checkedIds: checked_ids ?? ids,
+              ...(discard_token ? { discardToken: discard_token } : {}),
+            }),
+          ),
+        ),
       ),
       {
         operation: "count local-only commits",
@@ -124,7 +144,12 @@
     if (secondAsk && event.detail > 1) return;
     if (secondAsk) {
       const discardCommitIds = typeof check === "object" ? check.checkedIds : workspaceIds;
-      onConfirm(event, { discardCommits: true, discardCommitIds });
+      const discardToken = typeof check === "object" ? check.discardToken : undefined;
+      onConfirm(event, {
+        discardCommits: true,
+        discardCommitIds,
+        ...(discardToken ? { discardToken } : {}),
+      });
       return;
     }
     if (workspaceIds.length === 0) {

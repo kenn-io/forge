@@ -3999,6 +3999,56 @@ describe("WorkspaceListSidebar", () => {
     );
   });
 
+  it("forwards discard_token and re-prompts when a scoped delete conflicts with new local commits", async () => {
+    mockGet.mockImplementation((path: string) =>
+      Promise.resolve(
+        path === "/workspaces/local-only-commits"
+          ? { data: { count: 1, checked_ids: ["ws-new"], discard_token: "tok-first" } }
+          : { data: { workspaces: sortFixtures() } },
+      ),
+    );
+    mockDelete
+      .mockResolvedValueOnce({
+        error: {
+          code: "workspaceHasLocalCommits",
+          detail: "workspace has 2 commits that exist nowhere else",
+          status: 409,
+          details: { commitCount: 2, discardToken: "tok-second" },
+        },
+        response: { ok: false, status: 409 },
+      })
+      .mockResolvedValueOnce({ response: { ok: true, status: 204 } });
+    render(WorkspaceListSidebar, { props: { selectedId: "ws-new" } });
+    const row = (await screen.findByText("Newest created", { selector: ".ws-name" })).closest<HTMLElement>(".ws-row")!;
+
+    await fireEvent.contextMenu(row);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Delete workspace..." }));
+    const firstDialog = await screen.findByRole("dialog", { name: "Delete workspace?" });
+    await waitFor(() => expect(firstDialog.textContent).toContain("1 commit exists only in this workspace."));
+    await fireEvent.click(within(firstDialog).getByRole("button", { name: "Delete workspace" }));
+    const secondDialog = await screen.findByRole("dialog", { name: "Delete 1 commit?" });
+    await fireEvent.click(within(secondDialog).getByRole("button", { name: "Delete workspace and commits" }));
+
+    const retryDialog = await screen.findByRole("dialog", { name: "Delete 2 commits?" });
+    await fireEvent.click(within(retryDialog).getByRole("button", { name: "Delete workspace and commits" }));
+
+    await waitFor(() => expect(mockDelete).toHaveBeenCalledTimes(2));
+    expect(mockDelete).toHaveBeenNthCalledWith(
+      1,
+      "/workspaces/{id}",
+      expect.objectContaining({
+        params: { path: { id: "ws-new" }, query: { discard_commits: true, discard_token: "tok-first" } },
+      }),
+    );
+    expect(mockDelete).toHaveBeenNthCalledWith(
+      2,
+      "/workspaces/{id}",
+      expect.objectContaining({
+        params: { path: { id: "ws-new" }, query: { discard_commits: true, discard_token: "tok-second" } },
+      }),
+    );
+  });
+
   it("says remote workspaces were not checked when bulk-deleting them with local ones", async () => {
     const local = workspaceFixture({
       id: "ws-local",

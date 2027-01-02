@@ -6,4 +6,6 @@ export type DeleteDevboxWorkspaceParams = {
   force?: boolean;
   /** Allow deleting a clean workspace when commits exist only in it. */
   discard_commits?: boolean;
+  /** Confirmation token from local-only-commits or a prior workspaceHasLocalCommits conflict; authorizes discarding only the commits covered by that token. */
+  discard_token?: string;
 };

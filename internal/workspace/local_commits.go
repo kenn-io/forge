@@ -2,22 +2,78 @@ package workspace
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/workspace/worktreegit"
 	gitworktree "go.kenn.io/kit/git/worktree"
 )
 
+const maxCommitConfirmationTokens = 64
+
+type commitConfirmationStore struct {
+	mu     sync.Mutex
+	tokens map[string]map[string]struct{}
+	order  []string
+}
+
+func (s *commitConfirmationStore) record(commits map[string]struct{}) string {
+	if len(commits) == 0 {
+		return ""
+	}
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return ""
+	}
+	token := hex.EncodeToString(raw[:])
+	snapshot := maps.Clone(commits)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.tokens == nil {
+		s.tokens = make(map[string]map[string]struct{}, maxCommitConfirmationTokens)
+	}
+	for len(s.order) >= maxCommitConfirmationTokens {
+		oldest := s.order[0]
+		s.order = s.order[1:]
+		delete(s.tokens, oldest)
+	}
+	s.tokens[token] = snapshot
+	s.order = append(s.order, token)
+	return token
+}
+
+func (s *commitConfirmationStore) allows(token string, commits map[string]struct{}) bool {
+	if token == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	confirmed, ok := s.tokens[token]
+	if !ok {
+		return false
+	}
+	for sha := range commits {
+		if _, ok := confirmed[sha]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
 // LocalOnlyCommitsError reports that deleting a workspace would leave commits
 // unreachable, and the caller did not opt in to discarding them.
 type LocalOnlyCommitsError struct {
-	Count int
+	Count        int
+	DiscardToken string
 }
 
 func (e *LocalOnlyCommitsError) Error() string {
@@ -36,22 +92,23 @@ func (e *LocalOnlyCommitsError) Error() string {
 func (m *Manager) LocalOnlyCommits(
 	ctx context.Context, ids []string, skipDirty bool,
 ) (int, error) {
-	count, _, err := m.LocalOnlyCommitsChecked(ctx, ids, skipDirty)
+	count, _, _, err := m.LocalOnlyCommitsChecked(ctx, ids, skipDirty)
 	return count, err
 }
 
 // LocalOnlyCommitsChecked is LocalOnlyCommits plus the subset of requested
 // workspace IDs that were included in the count (excluding workspaces skipped
-// because they had uncommitted changes).
+// because they had uncommitted changes) and a confirmation token covering the
+// exact commits counted.
 func (m *Manager) LocalOnlyCommitsChecked(
 	ctx context.Context, ids []string, skipDirty bool,
-) (int, []string, error) {
+) (int, []string, string, error) {
 	repositories := map[string][]*Workspace{}
 	checkedIDs := make([]string, 0, len(ids))
 	for _, id := range ids {
 		ws, err := m.db.GetWorkspace(ctx, id)
 		if err != nil {
-			return 0, nil, fmt.Errorf("get workspace: %w", err)
+			return 0, nil, "", fmt.Errorf("get workspace: %w", err)
 		}
 		// Delete removes no branch for these.
 		if ws == nil || ws.ExternalWorktree || workspaceRequiresExistingDirectory(ws) {
@@ -67,13 +124,13 @@ func (m *Manager) LocalOnlyCommitsChecked(
 			}
 			// The check can work again by the time of the delete.
 			if len(failures) > 0 {
-				return 0, nil, fmt.Errorf("check workspace %s for uncommitted changes: %s", ws.ID, failures[0])
+				return 0, nil, "", fmt.Errorf("check workspace %s for uncommitted changes: %s", ws.ID, failures[0])
 			}
 		}
 		checkedIDs = append(checkedIDs, ws.ID)
 		repository, ok, err := m.workspaceRemovalRepository(ctx, ws)
 		if err != nil {
-			return 0, nil, fmt.Errorf("find repository of workspace %s: %w", ws.ID, err)
+			return 0, nil, "", fmt.Errorf("find repository of workspace %s: %w", ws.ID, err)
 		}
 		if ok {
 			repositories[repository] = append(repositories[repository], ws)
@@ -83,20 +140,29 @@ func (m *Manager) LocalOnlyCommitsChecked(
 	commits := map[string]struct{}{}
 	for repository, workspaces := range repositories {
 		if err := m.collectRepositoryLocalOnlyCommits(ctx, repository, workspaces, commits); err != nil {
-			return 0, nil, err
+			return 0, nil, "", err
 		}
 	}
-	return len(commits), checkedIDs, nil
+	return len(commits), checkedIDs, m.commitConfirmations.record(commits), nil
 }
 
-func (m *Manager) workspaceLocalOnlyCommitCount(
-	ctx context.Context, repository string, ws *Workspace,
-) (int, error) {
+func (m *Manager) checkWorkspaceLocalOnlyCommits(
+	ctx context.Context, repository string, ws *Workspace, discardToken string,
+) error {
 	commits := map[string]struct{}{}
 	if err := m.collectRepositoryLocalOnlyCommits(ctx, repository, []*Workspace{ws}, commits); err != nil {
-		return 0, err
+		return err
 	}
-	return len(commits), nil
+	if len(commits) == 0 {
+		return nil
+	}
+	if discardToken != "" && m.commitConfirmations.allows(discardToken, commits) {
+		return nil
+	}
+	return &LocalOnlyCommitsError{
+		Count:        len(commits),
+		DiscardToken: m.commitConfirmations.record(commits),
+	}
 }
 
 func (m *Manager) collectRepositoryLocalOnlyCommits(

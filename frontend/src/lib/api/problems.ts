@@ -116,6 +116,14 @@ export function problemLocalCommitCount(problem: ProblemBody): number | undefine
   return typeof count === "number" && Number.isInteger(count) && count > 0 ? count : undefined;
 }
 
+export function problemDiscardToken(problem: ProblemBody): string | undefined {
+  if (problem.code !== ProblemCodes.workspaceHasLocalCommits) {
+    return undefined;
+  }
+  const token = problem.details?.["discardToken"];
+  return typeof token === "string" && token.length > 0 ? token : undefined;
+}
+
 // untrackedRepositoryMessage is the user-facing text for a repoNotFound
 // problem on an item read, such as a link that opens a pull request or
 // issue in a repository Forge does not track.

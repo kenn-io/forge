@@ -73,6 +73,7 @@ type Manager struct {
 	rexLocks                  sync.Map // workspace ID to *sync.Mutex
 	retryMu                   sync.Mutex
 	retryQueued               map[string]bool
+	commitConfirmations       commitConfirmationStore
 	runtimeTmuxMu             sync.Mutex
 	terminalLocks             terminalLocks
 	issueBranchSlugEnabled    bool
@@ -3689,6 +3690,11 @@ type DeleteOptions struct {
 	// in this workspace. Uncommitted files and changes made while sessions stop
 	// still refuse the delete.
 	DiscardCommits bool
+	// DiscardToken scopes commit discarding to the exact commits covered by a
+	// token issued by LocalOnlyCommitsChecked or a prior LocalOnlyCommitsError.
+	// When set, any local-only commit outside that set still refuses the delete,
+	// even if DiscardCommits is also true.
+	DiscardToken string
 	// KeepCommits is for deletions nobody confirmed against the workspace's
 	// commits. The delete keeps a branch it would otherwise remove when that
 	// would leave commits unreachable. It fails, keeping the workspace, when a
@@ -3696,6 +3702,11 @@ type DeleteOptions struct {
 	// worktree-owned submodule has unpushed commits, stashed changes, a rebase
 	// or merge in progress, or a linked worktree of its own.
 	KeepCommits bool
+	// OnLockedFailure runs before the repository lock is released when locked
+	// cleanup fails or refuses deletion. Callers that marked the workspace
+	// deleting use it to leave that status before another concurrent deletion
+	// acquires the lock.
+	OnLockedFailure func(context.Context, error)
 }
 
 // DeleteWithOptions is Delete with a choice of what it may discard.
@@ -3712,7 +3723,8 @@ func (m *Manager) DeleteWithOptions(
 		return nil, ErrWorkspaceNotFound
 	}
 
-	checkLocalCommits := !force && !opts.KeepCommits && !opts.DiscardCommits &&
+	checkLocalCommits := !force && !opts.KeepCommits &&
+		(!opts.DiscardCommits || opts.DiscardToken != "") &&
 		!ws.ExternalWorktree && !workspaceRequiresExistingDirectory(ws)
 	var before map[string]string
 	if !force {
@@ -3736,15 +3748,14 @@ func (m *Manager) DeleteWithOptions(
 			return []string{fmt.Sprintf("(commit check failed: %v)", err)}, nil
 		}
 		if ok {
-			count, err := m.workspaceLocalOnlyCommitCount(ctx, repository, ws)
-			if err != nil {
+			if err := m.checkWorkspaceLocalOnlyCommits(ctx, repository, ws, opts.DiscardToken); err != nil {
+				if _, ok := errors.AsType[*LocalOnlyCommitsError](err); ok {
+					return nil, err
+				}
 				if ctx.Err() != nil {
 					return nil, ctx.Err()
 				}
 				return []string{fmt.Sprintf("(commit check failed: %v)", err)}, nil
-			}
-			if count > 0 {
-				return nil, &LocalOnlyCommitsError{Count: count}
 			}
 		}
 	}
@@ -3773,7 +3784,9 @@ func (m *Manager) DeleteWithOptions(
 			return nil, err
 		}
 	}
-	if err := m.cleanupWorkspaceArtifactsForDelete(ctx, ws, before, !force && opts.KeepCommits, checkLocalCommits); err != nil {
+	if err := m.cleanupWorkspaceArtifactsForDeleteWithOptions(
+		ctx, ws, before, !force && opts.KeepCommits, checkLocalCommits, opts.DiscardToken, opts.OnLockedFailure,
+	); err != nil {
 		if late, ok := errors.AsType[*dirtyWorktreeError](err); ok {
 			return late.files, nil
 		}
@@ -4076,7 +4089,16 @@ func (m *Manager) markRetryStarted(
 // cleanupWorkspaceArtifactsForDelete takes the removedRefs read before the
 // delete stopped anything. A nil before forces the removal.
 func (m *Manager) cleanupWorkspaceArtifactsForDelete(
-	ctx context.Context, ws *Workspace, before map[string]string, keepCommits, checkLocalCommits bool,
+	ctx context.Context, ws *Workspace, before map[string]string,
+	keepCommits, checkLocalCommits bool,
+) error {
+	return m.cleanupWorkspaceArtifactsForDeleteWithOptions(ctx, ws, before, keepCommits, checkLocalCommits, "", nil)
+}
+
+func (m *Manager) cleanupWorkspaceArtifactsForDeleteWithOptions(
+	ctx context.Context, ws *Workspace, before map[string]string,
+	keepCommits, checkLocalCommits bool, discardToken string,
+	onLockedFailure func(context.Context, error),
 ) error {
 	if err := m.cleanupTmuxSession(ctx, ws); err != nil {
 		return err
@@ -4108,7 +4130,12 @@ func (m *Manager) cleanupWorkspaceArtifactsForDelete(
 		}
 	}
 
-	return m.withRepoLockForGitDir(ctx, gitDir, func(scope *worktree.Scope) error {
+	return m.withRepoLockForGitDir(ctx, gitDir, func(scope *worktree.Scope) (lockErr error) {
+		defer func() {
+			if lockErr != nil && onLockedFailure != nil {
+				onLockedFailure(ctx, lockErr)
+			}
+		}()
 		branches, err := checkedOutRemovalBranches(ctx, gitDir, ws)
 		if err != nil {
 			return err
@@ -4124,13 +4151,13 @@ func (m *Manager) cleanupWorkspaceArtifactsForDelete(
 				branches = nil
 			}
 		}
-		return m.cleanupWorkspaceArtifactsForDeleteLocked(ctx, scope, gitDir, ws, before, branches, checkLocalCommits)
+		return m.cleanupWorkspaceArtifactsForDeleteLocked(ctx, scope, gitDir, ws, before, branches, checkLocalCommits, discardToken)
 	})
 }
 
 func (m *Manager) cleanupWorkspaceArtifactsForDeleteLocked(
 	ctx context.Context, scope *worktree.Scope, gitDir string, ws *Workspace, before map[string]string,
-	branches []managed.BranchRemoval, checkLocalCommits bool,
+	branches []managed.BranchRemoval, checkLocalCommits bool, discardToken string,
 ) error {
 	state, err := scope.InspectRegistration(ctx, ws.WorktreePath)
 	if err != nil {
@@ -4176,15 +4203,14 @@ func (m *Manager) cleanupWorkspaceArtifactsForDeleteLocked(
 		}
 	}
 	if checkLocalCommits {
-		count, err := m.workspaceLocalOnlyCommitCount(ctx, gitDir, ws)
-		if err != nil {
+		if err := m.checkWorkspaceLocalOnlyCommits(ctx, gitDir, ws, discardToken); err != nil {
+			if _, ok := errors.AsType[*LocalOnlyCommitsError](err); ok {
+				return err
+			}
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
 			return &dirtyWorktreeError{files: []string{fmt.Sprintf("(commit check failed: %v)", err)}}
-		}
-		if count > 0 {
-			return &LocalOnlyCommitsError{Count: count}
 		}
 	}
 	if m.beforeLockedWorktreeRemove != nil {

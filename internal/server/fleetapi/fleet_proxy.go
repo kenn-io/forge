@@ -583,7 +583,11 @@ func (s *Handler) registerFleetOperationRoutes(api huma.API) {
 			path:        "/fleet/hosts/{host_key}/workspaces/{id}",
 			summary:     "Delete workspace on fleet host",
 			pathParams:  []string{"host_key", "id"},
-			queryParams: []*huma.Param{fleetForceQueryParam(), fleetDiscardCommitsQueryParam()},
+			queryParams: []*huma.Param{
+				fleetForceQueryParam(),
+				fleetDiscardCommitsQueryParam(),
+				fleetStringQueryParam("discard_token", "Forward discard_token confirmation to the owning host."),
+			},
 			targetPath: func(r *http.Request) string {
 				return "/api/v1/workspaces/" + escapePath(r.PathValue("id"))
 			},

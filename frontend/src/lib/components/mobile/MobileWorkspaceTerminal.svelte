@@ -26,7 +26,7 @@
   import type { QuickAction, RuntimeSession, TerminalSettings as TerminalSettingsType } from "../../api/types.js";
   import { apiErrorMessage } from "../../api/runtime.js";
   import { ApiProblemError } from "../../api/effect-errors.js";
-  import { ProblemCodes, problemLocalCommitCount } from "../../api/problems.js";
+  import { ProblemCodes, problemDiscardToken, problemLocalCommitCount } from "../../api/problems.js";
   import {
     workspaceSessionWebSocketPath,
     workspaceTmuxWebSocketPath,
@@ -177,7 +177,7 @@
   type MobileTerminalDeletePrompt =
     | { kind: "delete" }
     | { kind: "force"; detail: string }
-    | { kind: "commits"; commitCount: number; detail: string };
+    | { kind: "commits"; commitCount: number; discardToken?: string | undefined; detail: string };
   let deletePrompt = $state<MobileTerminalDeletePrompt | null>(null);
   let deletingWorkspace = $state(false);
   let launchSheetOpen = $state(false);
@@ -904,7 +904,10 @@
 
   // A successful delete publishes the deletion, which replaces this route
   // with the workspace list.
-  function confirmDeleteWorkspace(_event: MouseEvent, { discardCommits }: { discardCommits: boolean }): void {
+  function confirmDeleteWorkspace(
+    _event: MouseEvent,
+    { discardCommits, discardToken }: { discardCommits: boolean; discardToken?: string | undefined },
+  ): void {
     const prompt = deletePrompt;
     if (!prompt || deletingWorkspace) return;
     const force = prompt.kind === "force";
@@ -914,7 +917,7 @@
     const targetHostKey = hostKey;
     deletingWorkspace = true;
     appRuntime.runCommand(
-      deleteMobileWorkspace(current, force, discardCommits).pipe(
+      deleteMobileWorkspace(current, force, discardCommits, discardToken).pipe(
         Effect.tap(() =>
           Effect.sync(() => {
             if (deletePrompt === prompt) deletePrompt = null;
@@ -938,10 +941,15 @@
             deletePrompt = { kind: "force", detail: failureMessage(failure, "Delete failed.") };
             return;
           }
-          if (!force && !discardCommits && problem?.code === ProblemCodes.workspaceHasLocalCommits) {
+          if (
+            !force &&
+            (!discardCommits || Boolean(discardToken)) &&
+            problem?.code === ProblemCodes.workspaceHasLocalCommits
+          ) {
             deletePrompt = {
               kind: "commits",
               commitCount: problemLocalCommitCount(problem) ?? 1,
+              discardToken: problemDiscardToken(problem),
               detail: failureMessage(failure, "Delete failed."),
             };
             return;
@@ -1675,10 +1683,11 @@
 />
 
 <!-- A dirty or local-commit refusal turns the open dialog into the matching retry prompt. -->
-{#key deletePrompt?.kind}
+{#key deletePrompt}
   <WorkspaceDeleteDialog
     workspaceIds={workspace && hostKey === undefined ? [workspace.id] : []}
     serverCommitCount={deletePrompt?.kind === "commits" ? deletePrompt.commitCount : undefined}
+    serverDiscardToken={deletePrompt?.kind === "commits" ? deletePrompt.discardToken : undefined}
     open={deletePrompt !== null}
     title={deletePrompt?.kind === "force" ? "Force delete workspace?" : "Delete workspace?"}
     message={

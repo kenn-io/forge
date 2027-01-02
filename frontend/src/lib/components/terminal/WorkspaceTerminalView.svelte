@@ -153,7 +153,7 @@
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
   import { AlertIcon, RefreshIcon } from "../../icons.ts";
   import { apiErrorMessage } from "../../api/runtime.js";
-  import { ProblemCodes, problemLocalCommitCount } from "../../api/problems.js";
+  import { ProblemCodes, problemDiscardToken, problemLocalCommitCount } from "../../api/problems.js";
   import {
     executeGeneratedApiRequest,
     executeOpaqueGeneratedApiRequest,
@@ -325,6 +325,7 @@
     presenterID: string,
     failurePresentationIsCurrent: () => boolean,
     discardCommits = false,
+    discardToken?: string,
   ) {
     return Effect.gen(function* () {
       const workflow = yield* WorkspaceRuntimeWorkflow;
@@ -343,6 +344,7 @@
       yield* workflow.delete(target, {
         force,
         ...(discardCommits ? { discardCommits: true } : {}),
+        ...(discardToken ? { discardToken } : {}),
         presenterID,
         ...(identity === undefined ? {} : { identity }),
       });
@@ -461,6 +463,7 @@
         hostKey: string | undefined;
         identity: WorkspaceItemIdentity | undefined;
         commitCount: number;
+        discardToken?: string | undefined;
       };
   // Target and identity snapshot captured when a 409 arrived, while the loaded
   // envelope still described the delete target: the user can switch workspaces
@@ -3031,7 +3034,10 @@
                 identity: state.request.options.identity,
                 message: apiErrorMessage(error, "Workspace has uncommitted changes."),
               };
-            } else if (!state.request.options.discardCommits && error?.code === ProblemCodes.workspaceHasLocalCommits) {
+            } else if (
+              (!state.request.options.discardCommits || Boolean(state.request.options.discardToken)) &&
+              error?.code === ProblemCodes.workspaceHasLocalCommits
+            ) {
               previouslyFocusedEl = deleteTriggerElements.get(runtimeMutationTargetKey(state.request.target)) ?? null;
               deleteRetryPrompt = {
                 kind: "commits",
@@ -3039,6 +3045,7 @@
                 hostKey,
                 identity: state.request.options.identity,
                 commitCount: problemLocalCommitCount(error) ?? 1,
+                discardToken: problemDiscardToken(error),
               };
             } else if (
               error?.code === ProblemCodes.workspaceSetupInProgress ||
@@ -4038,10 +4045,13 @@
     deletePromptOpen = false;
   }
 
-  function confirmDeletePrompt(_event: MouseEvent, { discardCommits }: { discardCommits: boolean }): void {
+  function confirmDeletePrompt(
+    _event: MouseEvent,
+    { discardCommits, discardToken }: { discardCommits: boolean; discardToken?: string | undefined },
+  ): void {
     const triggerEl = previouslyFocusedEl;
     deletePromptOpen = false;
-    void performDelete(triggerEl, discardCommits);
+    void performDelete(triggerEl, discardCommits, discardToken);
   }
 
   function releaseRetainedRuntimePresenter(lease: RetainedRuntimePresenterLease): void {
@@ -4058,7 +4068,7 @@
     );
   }
 
-  function performDelete(triggerEl: HTMLElement | null = null, discardCommits = false): void {
+  function performDelete(triggerEl: HTMLElement | null = null, discardCommits = false, discardToken?: string): void {
     if (actionsBlocked) return;
     const targetId = workspaceId;
     const targetHostKey = workspaceHostKey;
@@ -4084,6 +4094,7 @@
         lease.presenterID,
         () => workspacePresentationGeneration === presentationGeneration,
         discardCommits,
+        discardToken,
       ),
       {
         operation: "workspace.delete",
@@ -4122,7 +4133,10 @@
     return window.location.pathname.endsWith(terminalRoute(targetId));
   }
 
-  function confirmDeleteRetry(): void {
+  function confirmDeleteRetry(
+    _event: MouseEvent,
+    { discardToken }: { discardCommits: boolean; discardToken?: string | undefined },
+  ): void {
     const prompt = deleteRetryPrompt;
     if (prompt === null) return;
     const force = prompt.kind === "force";
@@ -4144,6 +4158,7 @@
         lease.presenterID,
         () => workspacePresentationGeneration === presentationGeneration,
         !force,
+        force ? undefined : discardToken,
       ),
       {
         operation: force ? "workspace.force-delete" : "workspace.delete-discard-commits",
@@ -5384,6 +5399,7 @@
   <WorkspaceDeleteDialog
     workspaceIds={deleteRetryPrompt !== null && deleteRetryPrompt.hostKey === undefined ? [deleteRetryPrompt.id] : []}
     serverCommitCount={deleteRetryPrompt?.kind === "commits" ? deleteRetryPrompt.commitCount : undefined}
+    serverDiscardToken={deleteRetryPrompt?.kind === "commits" ? deleteRetryPrompt.discardToken : undefined}
     open={deleteRetryPrompt !== null && interactionVisible}
     title={deleteRetryPrompt?.kind === "force" ? "Force delete workspace?" : "Delete workspace?"}
     message={deleteRetryPrompt?.kind === "force" ? deleteRetryPrompt.message : ""}

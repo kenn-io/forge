@@ -6155,6 +6155,9 @@ components:
           description: Commits that deleting these workspaces would leave unreachable.
           format: int64
           type: integer
+        discard_token:
+          description: Confirmation token authorizing deletion of only the exact commits counted in this response.
+          type: string
       required:
         - count
         - checked_ids
@@ -16134,6 +16137,13 @@ paths:
           schema:
             description: Allow deleting a clean workspace when commits exist only in it.
             type: boolean
+        - description: Confirmation token from local-only-commits or a prior workspaceHasLocalCommits conflict; authorizes discarding only the commits covered by that token.
+          explode: false
+          in: query
+          name: discard_token
+          schema:
+            description: Confirmation token from local-only-commits or a prior workspaceHasLocalCommits conflict; authorizes discarding only the commits covered by that token.
+            type: string
         - in: path
           name: connection_id
           required: true
@@ -19390,6 +19400,11 @@ paths:
           name: discard_commits
           schema:
             type: boolean
+        - description: Forward discard_token confirmation to the owning host.
+          in: query
+          name: discard_token
+          schema:
+            type: string
       responses:
         default:
           content:
@@ -32439,6 +32454,13 @@ paths:
           schema:
             description: Allow deleting a clean workspace when commits exist only in it.
             type: boolean
+        - description: Confirmation token from local-only-commits or a prior workspaceHasLocalCommits conflict; authorizes discarding only the commits covered by that token.
+          explode: false
+          in: query
+          name: discard_token
+          schema:
+            description: Confirmation token from local-only-commits or a prior workspaceHasLocalCommits conflict; authorizes discarding only the commits covered by that token.
+            type: string
       responses:
         "204":
           description: No Content

@@ -25,7 +25,7 @@
   import { onMount, untrack } from "svelte";
   import { apiErrorMessage } from "../../api/runtime.js";
   import { ApiProblemError } from "../../api/effect-errors.js";
-  import { ProblemCodes, problemLocalCommitCount } from "../../api/problems.js";
+  import { ProblemCodes, problemDiscardToken, problemLocalCommitCount } from "../../api/problems.js";
   import { executeGeneratedApiRequest, executeOpaqueGeneratedApiRequest } from "../../api/generated-api.js";
   import { loadFleetSnapshot } from "../../api/fleet-snapshot.js";
   import type { HostSummary as GeneratedHostSummary } from "../../api/generated/models/index.js";
@@ -104,7 +104,13 @@
   type MobileDeletePrompt =
     | { kind: "delete"; workspace: WorkspaceListItem; detail: string | null | undefined }
     | { kind: "force"; workspace: WorkspaceListItem; detail: string | null | undefined }
-    | { kind: "commits"; workspace: WorkspaceListItem; commitCount: number; detail: string | null | undefined };
+    | {
+        kind: "commits";
+        workspace: WorkspaceListItem;
+        commitCount: number;
+        discardToken?: string | undefined;
+        detail: string | null | undefined;
+      };
   let deletePrompt = $state<MobileDeletePrompt | null>(null);
   // The action running in each busy row, so one row's work never blocks another's.
   let busyActions = $state.raw<ReadonlyMap<string, WorkspaceAction>>(new Map());
@@ -436,7 +442,10 @@
 
   // The confirmation closes as soon as the delete starts so other rows stay
   // usable; the row shows that it is deleting until the server answers.
-  function confirmDelete(_event: MouseEvent, { discardCommits }: { discardCommits: boolean }): void {
+  function confirmDelete(
+    _event: MouseEvent,
+    { discardCommits, discardToken }: { discardCommits: boolean; discardToken?: string | undefined },
+  ): void {
     const prompt = deletePrompt;
     if (!prompt || rowBusy(prompt.workspace) || !workspaceOperationAvailable(prompt.workspace, "workspaceWrite"))
       return;
@@ -446,7 +455,7 @@
     closeDeleteConfirmation();
     const hostKey = workspace.fleet_host_key;
     appRuntime.runCommand(
-      deleteMobileWorkspace(workspace, force, discardCommits).pipe(
+      deleteMobileWorkspace(workspace, force, discardCommits, discardToken).pipe(
         Effect.tap(() =>
           Effect.sync(() => {
             workspaces = workspaces.filter(
@@ -470,7 +479,7 @@
           }
           if (
             !force &&
-            !discardCommits &&
+            (!discardCommits || Boolean(discardToken)) &&
             problem?.code === ProblemCodes.workspaceHasLocalCommits &&
             deletePrompt === null
           ) {
@@ -478,6 +487,7 @@
               kind: "commits",
               workspace,
               commitCount: problemLocalCommitCount(problem) ?? 1,
+              discardToken: problemDiscardToken(problem),
               detail: failureMessage(failure, "Delete failed."),
             };
             return;
@@ -924,6 +934,7 @@
 <WorkspaceDeleteDialog
   workspaceIds={deletePrompt && !deletePrompt.workspace.fleet_host_key ? [deletePrompt.workspace.id] : []}
   serverCommitCount={deletePrompt?.kind === "commits" ? deletePrompt.commitCount : undefined}
+  serverDiscardToken={deletePrompt?.kind === "commits" ? deletePrompt.discardToken : undefined}
   open={deletePrompt !== null}
   title={
     deletePrompt?.kind === "force"

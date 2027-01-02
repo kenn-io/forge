@@ -83,6 +83,16 @@ func (o *chatOwner) Snapshot(_ struct{}, reply *localruntime.ACPUpdate) error {
 	return err
 }
 
+// Updates lets connected browsers drain the owner's final state on exit.
+// Without it, the RPC error tears down the socket during the close handshake.
+func (o *chatOwner) Updates(_ uint64, reply *localruntime.ACPBatch) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	data, err := json.Marshal(map[string]localruntime.ACPState{"updates": o.state})
+	reply.Data = data
+	return err
+}
+
 // chatSocket opens the chat key's websocket on the daemon.
 func (f *chatFixture) chatSocket(ctx context.Context) *websocket.Conn {
 	f.t.Helper()
@@ -206,6 +216,23 @@ func TestChatSocketStartsADormantChatForAPrompt(t *testing.T) {
 	assert.Equal(t, "prompt", commands[0].Type)
 	assert.Equal(t, "hello", commands[0].Text)
 	assert.Equal(t, 1, launches())
+}
+
+func TestChatSocketDrainsTheOwnersFinalState(t *testing.T) {
+	t.Parallel()
+	f := newChatFixture(t, localruntime.Options{})
+	owner := newChatOwner("generation-1", "Final reply")
+	f.serve(owner)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	conn := f.chatSocket(ctx)
+	require.Equal(t, "generation-1", readChatFrame(ctx, t, conn).RuntimeGeneration)
+
+	owner.exit()
+	final := readChatFrame(ctx, t, conn)
+	require.NotNil(t, final.Updates)
+	require.Len(t, final.Updates.Messages, 1)
+	assert.Equal(t, "Final reply", final.Updates.Messages[0].Text)
 }
 
 // A reload finishes in the daemon: the agent starts again even though the

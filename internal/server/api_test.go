@@ -8267,6 +8267,8 @@ session_arg() {
     esac
     [ "$#" -gt 0 ] && shift || true
   done
+  session="${session#=}"
+  session="${session%:}"
   printf '%s' "$session"
 }
 option_arg() {
@@ -8373,7 +8375,7 @@ case "$cmd" in
     [ -n "$session" ] && rm -f "$state_dir/$session.owner"
     [ -n "$session" ] && rm -f "$state_dir/$session.launch"
     ;;
-  capture-pane|list-clients|refresh-client|wait-for|if-shell)
+  capture-pane|list-clients|list-windows|refresh-client|set-hook|wait-for|if-shell)
     ;;
   *)
     printf 'unsupported fake tmux command: %s\n' "$cmd" >&2

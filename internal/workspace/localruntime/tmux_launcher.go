@@ -329,7 +329,7 @@ func (l tmuxLauncher) replaceLaunchMarker(ctx context.Context) error {
 	}
 	command := append(
 		slices.Clone(l.TmuxCommand),
-		"set-option", "-q", "-t", l.Session, "@forge_launch", l.LaunchID,
+		"set-option", "-q", "-t", TmuxSessionTarget(l.Session), "@forge_launch", l.LaunchID,
 	)
 	if err := l.run(ctx, command); err != nil {
 		return fmt.Errorf("replace tmux launch marker: %w", err)
@@ -578,11 +578,12 @@ func (l tmuxLauncher) hasSessionCommand() []string {
 func (l tmuxLauncher) showOwnerCommand() []string {
 	return append(
 		slices.Clone(l.TmuxCommand),
-		"show-options", "-qv", "-t", l.Session, "@forge_owner",
+		"show-options", "-qv", "-t", TmuxSessionTarget(l.Session), "@forge_owner",
 	)
 }
 
 func (l tmuxLauncher) newSessionCommand(paneCommand string) []string {
+	target := TmuxSessionTarget(l.Session)
 	command := append(slices.Clone(l.TmuxCommand), "new-session")
 	command = append(command, "-E", "-d", "-s", l.Session)
 	if l.CWD != "" {
@@ -593,14 +594,14 @@ func (l tmuxLauncher) newSessionCommand(paneCommand string) []string {
 	if l.OwnerMarker != "" {
 		command = append(
 			command,
-			";", "set-option", "-q", "-t", l.Session,
+			";", "set-option", "-q", "-t", target,
 			"@forge_owner", l.OwnerMarker,
 		)
 	}
 	if l.LaunchID != "" {
 		command = append(
 			command,
-			";", "set-option", "-q", "-t", l.Session,
+			";", "set-option", "-q", "-t", target,
 			"@forge_launch", l.LaunchID,
 		)
 	}
@@ -618,7 +619,11 @@ const tmuxWindowListFormat = "#{window_id}:#{window_linked}"
 
 const tmuxAfterNewWindowHook = "after-new-window[100]"
 
-const tmuxWindowRemainOnExitOffCommand = "set-option -q -w remain-on-exit off"
+// tmuxWindowRemainOnExitOffCommand runs as an indexed global hook so it never
+// shadows a user's global after-new-window hook in Forge sessions, while
+// guarding on @forge_owner and window_linked == 0 so unowned sessions and
+// windows shared with grouped/linked user sessions are never mutated.
+const tmuxWindowRemainOnExitOffCommand = `if-shell -F "#{&&:#{@forge_owner},#{==:#{window_linked},0}}" "set-option -q -w remain-on-exit off"`
 
 // TmuxNewSessionLifecycleOptionArgs returns the options and hook Forge applies
 // atomically during new-session so user ~/.tmux.conf defaults cannot kill a
@@ -630,7 +635,7 @@ func TmuxNewSessionLifecycleOptionArgs(session string) []string {
 		"set-option", "-q", "-t", target, "destroy-unattached", "off", ";",
 		"set-option", "-q", "-t", target, "detach-on-destroy", "on", ";",
 		"set-option", "-q", "-w", "-t", target, "remain-on-exit", "off", ";",
-		"set-hook", "-t", target, tmuxAfterNewWindowHook, tmuxWindowRemainOnExitOffCommand,
+		"set-hook", "-g", tmuxAfterNewWindowHook, tmuxWindowRemainOnExitOffCommand,
 	}
 }
 
@@ -643,7 +648,7 @@ func TmuxSessionLifecycleOptionArgs(session string) []string {
 	return []string{
 		"set-option", "-q", "-t", target, "destroy-unattached", "off", ";",
 		"set-option", "-q", "-t", target, "detach-on-destroy", "on", ";",
-		"set-hook", "-t", target, tmuxAfterNewWindowHook, tmuxWindowRemainOnExitOffCommand,
+		"set-hook", "-g", tmuxAfterNewWindowHook, tmuxWindowRemainOnExitOffCommand,
 	}
 }
 

@@ -5945,7 +5945,7 @@ func (m *Manager) setTmuxOwnerMarker(
 		ctx,
 		m.tmuxExec(
 			ctx,
-			"set-option", "-t", session,
+			"set-option", "-t", localruntime.TmuxSessionTarget(session),
 			"@forge_owner", m.tmuxOwnerMarker(),
 		),
 	)

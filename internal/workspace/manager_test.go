@@ -7681,7 +7681,7 @@ func TestManagerEnsureTmuxCreatesSessionOnMiss(t *testing.T) {
 		"set-option", "-q", "-t", "=sess-B:", "destroy-unattached", "off", ";",
 		"set-option", "-q", "-t", "=sess-B:", "detach-on-destroy", "on", ";",
 		"set-option", "-q", "-w", "-t", "=sess-B:", "remain-on-exit", "off", ";",
-		"set-hook", "-t", "=sess-B:", "after-new-window[100]", "set-option -q -w remain-on-exit off",
+		"set-hook", "-g", "after-new-window[100]", `if-shell -F "#{&&:#{@forge_owner},#{==:#{window_linked},0}}" "set-option -q -w remain-on-exit off"`,
 	}
 	require.Len(argvs[1], 8+len(wantLifecycle))
 	assert.Equal("new-session", argvs[1][0])
@@ -7695,7 +7695,7 @@ func TestManagerEnsureTmuxCreatesSessionOnMiss(t *testing.T) {
 	assert.Equal(wantLifecycle, argvs[1][8:])
 	assert.Equal(
 		[]string{
-			"set-option", "-t", "sess-B",
+			"set-option", "-t", "=sess-B:",
 			"@forge_owner", mgr.tmuxOwnerMarker(),
 		},
 		argvs[2],
@@ -7755,7 +7755,7 @@ func TestManagerEnsureTmuxCreatesSessionOnMacOSMissingServer(t *testing.T) {
 	assert.Equal("sess-macos", argvs[1][3])
 	assert.Equal(
 		[]string{
-			"set-option", "-t", "sess-macos",
+			"set-option", "-t", "=sess-macos:",
 			"@forge_owner", mgr.tmuxOwnerMarker(),
 		},
 		argvs[2],

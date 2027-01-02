@@ -23,25 +23,29 @@ export interface DetailRefLike {
  */
 export function repoIdentityMatches(
   detail: {
-    repo_owner: string;
-    repo_name: string;
+    repo_owner?: string;
+    repo_name?: string;
     repo?: {
       provider?: string;
       platform_host?: string;
       platform_repo_id?: number;
       bitbucket_repository_uuid?: string;
+      owner?: string;
+      name?: string;
       repo_path?: string;
     };
   },
   ref: DetailRefLike,
 ): boolean {
+  const detailOwner = detail.repo_owner ?? detail.repo?.owner ?? "";
+  const detailName = detail.repo_name ?? detail.repo?.name ?? "";
   return (
-    detail.repo_owner.toLowerCase() === ref.owner.toLowerCase() &&
-    detail.repo_name.toLowerCase() === ref.name.toLowerCase() &&
+    detailOwner.toLowerCase() === (ref.owner ?? "").toLowerCase() &&
+    detailName.toLowerCase() === (ref.name ?? "").toLowerCase() &&
     canonicalProvider(detail.repo?.provider ?? "") === canonicalProvider(ref.provider) &&
     resolvedPlatformHost(ref.provider, detail.repo?.platform_host).toLowerCase() ===
       resolvedPlatformHost(ref.provider, ref.platformHost).toLowerCase() &&
-    (detail.repo?.repo_path ?? "").toLowerCase() === ref.repoPath.toLowerCase() &&
+    (detail.repo?.repo_path ?? "").toLowerCase() === (ref.repoPath ?? "").toLowerCase() &&
     repositoryKeyAllows(ref.repositoryKey, repositoryKeyFromWire(detail.repo))
   );
 }

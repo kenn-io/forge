@@ -68,4 +68,32 @@ describe("repoIdentityMatches", () => {
 
     expect(repoIdentityMatches(githubDetail, mixedCaseRef)).toBe(true);
   });
+
+  it("handles items that carry repository owner and name only under repo or omit them", () => {
+    const ref: DetailRefLike = {
+      provider: "github",
+      platformHost: "github.com",
+      owner: "acme",
+      name: "widgets",
+      repoPath: "acme/widgets",
+      number: 42,
+    };
+
+    expect(
+      repoIdentityMatches(
+        {
+          repo: {
+            provider: "github",
+            platform_host: "github.com",
+            owner: "Acme",
+            name: "Widgets",
+            repo_path: "Acme/Widgets",
+          },
+        },
+        ref,
+      ),
+    ).toBe(true);
+
+    expect(repoIdentityMatches({}, ref)).toBe(false);
+  });
 });

@@ -3,6 +3,7 @@ package gitlab
 import (
 	"encoding/json/v2"
 	"fmt"
+	"html"
 	"net/url"
 	"path"
 	"reflect"
@@ -206,6 +207,10 @@ func normalizeMergeRequest(
 	if mr == nil {
 		return platform.MergeRequest{}
 	}
+	reviewDecision := ""
+	if strings.EqualFold(strings.TrimSpace(mr.DetailedMergeStatus), "requested_changes") {
+		reviewDecision = "changes_requested"
+	}
 	out := platform.MergeRequest{
 		Repo:               repo,
 		PlatformID:         mr.ID,
@@ -223,6 +228,7 @@ func normalizeMergeRequest(
 		HeadSHA:            mr.SHA,
 		MergeCommitSHA:     firstNonEmpty(mr.MergeCommitSHA, mr.SquashCommitSHA),
 		CommentCount:       int(mr.UserNotesCount),
+		ReviewDecision:     reviewDecision,
 		MergeableState:     normalizeMergeableState(mr.DetailedMergeStatus, mr.HasConflicts),
 		CIStatus:           pipelineStatusFromInfo(pipeline),
 		SquashOnMerge:      mr.Squash || mr.SquashOnMerge,
@@ -571,6 +577,8 @@ func normalizeMergeRequestSystemNote(
 		event.Summary = "approved"
 	case body == "unapproved this merge request":
 		event.Summary = "DISMISSED"
+	case body == "requested changes" || body == "requested changes on this merge request":
+		event.Summary = "CHANGES_REQUESTED"
 	case strings.HasPrefix(body, "reset approvals from "):
 		// One note dismisses several reviews. Only the per-reviewer key is unique.
 		// Nobody submits a reset, so it isn't a review in activity or reports.
@@ -588,6 +596,18 @@ func normalizeMergeRequestSystemNote(
 		}
 		return events
 	default:
+		if summary, metadata, ok := gitLabTitleChangeEvent(note.Body); ok {
+			event.EventType = "renamed_title"
+			event.Summary = summary
+			event.MetadataJSON = metadata
+			return []platform.MergeRequestEvent{event}
+		}
+		if summary, metadata, ok := gitLabTargetBranchChangeEvent(note.Body); ok {
+			event.EventType = "base_ref_changed"
+			event.Summary = summary
+			event.MetadataJSON = metadata
+			return []platform.MergeRequestEvent{event}
+		}
 		eventType, ok := gitLabAssignmentEventType(note.Body)
 		if !ok {
 			eventType, ok = gitLabLifecycleEventType(note.Body)
@@ -611,6 +631,21 @@ func normalizeIssueSystemNote(
 	repo platform.RepoRef,
 	issueNumber int, note *gitlab.Note,
 ) (platform.IssueEvent, bool) {
+	externalID := strconv.FormatInt(note.ID, 10)
+	if summary, metadata, ok := gitLabTitleChangeEvent(note.Body); ok {
+		return platform.IssueEvent{
+			Repo:               repo,
+			PlatformID:         note.ID,
+			PlatformExternalID: externalID,
+			IssueNumber:        issueNumber,
+			EventType:          "renamed_title",
+			Author:             note.Author.Username,
+			Summary:            summary,
+			MetadataJSON:       metadata,
+			CreatedAt:          timeValue(note.CreatedAt),
+			DedupeKey:          noteDedupeKey(repo, "issue", issueNumber, "system_note", externalID),
+		}, true
+	}
 	eventType, ok := gitLabAssignmentEventType(note.Body)
 	if !ok {
 		eventType, ok = gitLabLifecycleEventType(note.Body)
@@ -618,7 +653,6 @@ func normalizeIssueSystemNote(
 			return platform.IssueEvent{}, false
 		}
 	}
-	externalID := strconv.FormatInt(note.ID, 10)
 	return platform.IssueEvent{
 		Repo:               repo,
 		PlatformID:         note.ID,
@@ -630,6 +664,268 @@ func normalizeIssueSystemNote(
 		CreatedAt:          timeValue(note.CreatedAt),
 		DedupeKey:          noteDedupeKey(repo, "issue", issueNumber, "system_note", externalID),
 	}, true
+}
+
+type renamedTitleMetadata struct {
+	PreviousTitle string `json:"previous_title"`
+	CurrentTitle  string `json:"current_title"`
+}
+
+type baseRefChangedMetadata struct {
+	PreviousRefName string `json:"previous_ref_name"`
+	CurrentRefName  string `json:"current_ref_name"`
+}
+
+func gitLabTitleChangeEvent(body string) (summary, metadataJSON string, ok bool) {
+	trimmed := strings.TrimSpace(body)
+	const prefix = "changed title from "
+	if prev, curr, matched, parsed := parseGitLabHTMLTitleChange(trimmed); matched {
+		if !parsed || prev == "" || curr == "" {
+			return trimmed, "", true
+		}
+		metadata := platform.EventMetadataJSON(renamedTitleMetadata{
+			PreviousTitle: prev,
+			CurrentTitle:  curr,
+		})
+		return fmt.Sprintf("%q -> %q", prev, curr), metadata, true
+	}
+	if len(trimmed) < len(prefix) || !strings.EqualFold(trimmed[:len(prefix)], prefix) {
+		return "", "", false
+	}
+	rest := trimmed[len(prefix):]
+	var prev, curr string
+	var found bool
+	switch {
+	case strings.HasPrefix(rest, "**") && strings.HasSuffix(rest, "**") && len(rest) >= 4:
+		prev, curr, found = strings.Cut(rest[2:len(rest)-2], "** to **")
+	case strings.HasPrefix(rest, `"`) && strings.HasSuffix(rest, `"`) && len(rest) >= 2:
+		prev, curr, found = strings.Cut(rest[1:len(rest)-1], `" to "`)
+	default:
+		if p, c, ok := strings.Cut(rest, " to "); ok && !strings.Contains(c, " to ") {
+			prev, curr, found = p, c, true
+		}
+	}
+	if found {
+		prev = stripGitLabInlineDiffMarkers(prev, "{-", "-}")
+		curr = stripGitLabInlineDiffMarkers(curr, "{+", "+}")
+	}
+	if !found || prev == "" || curr == "" {
+		return trimmed, "", true
+	}
+	metadata := platform.EventMetadataJSON(renamedTitleMetadata{
+		PreviousTitle: prev,
+		CurrentTitle:  curr,
+	})
+	return fmt.Sprintf("%q -> %q", prev, curr), metadata, true
+}
+
+// parseGitLabHTMLTitleChange parses modern GitLab's HTML idiff system note:
+// <p>changed title from <code class="idiff">...</code> to <code class="idiff">...</code></p>
+func parseGitLabHTMLTitleChange(trimmed string) (prev, curr string, matched, parsed bool) {
+	inner := trimmed
+	if strings.HasPrefix(inner, "<p>") && strings.HasSuffix(inner, "</p>") {
+		inner = strings.TrimSpace(inner[3 : len(inner)-4])
+	} else {
+		return "", "", false, false
+	}
+	const prefix = "changed title from "
+	if len(inner) < len(prefix) || !strings.EqualFold(inner[:len(prefix)], prefix) {
+		return "", "", false, false
+	}
+	rest := inner[len(prefix):]
+	if !strings.HasPrefix(rest, "<code") {
+		return "", "", true, false
+	}
+	_, afterFirstOpen, found := strings.Cut(rest, ">")
+	if !found {
+		return "", "", true, false
+	}
+	prevHTML, afterSep, found := strings.Cut(afterFirstOpen, "</code> to <code")
+	if !found {
+		return "", "", true, false
+	}
+	_, afterSecondOpen, found := strings.Cut(afterSep, ">")
+	if !found {
+		return "", "", true, false
+	}
+	currHTML, trailing, found := strings.Cut(afterSecondOpen, "</code>")
+	if !found || strings.TrimSpace(trailing) != "" {
+		return "", "", true, false
+	}
+	prev = html.UnescapeString(stripHTMLSpanTags(prevHTML))
+	curr = html.UnescapeString(stripHTMLSpanTags(currHTML))
+	return prev, curr, true, true
+}
+
+// stripHTMLSpanTags strips <span ...> and </span> tags inserted by GitLab's
+// inline diff highlighter while keeping literal angle brackets outside tags
+// (which GitLab already HTML-escapes as &lt; / &gt;).
+func stripHTMLSpanTags(raw string) string {
+	if !strings.Contains(raw, "<span") && !strings.Contains(raw, "</span>") {
+		return raw
+	}
+	var b strings.Builder
+	b.Grow(len(raw))
+	remaining := raw
+	for len(remaining) > 0 {
+		before, after, found := strings.Cut(remaining, "<")
+		if !found {
+			b.WriteString(remaining)
+			break
+		}
+		b.WriteString(before)
+		if strings.HasPrefix(after, "span") || strings.HasPrefix(after, "/span") {
+			if _, restAfterTag, closed := strings.Cut(after, ">"); closed {
+				remaining = restAfterTag
+				continue
+			}
+		}
+		b.WriteByte('<')
+		remaining = after
+	}
+	return b.String()
+}
+
+func stripGitLabInlineDiffMarkers(raw, openMarker, closeMarker string) string {
+	if !strings.Contains(raw, openMarker) {
+		return raw
+	}
+	var b strings.Builder
+	b.Grow(len(raw))
+	remaining := raw
+	for {
+		before, afterOpen, found := strings.Cut(remaining, openMarker)
+		if !found {
+			b.WriteString(remaining)
+			return b.String()
+		}
+		inside, afterClose, closed := strings.Cut(afterOpen, closeMarker)
+		if !closed {
+			b.WriteString(remaining)
+			return b.String()
+		}
+		b.WriteString(before)
+		b.WriteString(inside)
+		remaining = afterClose
+	}
+}
+
+func gitLabTargetBranchChangeEvent(body string) (summary, metadataJSON string, ok bool) {
+	trimmed := strings.TrimSpace(body)
+	const changePrefix = "changed target branch from "
+	const deletedPrefix = "deleted the "
+	var prev, curr string
+	var found bool
+	switch {
+	case len(trimmed) >= len(changePrefix) && strings.EqualFold(trimmed[:len(changePrefix)], changePrefix):
+		rest := trimmed[len(changePrefix):]
+		switch {
+		case strings.HasPrefix(rest, "`") && strings.HasSuffix(rest, "`") && len(rest) >= 2:
+			prev, curr, found = strings.Cut(rest[1:len(rest)-1], "` to `")
+		default:
+			if p, c, ok := strings.Cut(rest, " to "); ok && !strings.Contains(c, " to ") {
+				prev, curr, found = p, c, true
+			}
+		}
+	case len(trimmed) >= len(deletedPrefix) && strings.EqualFold(trimmed[:len(deletedPrefix)], deletedPrefix):
+		rest := trimmed[len(deletedPrefix):]
+		const mid = " branch. This merge request now targets the "
+		const suffix = " branch"
+		before, after, ok := strings.Cut(rest, mid)
+		if !ok || !strings.HasSuffix(after, suffix) {
+			return "", "", false
+		}
+		after = strings.TrimSuffix(after, suffix)
+		prev = strings.Trim(before, "`")
+		curr = strings.Trim(after, "`")
+		found = prev != "" && curr != ""
+	default:
+		return "", "", false
+	}
+	if !found || prev == "" || curr == "" {
+		return trimmed, "", true
+	}
+	metadata := platform.EventMetadataJSON(baseRefChangedMetadata{
+		PreviousRefName: prev,
+		CurrentRefName:  curr,
+	})
+	return prev + " -> " + curr, metadata, true
+}
+
+func NormalizeMergeRequestStateEvents(
+	repo platform.RepoRef,
+	mrNumber int,
+	stateEvents []*gitlab.StateEvent,
+) []platform.MergeRequestEvent {
+	var events []platform.MergeRequestEvent
+	for _, ev := range stateEvents {
+		if ev == nil {
+			continue
+		}
+		eventType, summary, ok := normalizeStateEventType(string(ev.State), true)
+		if !ok {
+			continue
+		}
+		externalID := strconv.FormatInt(ev.ID, 10)
+		events = append(events, platform.MergeRequestEvent{
+			Repo:               repo,
+			PlatformID:         ev.ID,
+			PlatformExternalID: externalID,
+			MergeRequestNumber: mrNumber,
+			EventType:          eventType,
+			Author:             basicUsername(ev.User),
+			Summary:            summary,
+			CreatedAt:          timeValue(ev.CreatedAt),
+			DedupeKey:          noteDedupeKey(repo, "mr", mrNumber, "state_event", externalID),
+		})
+	}
+	return events
+}
+
+func NormalizeIssueStateEvents(
+	repo platform.RepoRef,
+	issueNumber int,
+	stateEvents []*gitlab.StateEvent,
+) []platform.IssueEvent {
+	var events []platform.IssueEvent
+	for _, ev := range stateEvents {
+		if ev == nil {
+			continue
+		}
+		eventType, summary, ok := normalizeStateEventType(string(ev.State), false)
+		if !ok {
+			continue
+		}
+		externalID := strconv.FormatInt(ev.ID, 10)
+		events = append(events, platform.IssueEvent{
+			Repo:               repo,
+			PlatformID:         ev.ID,
+			PlatformExternalID: externalID,
+			IssueNumber:        issueNumber,
+			EventType:          eventType,
+			Author:             basicUsername(ev.User),
+			Summary:            summary,
+			CreatedAt:          timeValue(ev.CreatedAt),
+			DedupeKey:          noteDedupeKey(repo, "issue", issueNumber, "state_event", externalID),
+		})
+	}
+	return events
+}
+
+func normalizeStateEventType(state string, allowMerged bool) (eventType, summary string, ok bool) {
+	switch strings.ToLower(strings.TrimSpace(state)) {
+	case "closed":
+		return "closed", "closed this", true
+	case "reopened":
+		return "reopened", "reopened this", true
+	case "merged":
+		if !allowMerged {
+			return "", "", false
+		}
+		return "merged", "merged this", true
+	default:
+		return "", "", false
+	}
 }
 
 func gitLabAssignmentEventType(body string) (string, bool) {

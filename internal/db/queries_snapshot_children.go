@@ -82,6 +82,27 @@ func (d *DB) CommitIssueChildSnapshot(
 		); err != nil {
 			return err
 		}
+		if hasAuthoritativeIssueStateCloseEvent(snapshot.OtherEvents) {
+			if _, err := tx.ExecContext(ctx, `
+				DELETE FROM forge_issue_events
+				WHERE issue_id = ? AND event_type = 'closed' AND dedupe_key LIKE 'closed:%'
+			`, snapshot.IssueID); err != nil {
+				return err
+			}
+		} else {
+			for _, event := range snapshot.OtherEvents {
+				if event.EventType != "closed" || strings.HasPrefix(event.DedupeKey, "closed:") {
+					continue
+				}
+				syntheticKey := "closed:" + event.CreatedAt.UTC().Format(time.RFC3339Nano)
+				if _, err := tx.ExecContext(ctx, `
+					DELETE FROM forge_issue_events
+					WHERE issue_id = ? AND event_type = 'closed' AND dedupe_key = ?
+				`, snapshot.IssueID, syntheticKey); err != nil {
+					return err
+				}
+			}
+		}
 		if err := upsertIssueEventsTx(ctx, tx, snapshot.OtherEvents); err != nil {
 			return err
 		}
@@ -89,6 +110,15 @@ func (d *DB) CommitIssueChildSnapshot(
 		return nil
 	})
 	return applied, err
+}
+
+func hasAuthoritativeIssueStateCloseEvent(events []IssueEvent) bool {
+	for _, event := range events {
+		if event.EventType == "closed" && strings.Contains(event.DedupeKey, ":state_event:") {
+			return true
+		}
+	}
+	return false
 }
 
 func (d *DB) CommitMergeRequestChildSnapshot(

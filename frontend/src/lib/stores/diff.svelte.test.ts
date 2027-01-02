@@ -317,6 +317,31 @@ describe("createDiffStore loadDiff", () => {
     expect(retried.sort()).toEqual(requests);
   });
 
+  it("reloads an already loaded PR commit list when retryDiff runs after a new push", async () => {
+    let commitShas = ["aaa111", "bbb222"];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const endpoint = new URL(url, "http://kenn-forge.test").pathname.split("/").at(-1)!;
+      if (endpoint === "commits") {
+        return Response.json({ commits: commitShas.map((sha) => ({ sha })) });
+      }
+      if (endpoint === "files") return Response.json(makeFilesResult(["src/app.ts"]));
+      return Response.json(makeDiffResult(["src/app.ts"]));
+    });
+    const store = createDiffStore({ client: testClient() });
+
+    await loadDiff(store, "owner", "repo", 1, ownerRepoRef);
+    await loadCommits(store);
+    expect(store.getCommits()?.map((commit) => commit.sha)).toEqual(["aaa111", "bbb222"]);
+
+    commitShas = ["aaa111", "bbb222", "ccc333"];
+    store.retryDiff();
+
+    await vi.waitFor(() =>
+      expect(store.getCommits()?.map((commit) => commit.sha)).toEqual(["aaa111", "bbb222", "ccc333"]),
+    );
+  });
+
   it("keeps a commit diff retry running when a live update arrives", async () => {
     const retry = Promise.withResolvers<Response>();
     const fetch = vi

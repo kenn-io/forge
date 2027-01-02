@@ -120,6 +120,103 @@ func TestStagingUntrackedSymlinkKeepsPatch(t *testing.T) {
 	assert.Equal(t, want, staged.Files[0].Patch)
 }
 
+func TestDeletedThenRecreatedUntrackedFileMergesIntoSingleModifiedEntry(t *testing.T) {
+	t.Parallel()
+	t.Run("deleted in commit then recreated untracked", func(t *testing.T) {
+		t.Parallel()
+		require := require.New(t)
+		assert := assert.New(t)
+		repo := gitfixture.NewRepository(t, false)
+		repo.Write(t, "app.txt", "line1\nold\n")
+		repo.Stage(t, "app.txt")
+		gitfixture.Run(t, repo.Dir, "commit", "-m", "base")
+		gitfixture.Run(t, repo.Dir, "update-ref", "refs/remotes/origin/main", "HEAD")
+		gitfixture.Run(t, repo.Dir, "checkout", "-b", "feature")
+
+		gitfixture.Run(t, repo.Dir, "rm", "app.txt")
+		gitfixture.Run(t, repo.Dir, "commit", "-m", "remove app")
+		repo.Write(t, "app.txt", "line1\nnew\n")
+
+		baseRef, ok, err := worktreeMergeTargetBaseRef(t.Context(), repo.Dir, "main")
+		require.NoError(err)
+		require.True(ok)
+		files, ok, err := worktreeDiffFilesFromRef(t.Context(), repo.Dir, baseRef, false)
+		require.NoError(err)
+		require.True(ok)
+		require.Len(files, 1)
+		assert.Equal("app.txt", files[0].Path)
+		assert.Equal("modified", files[0].Status)
+		assert.Equal(1, files[0].Additions)
+		assert.Equal(1, files[0].Deletions)
+
+		diff, ok, err := AgainstMergeTarget(t.Context(), repo.Dir, "main", false)
+		require.NoError(err)
+		require.True(ok)
+		require.Len(diff.Files, 1)
+		assert.Equal("app.txt", diff.Files[0].Path)
+		assert.Equal("modified", diff.Files[0].Status)
+		assert.Equal(1, diff.Files[0].Additions)
+		assert.Equal(1, diff.Files[0].Deletions)
+		require.Len(diff.Files[0].Hunks, 1)
+	})
+
+	t.Run("git rm --cached against HEAD", func(t *testing.T) {
+		t.Parallel()
+		require := require.New(t)
+		assert := assert.New(t)
+		repo := gitfixture.NewRepository(t, false)
+		repo.Write(t, "cached.txt", "alpha\nbeta\n")
+		repo.Stage(t, "cached.txt")
+		gitfixture.Run(t, repo.Dir, "commit", "-m", "add cached")
+
+		gitfixture.Run(t, repo.Dir, "rm", "--cached", "cached.txt")
+
+		// Identical content on disk produces no duplicate entries.
+		identical, ok, err := Diff(t.Context(), repo.Dir, BaseHead, false)
+		require.NoError(err)
+		require.True(ok)
+		assert.Empty(identical.Files)
+
+		// Editing the untracked file produces a single modified entry.
+		repo.Write(t, "cached.txt", "alpha\ngamma\n")
+		edited, ok, err := Diff(t.Context(), repo.Dir, BaseHead, false)
+		require.NoError(err)
+		require.True(ok)
+		require.Len(edited.Files, 1)
+		assert.Equal("cached.txt", edited.Files[0].Path)
+		assert.Equal("modified", edited.Files[0].Status)
+		assert.Equal(1, edited.Files[0].Additions)
+		assert.Equal(1, edited.Files[0].Deletions)
+	})
+}
+
+func TestHideWhitespacePreservesRemovedLastLineWithoutTrailingNewline(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+	repo := gitfixture.NewRepository(t, false)
+	repo.Write(t, "check.sh", "fi\nverify_checksums\n")
+	repo.Stage(t, "check.sh")
+	gitfixture.Run(t, repo.Dir, "commit", "-m", "add script")
+
+	// Remove the last line and the newline after "fi".
+	repo.Write(t, "check.sh", "fi")
+
+	diff, ok, err := Diff(t.Context(), repo.Dir, BaseHead, true)
+	require.NoError(err)
+	require.True(ok)
+	require.Len(diff.Files, 1)
+	require.Len(diff.Files[0].Hunks, 1)
+	lines := diff.Files[0].Hunks[0].Lines
+	require.Len(lines, 2)
+	assert.Equal("context", lines[0].Type)
+	assert.Equal("fi", lines[0].Content)
+	assert.True(lines[0].NoNewline)
+	assert.Equal("delete", lines[1].Type)
+	assert.Equal("verify_checksums", lines[1].Content)
+	assert.Equal(1, diff.Files[0].Deletions)
+}
+
 func TestDiffAttributesDoesNotRunFsmonitor(t *testing.T) {
 	t.Parallel()
 	require := require.New(t)

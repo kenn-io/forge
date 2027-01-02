@@ -120,6 +120,68 @@ index abc..def 100644
 	assert.Contains(files[0].Patch, "\\ No newline at end of file\n")
 }
 
+func TestParsePatchNoNewlineAfterContextLineBeforeRemovalOrAddition(t *testing.T) {
+	t.Run("context no-newline before delete", func(t *testing.T) {
+		require := require.New(t)
+		assert := assert.New(t)
+
+		patch := "diff --git a/script.sh b/script.sh\n" +
+			"index abc..def 100644\n" +
+			"--- a/script.sh\n" +
+			"+++ b/script.sh\n" +
+			"@@ -1,2 +1 @@\n" +
+			" fi\n" +
+			"\\ No newline at end of file\n" +
+			"-verify_checksums\n"
+
+		rawFiles := []DiffFile{{Path: "script.sh", OldPath: "script.sh", Status: "modified"}}
+		files := ParsePatch([]byte(patch), rawFiles)
+		require.Len(files, 1)
+		require.Len(files[0].Hunks, 1)
+
+		lines := files[0].Hunks[0].Lines
+		require.Len(lines, 2)
+		assert.Equal("context", lines[0].Type)
+		assert.Equal("fi", lines[0].Content)
+		assert.True(lines[0].NoNewline)
+		assert.Equal("delete", lines[1].Type)
+		assert.Equal("verify_checksums", lines[1].Content)
+		assert.False(lines[1].NoNewline)
+		assert.Equal(1, files[0].Deletions)
+		assert.Equal(0, files[0].Additions)
+	})
+
+	t.Run("context no-newline before add", func(t *testing.T) {
+		require := require.New(t)
+		assert := assert.New(t)
+
+		patch := "diff --git a/script.sh b/script.sh\n" +
+			"index abc..def 100644\n" +
+			"--- a/script.sh\n" +
+			"+++ b/script.sh\n" +
+			"@@ -1 +1,2 @@\n" +
+			" fi\n" +
+			"\\ No newline at end of file\n" +
+			"+verify_checksums\n"
+
+		rawFiles := []DiffFile{{Path: "script.sh", OldPath: "script.sh", Status: "modified"}}
+		files := ParsePatch([]byte(patch), rawFiles)
+		require.Len(files, 1)
+		require.Len(files[0].Hunks, 1)
+
+		lines := files[0].Hunks[0].Lines
+		require.Len(lines, 2)
+		assert.Equal("context", lines[0].Type)
+		assert.Equal("fi", lines[0].Content)
+		assert.True(lines[0].NoNewline)
+		assert.Equal("add", lines[1].Type)
+		assert.Equal("verify_checksums", lines[1].Content)
+		assert.False(lines[1].NoNewline)
+		assert.Equal(1, files[0].Additions)
+		assert.Equal(0, files[0].Deletions)
+	})
+}
+
 func TestParsePatchMatchesPatchEntriesByPath(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)

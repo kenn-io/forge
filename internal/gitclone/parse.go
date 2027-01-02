@@ -2,6 +2,7 @@ package gitclone
 
 import (
 	"bytes"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -103,10 +104,14 @@ func ParsePatch(patch []byte, rawFiles []DiffFile) []DiffFile {
 
 	pathIndex := newDiffFilePathIndex(rawFiles)
 	touched := make(map[int]bool, len(fileDiffs))
+	cursor := 0
 
 	for _, fd := range fileDiffs {
 		i, ok := matchFileDiff(rawFiles, pathIndex, fd)
 		if !ok {
+			for _, h := range fd.Hunks {
+				_, cursor = parseRawHunk(patch, cursor, h)
+			}
 			continue
 		}
 		touched[i] = true
@@ -119,72 +124,20 @@ func ParsePatch(patch []byte, rawFiles []DiffFile) []DiffFile {
 			}
 		}
 
-		// Convert hunks.
+		// Convert hunks directly from the raw patch bytes rather than
+		// h.Body. go-diff drops the newline before a mid-hunk
+		// "\ No newline at end of file" after a context line (such as in
+		// `git diff -w`), merging the next line into that context line.
 		for _, h := range fd.Hunks {
-			hunk := Hunk{
-				OldStart: int(h.OrigStartLine),
-				OldCount: int(h.OrigLines),
-				NewStart: int(h.NewStartLine),
-				NewCount: int(h.NewLines),
-				Section:  h.Section,
-			}
-			oldNum := int(h.OrigStartLine)
-			newNum := int(h.NewStartLine)
-
-			// The library handles "\ No newline at end of file" internally:
-			// - Orig side: sets OrigNoNewlineAt to the byte offset after the line
-			// - New side: removes the trailing \n from Body
-			body := h.Body
-			newSideNoNewline := len(body) > 0 && body[len(body)-1] != '\n'
-			bodyLines := strings.Split(string(body), "\n")
-
-			byteOffset := 0
-			for j, line := range bodyLines {
-				if j == len(bodyLines)-1 && line == "" {
-					continue
-				}
-
-				lineByteEnd := byteOffset + len(line) + 1 // +1 for \n separator
-
-				if len(line) == 0 {
-					hunk.Lines = append(hunk.Lines, Line{
-						Type: "context", Content: "", OldNum: oldNum, NewNum: newNum,
-					})
-					oldNum++
-					newNum++
-					byteOffset = lineByteEnd
-					continue
-				}
-
-				isLastRealLine := j == len(bodyLines)-1 ||
-					(j == len(bodyLines)-2 && bodyLines[len(bodyLines)-1] == "")
-
-				switch line[0] {
-				case ' ':
-					// Context lines appear on both sides; check both no-newline signals.
-					noNL := (newSideNoNewline && isLastRealLine) ||
-						(h.OrigNoNewlineAt > 0 && int32(lineByteEnd) == h.OrigNoNewlineAt)
-					hunk.Lines = append(hunk.Lines, Line{
-						Type: "context", Content: line[1:], OldNum: oldNum, NewNum: newNum, NoNewline: noNL,
-					})
-					oldNum++
-					newNum++
-				case '+':
-					noNL := newSideNoNewline && isLastRealLine
-					hunk.Lines = append(hunk.Lines, Line{
-						Type: "add", Content: line[1:], NewNum: newNum, NoNewline: noNL,
-					})
-					newNum++
+			hunk, nextCursor := parseRawHunk(patch, cursor, h)
+			cursor = nextCursor
+			for _, line := range hunk.Lines {
+				switch line.Type {
+				case "add":
 					rawFiles[i].Additions++
-				case '-':
-					noNL := h.OrigNoNewlineAt > 0 && int32(lineByteEnd) == h.OrigNoNewlineAt
-					hunk.Lines = append(hunk.Lines, Line{
-						Type: "delete", Content: line[1:], OldNum: oldNum, NoNewline: noNL,
-					})
-					oldNum++
+				case "delete":
 					rawFiles[i].Deletions++
 				}
-				byteOffset = lineByteEnd
 			}
 			rawFiles[i].Hunks = append(rawFiles[i].Hunks, hunk)
 		}
@@ -197,6 +150,203 @@ func ParsePatch(patch []byte, rawFiles []DiffFile) []DiffFile {
 	}
 
 	return rawFiles
+}
+
+var noNewlineMarker = []byte(`\ No newline at end of file`)
+
+func parseRawHunk(patch []byte, cursor int, h *godiff.Hunk) (Hunk, int) {
+	hunk := Hunk{
+		OldStart: int(h.OrigStartLine),
+		OldCount: int(h.OrigLines),
+		NewStart: int(h.NewStartLine),
+		NewCount: int(h.NewLines),
+		Section:  h.Section,
+	}
+
+	pos := cursor
+	found := false
+	for pos < len(patch) {
+		line, nextPos := nextPatchLine(patch, pos)
+		origStart, origLines, newStart, newLines, ok := parseHunkHeader(line)
+		pos = nextPos
+		if ok &&
+			origStart == h.OrigStartLine &&
+			origLines == h.OrigLines &&
+			newStart == h.NewStartLine &&
+			newLines == h.NewLines {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return parseHunkFromGoDiffBody(h), cursor
+	}
+
+	oldNum := int(h.OrigStartLine)
+	newNum := int(h.NewStartLine)
+	origRem := int(h.OrigLines)
+	newRem := int(h.NewLines)
+
+	for pos < len(patch) {
+		lineStart := pos
+		line, nextPos := nextPatchLine(patch, pos)
+		if bytes.Equal(bytes.TrimSuffix(line, []byte("\r")), noNewlineMarker) {
+			if len(hunk.Lines) > 0 {
+				hunk.Lines[len(hunk.Lines)-1].NoNewline = true
+			}
+			pos = nextPos
+			continue
+		}
+		if origRem == 0 && newRem == 0 {
+			pos = lineStart
+			break
+		}
+		if len(line) == 0 {
+			hunk.Lines = append(hunk.Lines, Line{
+				Type: "context", Content: "", OldNum: oldNum, NewNum: newNum,
+			})
+			oldNum++
+			newNum++
+			origRem--
+			newRem--
+			pos = nextPos
+			continue
+		}
+		switch line[0] {
+		case ' ':
+			hunk.Lines = append(hunk.Lines, Line{
+				Type: "context", Content: string(line[1:]), OldNum: oldNum, NewNum: newNum,
+			})
+			oldNum++
+			newNum++
+			origRem--
+			newRem--
+			pos = nextPos
+		case '+':
+			hunk.Lines = append(hunk.Lines, Line{
+				Type: "add", Content: string(line[1:]), NewNum: newNum,
+			})
+			newNum++
+			newRem--
+			pos = nextPos
+		case '-':
+			hunk.Lines = append(hunk.Lines, Line{
+				Type: "delete", Content: string(line[1:]), OldNum: oldNum,
+			})
+			oldNum++
+			origRem--
+			pos = nextPos
+		default:
+			pos = lineStart
+			return hunk, pos
+		}
+	}
+	return hunk, pos
+}
+
+func nextPatchLine(data []byte, pos int) (line []byte, nextPos int) {
+	if idx := bytes.IndexByte(data[pos:], '\n'); idx >= 0 {
+		return data[pos : pos+idx], pos + idx + 1
+	}
+	return data[pos:], len(data)
+}
+
+func parseHunkHeader(line []byte) (origStart, origLines, newStart, newLines int32, ok bool) {
+	line = bytes.TrimSuffix(line, []byte("\r"))
+	rest, hasPrefix := bytes.CutPrefix(line, []byte("@@ -"))
+	if !hasPrefix {
+		return 0, 0, 0, 0, false
+	}
+	origPart, rest, hasPlus := bytes.Cut(rest, []byte(" +"))
+	if !hasPlus {
+		return 0, 0, 0, 0, false
+	}
+	newPart, _, hasEnd := bytes.Cut(rest, []byte(" @@"))
+	if !hasEnd {
+		return 0, 0, 0, 0, false
+	}
+	origStart, origLines, ok = parseHunkRange(origPart)
+	if !ok {
+		return 0, 0, 0, 0, false
+	}
+	newStart, newLines, ok = parseHunkRange(newPart)
+	if !ok {
+		return 0, 0, 0, 0, false
+	}
+	return origStart, origLines, newStart, newLines, true
+}
+
+func parseHunkRange(raw []byte) (start, count int32, ok bool) {
+	startBytes, countBytes, hasComma := bytes.Cut(raw, []byte(","))
+	s, err := strconv.ParseInt(string(startBytes), 10, 32)
+	if err != nil {
+		return 0, 0, false
+	}
+	if !hasComma {
+		return int32(s), 1, true
+	}
+	c, err := strconv.ParseInt(string(countBytes), 10, 32)
+	if err != nil {
+		return 0, 0, false
+	}
+	return int32(s), int32(c), true
+}
+
+func parseHunkFromGoDiffBody(h *godiff.Hunk) Hunk {
+	hunk := Hunk{
+		OldStart: int(h.OrigStartLine),
+		OldCount: int(h.OrigLines),
+		NewStart: int(h.NewStartLine),
+		NewCount: int(h.NewLines),
+		Section:  h.Section,
+	}
+	oldNum := int(h.OrigStartLine)
+	newNum := int(h.NewStartLine)
+	body := h.Body
+	newSideNoNewline := len(body) > 0 && body[len(body)-1] != '\n'
+	bodyLines := strings.Split(string(body), "\n")
+	byteOffset := 0
+	for j, line := range bodyLines {
+		if j == len(bodyLines)-1 && line == "" {
+			continue
+		}
+		lineByteEnd := byteOffset + len(line) + 1
+		if len(line) == 0 {
+			hunk.Lines = append(hunk.Lines, Line{
+				Type: "context", Content: "", OldNum: oldNum, NewNum: newNum,
+			})
+			oldNum++
+			newNum++
+			byteOffset = lineByteEnd
+			continue
+		}
+		isLastRealLine := j == len(bodyLines)-1 ||
+			(j == len(bodyLines)-2 && bodyLines[len(bodyLines)-1] == "")
+		switch line[0] {
+		case ' ':
+			noNL := (newSideNoNewline && isLastRealLine) ||
+				(h.OrigNoNewlineAt > 0 && int32(lineByteEnd) == h.OrigNoNewlineAt)
+			hunk.Lines = append(hunk.Lines, Line{
+				Type: "context", Content: line[1:], OldNum: oldNum, NewNum: newNum, NoNewline: noNL,
+			})
+			oldNum++
+			newNum++
+		case '+':
+			noNL := newSideNoNewline && isLastRealLine
+			hunk.Lines = append(hunk.Lines, Line{
+				Type: "add", Content: line[1:], NewNum: newNum, NoNewline: noNL,
+			})
+			newNum++
+		case '-':
+			noNL := h.OrigNoNewlineAt > 0 && int32(lineByteEnd) == h.OrigNoNewlineAt
+			hunk.Lines = append(hunk.Lines, Line{
+				Type: "delete", Content: line[1:], OldNum: oldNum, NoNewline: noNL,
+			})
+			oldNum++
+		}
+		byteOffset = lineByteEnd
+	}
+	return hunk
 }
 
 type diffFilePathIndex struct {

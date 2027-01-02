@@ -111,22 +111,11 @@
       "groupSlug": "docker-images"
     },
     {
-      "description": ["mise.toml pins the same Bun as package.json."],
-      "matchManagers": ["mise"],
-      "matchDepNames": ["bun"],
+      "description": ["mise.toml and the Docker images pin the same Bun and Playwright as package.json."],
+      "matchManagers": ["dockerfile", "mise"],
+      "matchDepNames": ["bun", "mcr.microsoft.com/playwright", "oven/bun"],
       "groupName": "JavaScript dependencies",
       "groupSlug": "javascript-dependencies"
-    },
-    {
-      "matchManagers": ["dockerfile"],
-      "matchDepNames": ["mcr.microsoft.com/playwright", "oven/bun"],
-      "groupName": "JavaScript dependencies",
-      "groupSlug": "javascript-dependencies"
-    },
-    {
-      "matchDepNames": ["golangci-lint", "golangci/golangci-lint"],
-      "groupName": "golangci-lint",
-      "groupSlug": "golangci-lint"
     },
     {
       "description": ["Group kenn-io releases. The shared release-age preset lets them skip the wait and the weekly window."],
@@ -136,7 +125,7 @@
     },
     {
       "description": ["Each fastgcl release, pinned in mise.toml, supports one golangci-lint version, pinned in .custom-gcl.yml."],
-      "matchDepNames": ["go:go.kenn.io/fastgcl"],
+      "matchDepNames": ["golangci-lint", "golangci/golangci-lint", "go:go.kenn.io/fastgcl"],
       "groupName": "golangci-lint",
       "groupSlug": "golangci-lint"
     }

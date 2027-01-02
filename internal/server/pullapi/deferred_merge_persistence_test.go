@@ -3,6 +3,7 @@ package pullapi
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -297,6 +298,7 @@ func TestCancelDeferredMergeDeletesPersistedRow(t *testing.T) {
 type retryMergeProvider struct {
 	*deferredMergeTestProvider
 	targetReads                      atomic.Int32
+	missingAt                        []int32
 	failTarget, failBelow, failFinal int32
 	pendingAt                        int32
 }
@@ -304,6 +306,9 @@ type retryMergeProvider struct {
 func (p *retryMergeProvider) ListMergeRequestCIChecks(_ context.Context, _ platform.RepoRef, number int, _ string) ([]platform.CICheck, error) {
 	if number == 7 {
 		read := p.targetReads.Add(1)
+		if slices.Contains(p.missingAt, read) {
+			return []platform.CICheck{{App: "GitLab CI", Name: "lint", Status: "completed", Conclusion: "success"}}, nil
+		}
 		if read == p.pendingAt {
 			return []platform.CICheck{{App: "GitLab CI", Name: "build", Status: "in_progress"}}, nil
 		}
@@ -328,24 +333,29 @@ func TestDeferredMergeRetriesProviderReads(t *testing.T) {
 		name                            string
 		target, below, final, pendingAt int32
 		closedBelow                     bool
+		missingAt                       []int32
 		wantReads                       int32
 		wantStatus                      string
 	}{
 		{name: "stack member", below: 1, wantReads: 2, wantStatus: "merged"},
 		{name: "closed stack member with CI warning", below: 1, closedBelow: true, wantReads: 1, wantStatus: "failed"},
+		{name: "failed final read breaks missing check streak", missingAt: []int32{1, 2, 3, 4, 6}, final: 5, wantReads: 7, wantStatus: "merged"},
 		{name: "pending poll resets failures", target: 6, pendingAt: 4, wantReads: 7, wantStatus: "merged"},
 		{name: "five consecutive failures across reads", target: 2, final: 5, wantReads: 5, wantStatus: "failed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newPersistenceFixture(t, 301, true)
-			p := &retryMergeProvider{deferredMergeTestProvider: f.provider, failTarget: tc.target, failBelow: tc.below, failFinal: tc.final, pendingAt: tc.pendingAt}
+			p := &retryMergeProvider{deferredMergeTestProvider: f.provider, failTarget: tc.target, failBelow: tc.below, failFinal: tc.final, pendingAt: tc.pendingAt, missingAt: tc.missingAt}
 			registry, err := platform.NewRegistry(p)
 			require.NoError(t, err)
 			row := db.DeferredMerge{
 				RepoID: f.repoID, Number: 7, ID: "waiting", Method: "squash",
 				HeadSHA: "head-sha", BaseBranch: "main", BaseSHA: "base-sha",
 				QueuedAt: f.now, ExpiresAt: f.now.Add(time.Hour),
+			}
+			if len(tc.missingAt) > 0 {
+				row.PendingKeysJSON = `[{"app":"GitLab CI","name":"build"}]`
 			}
 			if tc.below > 0 {
 				f.seedPR(t, 6, db.MergeRequestStateOpen)

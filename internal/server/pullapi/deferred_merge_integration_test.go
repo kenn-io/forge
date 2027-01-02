@@ -2504,6 +2504,7 @@ func TestDeferredMergeFailsPromptlyWhenRulesStayUnconfirmed(t *testing.T) {
 	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
 
 	var rulesReads atomic.Int32
+	var interrupted atomic.Bool
 	githubAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
@@ -2525,6 +2526,10 @@ func TestDeferredMergeFailsPromptlyWhenRulesStayUnconfirmed(t *testing.T) {
 			rulesReads.Add(1)
 			_, _ = w.Write([]byte(`{"data":{"repository":{"pullRequest":{"mergeStateStatus":"UNKNOWN","viewerCanMergeAsAdmin":false}}}}`))
 		case strings.HasSuffix(r.URL.Path, "/commits/head-sha/check-runs"):
+			if rulesReads.Load() == 1 && !interrupted.Swap(true) {
+				http.NotFound(w, r)
+				return
+			}
 			_, _ = w.Write([]byte(`{"total_count":1,"check_runs":[{"id":1,"name":"build","status":"completed","conclusion":"success","app":{"name":"GitHub Actions"}}]}`))
 		case strings.HasSuffix(r.URL.Path, "/commits/head-sha/status"):
 			_, _ = w.Write([]byte(`{"state":"success","total_count":0,"statuses":[]}`))
@@ -2628,7 +2633,7 @@ func TestDeferredMergeFailsPromptlyWhenRulesStayUnconfirmed(t *testing.T) {
 	}
 	require.Equal("failed", completed.Status)
 	require.Contains(completed.Error, "could not confirm the pull request's merge state")
-	require.Equal(int32(deferredMergeMaxRulesRetries), rulesReads.Load())
+	require.Equal(int32(1+deferredMergeMaxRulesRetries), rulesReads.Load())
 	repo, err := database.GetRepoByID(ctx, repoID)
 	require.NoError(err)
 	require.False(srv.handler.DeferredMergeInFlight(*repo, 7))

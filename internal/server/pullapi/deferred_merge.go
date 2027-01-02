@@ -601,9 +601,7 @@ func (s *Handler) runDeferredMerge(
 	timeout := time.NewTimer(maxWait)
 	defer timeout.Stop()
 	waitingOnRules := false
-	rulesRetries := 0
-	missingCheckPolls := 0
-	readFailures := 0
+	var rulesRetries, missingCheckPolls, readFailures int
 	for {
 		ci, missingCapturedOnly, err := s.refreshDeferredMergeCI(ctx, repo, number, pendingKeys, queuedTarget)
 		if targetNoCI && ci == "unknown" {
@@ -640,6 +638,7 @@ func (s *Handler) runDeferredMerge(
 				s.deletePersistedDeferredMerge(context.WithoutCancel(ctx), handle)
 				return
 			}
+			missingCheckPolls, rulesRetries = 0, 0
 			readFailures++
 			if _, ok := errors.AsType[deferredMergeReadError](err); ok && readFailures < deferredMergeMaxReadFailures {
 				goto wait

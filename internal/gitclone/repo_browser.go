@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -154,11 +155,13 @@ func (m *Manager) ListRepoBrowserRefs(
 	}
 	refLimit := m.repoBrowserRefCap()
 	// List branches before browser tags so repositories with >= refLimit
-	// tags never crowd out branches under the shared response cap.
+	// tags never crowd out branches under the shared response cap. Request one
+	// extra ref beyond refLimit+1 so refs/remotes/origin/HEAD (filtered in
+	// parseRepoBrowserRefs for Git < 2.42 compatibility without --exclude)
+	// cannot hide branch truncation.
 	branchOut, err := m.git(ctx, dir,
 		"for-each-ref",
-		"--count="+strconv.Itoa(refLimit+1),
-		"--exclude=refs/remotes/origin/HEAD",
+		"--count="+strconv.Itoa(refLimit+2),
 		"--sort=refname",
 		"--format=%(refname)%00%(objectname)%00%(*objectname)",
 		"refs/remotes/origin",
@@ -1321,16 +1324,25 @@ func (m *Manager) hasRefsUnder(
 	prefix string,
 	excludes ...string,
 ) (bool, error) {
-	args := []string{"for-each-ref", "--count=1"}
-	for _, exclude := range excludes {
-		args = append(args, "--exclude="+exclude)
-	}
-	args = append(args, "--format=%(refname)", prefix)
-	out, err := m.git(ctx, dir, args...)
+	// Filter excluded exact ref names in Go instead of using for-each-ref
+	// --exclude (added in Git 2.42) so Git 2.38+ installations work.
+	out, err := m.git(ctx, dir,
+		"for-each-ref",
+		"--count="+strconv.Itoa(len(excludes)+1),
+		"--format=%(refname)",
+		prefix,
+	)
 	if err != nil {
 		return false, fmt.Errorf("check repo browser refs under %s: %w", prefix, err)
 	}
-	return strings.TrimSpace(string(out)) != "", nil
+	for line := range strings.SplitSeq(string(out), "\n") {
+		ref := strings.TrimSpace(line)
+		if ref == "" || slices.Contains(excludes, ref) {
+			continue
+		}
+		return true, nil
+	}
+	return false, nil
 }
 
 func (m *Manager) materializeRepoBrowserOriginRefs(ctx context.Context, dir string) error {

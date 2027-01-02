@@ -1,6 +1,5 @@
 # Every tool scripts/generate-docs-screenshots.mjs needs, for hosts that have
 # only Docker. Versions follow go.mod, mise.toml and frontend/package.json.
-# Trixie's Git 2.47 has for-each-ref --exclude, which the repository browser uses.
 FROM golang:1.27.5-trixie
 RUN apt-get update && apt-get install -y --no-install-recommends \
     poppler-utils \

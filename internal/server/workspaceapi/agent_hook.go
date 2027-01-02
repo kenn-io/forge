@@ -67,7 +67,7 @@ func (s *Handler) receiveAgentHook(
 		input.Body.HookEventName != "SessionStart" || s.workspaces == nil {
 		return output, nil
 	}
-	startContext, err := s.workspaces.RenderAgentContextForWorktree(ctx, input.Body.CWD)
+	startContext, err := s.workspaces.RenderAgentContextForWorktree(ctx, conversationHook.CWD)
 	if err != nil {
 		slog.Warn("render agent hook workspace context", "err", err)
 		return output, nil

@@ -135,8 +135,10 @@ func (s *Store) HandleHook(ctx context.Context, agent string, input io.Reader, r
 }
 
 // HandleEvent records activity for a launched runtime session. For eligible
-// hooks, it updates hook.CWD to the Git checkout root, or its canonical path
-// if Git fails, even when the event does not produce an activity report.
+// hooks, it updates hook.CWD to the session's saved workspace if one is
+// already recorded, or otherwise the Git checkout root (falling back to the
+// canonical hook path if Git fails), even when the event does not produce an
+// activity report.
 func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, runtimeSessionKey string) error {
 	if s == nil || strings.TrimSpace(s.root) == "" {
 		return nil
@@ -158,16 +160,25 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 	if hook.AgentID != "" {
 		return s.trackSubagentRequest(agent, *hook, runtimeSessionKey)
 	}
-	cwd, err := canonicalWorkspacePath(hook.CWD)
-	if err == nil {
-		if root, gitErr := gitcmd.New().Output(ctx, cwd, "rev-parse", "--show-toplevel"); gitErr == nil {
-			if resolved, resolveErr := canonicalWorkspacePath(strings.TrimSpace(string(root))); resolveErr == nil {
-				cwd = resolved
+	previous, hasPrevious := s.previousReport(agent, hook.SessionID, runtimeSessionKey)
+	var (
+		cwd string
+		err error
+	)
+	if hasPrevious && previous.CWD != "" {
+		cwd = previous.CWD
+	} else {
+		cwd, err = canonicalWorkspacePath(hook.CWD)
+		if err == nil {
+			if root, gitErr := gitcmd.New().Output(ctx, cwd, "rev-parse", "--show-toplevel"); gitErr == nil {
+				if resolved, resolveErr := canonicalWorkspacePath(strings.TrimSpace(string(root))); resolveErr == nil {
+					cwd = resolved
+				}
 			}
 		}
-	}
-	if err := ctx.Err(); err != nil {
-		return err
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
 	}
 	if err == nil {
 		hook.CWD = cwd
@@ -194,11 +205,10 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 			Continued:         state == StateIdle && (hook.Source == "resume" || hook.Source == "fork"),
 			PendingWork:       pendingWork,
 		}
-		previous, ok := s.previousReport(agent, hook.SessionID, runtimeSessionKey)
 		if hook.HookEventName == "SessionStart" && hook.Source == "compact" && len(previous.OpenRequests) > 0 {
 			return nil
 		}
-		if IsIdlePrompt(*hook) && (!ok || previous.State != StateWorking && previous.State != StateDone) {
+		if IsIdlePrompt(*hook) && (!hasPrevious || previous.State != StateWorking && previous.State != StateDone) {
 			// Claude Code raises idle_prompt after a minute of waiting for
 			// input whatever it is waiting for. Only a recorded turn makes
 			// it a completion: an unanswered question or permission prompt
@@ -208,7 +218,7 @@ func (s *Store) HandleEvent(ctx context.Context, agent string, hook *HookEvent, 
 		}
 		report.keepOpenRequests(previous, hook)
 		report.UpdatedAt = s.now().UTC()
-		if ok {
+		if hasPrevious {
 			if hook.HookEventName != "Stop" {
 				report.PendingWork = previous.PendingWork
 			}
@@ -754,7 +764,7 @@ func stateForHook(input HookEvent) (State, bool, bool) {
 		switch input.NotificationType {
 		case "permission_prompt":
 			return StateApproval, false, true
-		case "elicitation_dialog":
+		case "elicitation_dialog", "elicitation_url_dialog":
 			return StateInput, false, true
 		case "idle_prompt":
 			// Claude Code raises idle_prompt about a minute after a turn

@@ -304,38 +304,78 @@ func TestRenderAgentInstructionFile(t *testing.T) {
 	wantContext := RenderAgentContext(ctx)
 	tests := []struct {
 		name          string
+		targetKey     string
 		relPath       string
 		agentsEntry   string
 		agentsContent string
+		claudeContent string
 		want          string
 	}{
 		{
-			name: "codex appends instructions verbatim", relPath: "AGENTS.override.md",
+			name: "codex appends instructions verbatim", targetKey: "codex", relPath: "AGENTS.override.md",
 			agentsEntry: "file", agentsContent: "# Repository Rules\nkeep trailing bytes",
 			want: wantContext + "\n# Repository Rules\nkeep trailing bytes",
 		},
-		{name: "codex missing instructions", relPath: "AGENTS.override.md", want: wantContext},
-		{name: "codex unreadable instructions", relPath: "AGENTS.override.md", agentsEntry: "directory", want: wantContext},
-		{name: "codex rejects symlinked instructions", relPath: "AGENTS.override.md", agentsEntry: "symlink", agentsContent: "host secret", want: wantContext},
-		{name: "codex rejects oversized instructions", relPath: "AGENTS.override.md", agentsEntry: "file", agentsContent: strings.Repeat("x", (1<<20)+1), want: wantContext},
-		{name: "claude remains context only", relPath: "CLAUDE.local.md", agentsEntry: "file", agentsContent: "# Repository Rules\n", want: wantContext},
+		{name: "codex missing instructions", targetKey: "codex", relPath: "AGENTS.override.md", want: wantContext},
+		{name: "codex ignores CLAUDE.md when AGENTS.md is absent", targetKey: "codex", relPath: "AGENTS.override.md", claudeContent: "# Claude Rules\n", want: wantContext},
+		{
+			name: "codex follows repo-contained symlink to CLAUDE.md", targetKey: "codex", relPath: "AGENTS.override.md",
+			agentsEntry: "repo-symlink-claude", claudeContent: "# Shared Rules\n",
+			want: wantContext + "\n# Shared Rules\n",
+		},
+		{name: "codex unreadable instructions", targetKey: "codex", relPath: "AGENTS.override.md", agentsEntry: "directory", want: wantContext},
+		{name: "codex rejects escaping symlinked instructions", targetKey: "codex", relPath: "AGENTS.override.md", agentsEntry: "symlink", agentsContent: "host secret", want: wantContext},
+		{name: "codex rejects relative escaping symlink", targetKey: "codex", relPath: "AGENTS.override.md", agentsEntry: "relative-escape", agentsContent: "host secret", want: wantContext},
+		{name: "codex rejects oversized instructions", targetKey: "codex", relPath: "AGENTS.override.md", agentsEntry: "file", agentsContent: strings.Repeat("x", (1<<20)+1), want: wantContext},
+		{
+			name: "pi falls back to CLAUDE.md when AGENTS.md is absent", targetKey: "pi", relPath: "AGENTS.override.md",
+			claudeContent: "# Project Rules\n",
+			want:          wantContext + "\n# Project Rules\n",
+		},
+		{
+			name: "pi prefers AGENTS.md over CLAUDE.md when both exist", targetKey: "Pi-reviewer", relPath: "AGENTS.override.md",
+			agentsEntry: "file", agentsContent: "# Agents Rules\n", claudeContent: "# Claude Rules\n",
+			want: wantContext + "\n# Agents Rules\n",
+		},
+		{
+			name: "pi follows repo-contained symlink from AGENTS.md to CLAUDE.md", targetKey: "pi", relPath: "AGENTS.override.md",
+			agentsEntry: "repo-symlink-claude", claudeContent: "# Linked Rules\n",
+			want: wantContext + "\n# Linked Rules\n",
+		},
+		{
+			name: "pi rejects escaping symlinked AGENTS.md", targetKey: "pi", relPath: "AGENTS.override.md",
+			agentsEntry: "symlink", agentsContent: "host secret", claudeContent: "# Claude Rules\n",
+			want: wantContext,
+		},
+		{name: "claude remains context only", targetKey: "claude", relPath: "CLAUDE.local.md", agentsEntry: "file", agentsContent: "# Repository Rules\n", want: wantContext},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			require := require.New(t)
-			dir := t.TempDir()
+			parent := t.TempDir()
+			dir := filepath.Join(parent, "worktree")
+			require.NoError(os.Mkdir(dir, 0o755))
+			if tt.claudeContent != "" {
+				require.NoError(os.WriteFile(filepath.Join(dir, "CLAUDE.md"), []byte(tt.claudeContent), 0o644))
+			}
 			switch tt.agentsEntry {
 			case "file":
 				require.NoError(os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte(tt.agentsContent), 0o644))
 			case "directory":
 				require.NoError(os.Mkdir(filepath.Join(dir, "AGENTS.md"), 0o755))
+			case "repo-symlink-claude":
+				require.NoError(os.Symlink("CLAUDE.md", filepath.Join(dir, "AGENTS.md")))
 			case "symlink":
 				target := filepath.Join(t.TempDir(), "AGENTS.md")
 				require.NoError(os.WriteFile(target, []byte(tt.agentsContent), 0o644))
 				require.NoError(os.Symlink(target, filepath.Join(dir, "AGENTS.md")))
+			case "relative-escape":
+				outside := filepath.Join(parent, "secret.md")
+				require.NoError(os.WriteFile(outside, []byte(tt.agentsContent), 0o644))
+				require.NoError(os.Symlink(filepath.Join("..", "secret.md"), filepath.Join(dir, "AGENTS.md")))
 			}
-			assert.Equal(t, tt.want, string(renderAgentInstructionFile(dir, tt.relPath, ctx)))
+			assert.Equal(t, tt.want, string(renderAgentInstructionFile(dir, tt.targetKey, tt.relPath, ctx)))
 		})
 	}
 }
@@ -730,4 +770,36 @@ func TestRenderAgentContextDescribesKataLinkedPRStack(t *testing.T) {
 	rendered, err := manager.RenderAgentContextForWorktree(t.Context(), worktree)
 	require.NoError(err)
 	assert.Contains(t, rendered, "2. #7 (open, base main) - this PR")
+}
+
+func TestRenderAgentContextForWorktreeResolvesSubfolder(t *testing.T) {
+	t.Parallel()
+	require := require.New(t)
+	assert := assert.New(t)
+	database := openTestDB(t)
+	repo := gitfixture.NewRepository(t, false)
+	subfolder := filepath.Join(repo.Dir, "frontend", "src")
+	require.NoError(os.MkdirAll(subfolder, 0o755))
+	nested := filepath.Join(repo.Dir, "nested-wt")
+	gitfixture.Run(t, repo.Dir, "worktree", "add", "-b", "nested-wt", nested)
+	nestedSubfolder := filepath.Join(nested, "sub")
+	require.NoError(os.Mkdir(nestedSubfolder, 0o755))
+
+	repoID := reposeed.GitHubRepo(t, database, "github.com", "acme", "widget")
+	require.NoError(database.InsertWorkspace(t.Context(), &db.Workspace{
+		ID: "ws-subfolder", RepoID: repoID, Platform: "github", PlatformHost: "github.com",
+		RepoOwner: "acme", RepoName: "widget", ItemType: db.WorkspaceItemTypeIssue,
+		ItemNumber: 88, GitHeadRef: "kenn-forge/issue-88", WorkspaceBranch: "kenn-forge/issue-88",
+		WorktreePath: repo.Dir, TmuxSession: "kenn-forge-ws-subfolder", Status: "ready",
+	}))
+	manager := newTestManager(t, database, t.TempDir())
+
+	rendered, err := manager.RenderAgentContextForWorktree(t.Context(), subfolder)
+	require.NoError(err)
+	assert.Contains(rendered, "Workspace ID: ws-subfolder")
+	assert.Contains(rendered, "Issue: #88")
+
+	nestedRendered, err := manager.RenderAgentContextForWorktree(t.Context(), nestedSubfolder)
+	require.NoError(err)
+	assert.Empty(nestedRendered, "a separate nested worktree must not receive the parent workspace's context")
 }

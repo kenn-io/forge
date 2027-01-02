@@ -54,3 +54,29 @@ func OpenPath(root, relative string) (*OpenedPath, error) {
 	}
 	return &OpenedPath{File: file, Info: openedInfo}, nil
 }
+
+// OpenRegularFollowingLinks opens relative as a regular file inside root,
+// following relative symbolic links that stay within root.
+func OpenRegularFollowingLinks(root, relative string) (*os.File, os.FileInfo, error) {
+	rooted, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rooted.Close()
+
+	path := filepath.FromSlash(relative)
+	file, err := openRootedFile(rooted, path)
+	if err != nil {
+		return nil, nil, err
+	}
+	info, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		return nil, nil, err
+	}
+	if !info.Mode().IsRegular() {
+		_ = file.Close()
+		return nil, nil, ErrPathNotRegular
+	}
+	return file, info, nil
+}

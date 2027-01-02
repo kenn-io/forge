@@ -368,7 +368,7 @@ func (m *Manager) PrepareAgentLaunchContext(
 		return err
 	}
 	content := renderAgentInstructionFile(
-		summary.WorktreePath, relPath, m.buildAgentContext(ctx, *summary),
+		summary.WorktreePath, opts.TargetKey, relPath, m.buildAgentContext(ctx, *summary),
 	)
 	if err := writeGeneratedFileAtomic(summary.WorktreePath, relPath, content); err != nil {
 		return err
@@ -377,7 +377,8 @@ func (m *Manager) PrepareAgentLaunchContext(
 }
 
 // RenderAgentContextForWorktree regenerates context for a persisted workspace
-// without consulting agent instruction files. An unknown worktree returns an
+// without consulting agent instruction files. Subfolders within a workspace's
+// Git checkout resolve to that checkout root. An unknown worktree returns an
 // empty string.
 func (m *Manager) RenderAgentContextForWorktree(
 	ctx context.Context, worktreePath string,
@@ -390,24 +391,41 @@ func (m *Manager) RenderAgentContextForWorktree(
 	if err != nil {
 		return "", err
 	}
-	for i := range workspaces {
-		candidate, err := canonicalFilesystemPath(workspaces[i].WorktreePath)
-		if err != nil || candidate != target {
-			continue
+	matchWorkspace := func(candidateTarget string) *db.Workspace {
+		for i := range workspaces {
+			candidate, candErr := canonicalFilesystemPath(workspaces[i].WorktreePath)
+			if candErr == nil && candidate == candidateTarget {
+				return &workspaces[i]
+			}
 		}
-		refreshed, err := m.lifecycleSummary(ctx, &workspaces[i])
-		if err != nil {
-			return "", err
-		}
-		if refreshed == nil {
-			return "", nil
-		}
-		rendered := RenderAgentContext(m.buildAgentContext(ctx, *refreshed))
-		return strings.TrimSpace(strings.TrimPrefix(
-			rendered, generatedAgentContextMarker,
-		)), nil
+		return nil
 	}
-	return "", nil
+	ws := matchWorkspace(target)
+	if ws == nil {
+		root, rootErr := worktreegit.Root(ctx, target)
+		if rootErr != nil {
+			return "", rootErr
+		}
+		if root != "" {
+			if canonicalRoot, candErr := canonicalFilesystemPath(root); candErr == nil && canonicalRoot != target {
+				ws = matchWorkspace(canonicalRoot)
+			}
+		}
+	}
+	if ws == nil {
+		return "", nil
+	}
+	refreshed, err := m.lifecycleSummary(ctx, ws)
+	if err != nil {
+		return "", err
+	}
+	if refreshed == nil {
+		return "", nil
+	}
+	rendered := RenderAgentContext(m.buildAgentContext(ctx, *refreshed))
+	return strings.TrimSpace(strings.TrimPrefix(
+		rendered, generatedAgentContextMarker,
+	)), nil
 }
 
 func agentContextRelPath(targetKey string) string {
@@ -427,12 +445,24 @@ func hasCaseFoldedPrefix(value, prefix string) bool {
 	return len(value) >= len(prefix) && strings.EqualFold(value[:len(prefix)], prefix)
 }
 
-func renderAgentInstructionFile(worktreePath, relPath string, ctx AgentContext) []byte {
+func repositoryAgentInstructionCandidates(targetKey string) []string {
+	targetKey = strings.TrimSpace(targetKey)
+	switch {
+	case hasCaseFoldedPrefix(targetKey, "pi"):
+		return []string{"AGENTS.md", "CLAUDE.md"}
+	case hasCaseFoldedPrefix(targetKey, "codex"):
+		return []string{"AGENTS.md"}
+	default:
+		return nil
+	}
+}
+
+func renderAgentInstructionFile(worktreePath, targetKey, relPath string, ctx AgentContext) []byte {
 	content := []byte(RenderAgentContext(ctx))
 	if relPath != "AGENTS.override.md" {
 		return content
 	}
-	repositoryInstructions := readRepositoryAgentInstructions(worktreePath)
+	repositoryInstructions := readRepositoryAgentInstructions(worktreePath, targetKey)
 	if len(repositoryInstructions) == 0 {
 		return content
 	}
@@ -440,17 +470,28 @@ func renderAgentInstructionFile(worktreePath, relPath string, ctx AgentContext) 
 	return append(content, repositoryInstructions...)
 }
 
-func readRepositoryAgentInstructions(worktreePath string) []byte {
-	opened, err := worktreegit.OpenPath(worktreePath, "AGENTS.md")
-	if err != nil || opened.File == nil {
+func readRepositoryAgentInstructions(worktreePath, targetKey string) []byte {
+	for _, name := range repositoryAgentInstructionCandidates(targetKey) {
+		file, info, err := worktreegit.OpenRegularFollowingLinks(worktreePath, name)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil
+		}
+		content := readBoundedRegularFile(file, info, maxRepositoryAgentInstructionsBytes)
+		_ = file.Close()
+		return content
+	}
+	return nil
+}
+
+func readBoundedRegularFile(file *os.File, info os.FileInfo, maxBytes int64) []byte {
+	if info.Size() > maxBytes {
 		return nil
 	}
-	defer opened.File.Close()
-	if opened.Info.Size() > maxRepositoryAgentInstructionsBytes {
-		return nil
-	}
-	content, err := io.ReadAll(io.LimitReader(opened.File, maxRepositoryAgentInstructionsBytes+1))
-	if err != nil || len(content) > maxRepositoryAgentInstructionsBytes {
+	content, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
+	if err != nil || int64(len(content)) > maxBytes {
 		return nil
 	}
 	return content

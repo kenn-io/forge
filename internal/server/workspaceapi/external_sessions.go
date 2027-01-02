@@ -337,7 +337,9 @@ func hookShowsPrompt(hook agentactivity.HookEvent) bool {
 	case "SessionEnd":
 		return false
 	case "Notification":
-		return hook.NotificationType == "permission_prompt" || hook.NotificationType == "elicitation_dialog"
+		return hook.NotificationType == "permission_prompt" ||
+			hook.NotificationType == "elicitation_dialog" ||
+			hook.NotificationType == "elicitation_url_dialog"
 	default:
 		return true
 	}

@@ -68,7 +68,8 @@ for hub launch specs.
 ## Agent Context, Handoffs, And External Sessions
 
 - **Generated context (`agent_context.go`):** Codex/Pi receive
-  `AGENTS.override.md` (context + root `AGENTS.md` up to 1 MiB); Claude
+  `AGENTS.override.md` (context + repo-contained `AGENTS.md`, or `CLAUDE.md`
+  for Pi when absent, up to 1 MiB); Claude
   receives additive `CLAUDE.local.md`, ignored via private worktree exclude
   (fail if Git-visible). Update only marker-owned files; never edit unmarked
   overrides or root `AGENTS.md`/`CLAUDE.md`. Wrap all source-system prose in

@@ -600,11 +600,12 @@ func (s *Handler) runDeferredMerge(
 	defer ticker.Stop()
 	timeout := time.NewTimer(maxWait)
 	defer timeout.Stop()
-	poll := func() (deferredMergeStep, bool, error) {
+	waitingOnRules := false
+	rulesRetries := 0
+	missingCheckPolls := 0
+	readFailures := 0
+	for {
 		ci, missingCapturedOnly, err := s.refreshDeferredMergeCI(ctx, repo, number, pendingKeys, queuedTarget)
-		if err != nil {
-			return 0, false, err
-		}
 		if targetNoCI && ci == "unknown" {
 			ci = "passed"
 		}
@@ -612,10 +613,8 @@ func (s *Handler) runDeferredMerge(
 			// A native stack merge lands the members below with the target,
 			// so it also waits for their CI, and a failure there ends the
 			// wait as one on the target does.
-			stackCI, stackMissingOnly, err := s.nativeStackMembersCI(ctx, repo, below)
-			if err != nil {
-				return 0, false, err
-			}
+			stackCI, stackMissingOnly, stackErr := s.nativeStackMembersCI(ctx, repo, below)
+			err = stackErr
 			if ci == "passed" {
 				ci = stackCI
 				missingCapturedOnly = stackMissingOnly
@@ -627,21 +626,11 @@ func (s *Handler) runDeferredMerge(
 		}
 		rules, queue := "", false
 		if ci == "passed" {
-			current, err := s.ensureDeferredMergeTargetUnchanged(ctx, repo, number, queuedTarget)
-			if err != nil {
-				return 0, false, err
+			var current platform.MergeRequest
+			if current, err = s.ensureDeferredMergeTargetUnchanged(ctx, repo, number, queuedTarget); err == nil {
+				rules, queue = s.deferredMergeRules(ctx, repo, current)
 			}
-			rules, queue = s.deferredMergeRules(ctx, repo, current)
 		}
-		return deferredMergeNextStep(ci, rules, queue, body.BypassRules), missingCapturedOnly, nil
-	}
-
-	waitingOnRules := false
-	rulesRetries := 0
-	missingCheckPolls := 0
-	readFailures := 0
-	for {
-		step, missingCapturedOnly, err := poll()
 		if ctx.Err() != nil {
 			return
 		}
@@ -651,17 +640,15 @@ func (s *Handler) runDeferredMerge(
 				s.deletePersistedDeferredMerge(context.WithoutCancel(ctx), handle)
 				return
 			}
-			if _, ok := errors.AsType[deferredMergeReadError](err); ok {
-				readFailures++
-				if readFailures < deferredMergeMaxReadFailures {
-					goto wait
-				}
+			readFailures++
+			if _, ok := errors.AsType[deferredMergeReadError](err); ok && readFailures < deferredMergeMaxReadFailures {
+				goto wait
 			}
 			s.broadcastDeferredMergeFailure(repo, number, deferredMergeHeadSHA(body, queuedTarget.HeadSHA), err.Error(), handle)
 			return
 		}
 		readFailures = 0
-		switch step {
+		switch deferredMergeNextStep(ci, rules, queue, body.BypassRules) {
 		case deferredMergeMerge:
 			s.completeDeferredMerge(ctx, repo, number, body, queuedTarget, needsQueue, handle)
 			return

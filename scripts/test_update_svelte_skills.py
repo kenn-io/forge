@@ -88,6 +88,25 @@ class UpdateSvelteSkillsTest(unittest.TestCase):
         manifest = json.loads((self.root / "skills/.svelte-managed.json").read_text())
         self.assertEqual(manifest, {"skills": ["managed-new"]})
 
+    def test_rejects_skill_names_that_leave_the_skills_directory(self):
+        victim = self.root / "frontend"
+        self.write_skill(victim, "frontend")
+        released = self.root / "released"
+        self.write_skill(released, "released")
+        bad_names = ("", ".", "..", "../frontend", "a/../../frontend", "..\\frontend", str(victim))
+        for source in ("argument", "manifest"):
+            for name in bad_names:
+                with self.subTest(source=source, name=name):
+                    skill = name if source == "argument" else "managed-new"
+                    self.write_manifest([name] if source == "manifest" else [])
+                    args = Namespace(skill=[[skill, str(released)]], target="all", dry_run=False)
+                    with patch.object(self.module, "parse_args", return_value=args), patch.object(
+                        self.module, "repo_root", return_value=self.root,
+                    ), self.assertRaisesRegex(RuntimeError, "Invalid skill name"):
+                        self.module.main()
+                    self.assertEqual((victim / "SKILL.md").read_text(), "# frontend\n")
+                    self.assertFalse((self.root / "skills/managed-new").exists())
+
     def test_normalizes_highlight_markers_from_markdown_examples(self):
         text = "```js\nconst { head, body } = +++await+++ render(App);\n```\n"
 

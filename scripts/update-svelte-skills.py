@@ -46,7 +46,10 @@ def parse_args() -> argparse.Namespace:
         nargs=2,
         required=True,
         metavar=("NAME", "DIR"),
-        help="A skill and the directory that holds its released files. Repeat for each skill.",
+        help=(
+            "A skill and the directory that holds its released files. Repeat for each skill."
+            " Skills that an earlier run installed and this list leaves out are removed."
+        ),
     )
     parser.add_argument(
         "--target",
@@ -64,6 +67,12 @@ def parse_args() -> argparse.Namespace:
 
 def repo_root() -> Path:
     return Path(__file__).resolve().parent.parent
+
+
+def check_skill_name(name: str) -> None:
+    # The name becomes a directory that this script replaces or deletes.
+    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name) is None:
+        raise RuntimeError(f"Invalid skill name: {name!r}")
 
 
 def selected_targets(target_arg: str) -> dict[str, Path]:
@@ -247,6 +256,8 @@ def read_managed_skills(shared_root: Path) -> set[str]:
     skills = payload.get("skills")
     if not isinstance(skills, list) or not all(isinstance(skill, str) for skill in skills):
         raise RuntimeError(f"Malformed managed skills manifest: {path}")
+    for skill in skills:
+        check_skill_name(skill)
 
     return set(skills)
 
@@ -352,6 +363,8 @@ def main() -> int:
 
     released = {name: Path(directory) for name, directory in sorted(args.skill)}
     skill_names = list(released)
+    for skill_name in skill_names:
+        check_skill_name(skill_name)
     print("skills:")
     for skill_name in skill_names:
         print(f"  - {skill_name}")

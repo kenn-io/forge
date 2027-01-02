@@ -522,4 +522,60 @@ func TestRegisterProject_WithoutOriginHeadPreservesStatedAndPrefersMainOverHead(
 		require.DirExists(wtMain)
 		runGit(t, repoDir, "show-ref", "--verify", "--quiet", "refs/heads/main")
 	})
+
+	t.Run("explicit default survives authoritative confirmation followed by origin removal", func(t *testing.T) {
+		require := require.New(t)
+		repoDir := t.TempDir()
+		runGit(t, repoDir, "init", "-q", "-b", "main")
+		runGit(t, repoDir, "-c", "user.email=t@e.st", "-c", "user.name=Tester",
+			"commit", "--allow-empty", "-m", "init")
+		runGit(t, repoDir, "branch", "trunk", "main")
+		runGit(t, repoDir, "update-ref", "refs/remotes/origin/main", "refs/heads/main")
+		runGit(t, repoDir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+		runGit(t, repoDir, "checkout", "-b", "work")
+		wtMain := filepath.Join(t.TempDir(), "wt-explicit-main")
+		runGit(t, repoDir, "worktree", "add", wtMain, "main")
+
+		srv, database := setupTestServer(t)
+		ts := httptest.NewServer(srv.localHandler())
+		defer ts.Close()
+
+		resp := httpDo(t, ts, http.MethodPost, "/api/v1/projects", mustMarshal(t, map[string]any{
+			"local_path":     repoDir,
+			"default_branch": "main",
+		}))
+		require.Equal(http.StatusCreated, resp.StatusCode)
+		var registered map[string]any
+		require.NoError(json.NewDecoder(resp.Body).Decode(&registered))
+		require.NoError(resp.Body.Close())
+		projectID, _ := registered["id"].(string)
+
+		// Remove origin/HEAD and add an auxiliary fork pointing at trunk.
+		runGit(t, repoDir, "update-ref", "-d", "refs/remotes/origin/HEAD")
+		runGit(t, repoDir, "update-ref", "refs/remotes/fork/trunk", "refs/heads/trunk")
+		runGit(t, repoDir, "symbolic-ref", "refs/remotes/fork/HEAD", "refs/remotes/fork/trunk")
+		srv.fleetWorktreeDiscoverer.refreshProject(ctx, projectID, repoDir)
+
+		proj, err := database.GetProjectByID(ctx, projectID)
+		require.NoError(err)
+		require.Equal("main", proj.DefaultBranch)
+
+		wts, err := database.ListProjectWorktrees(ctx, projectID)
+		require.NoError(err)
+		var mainWTID string
+		for _, wt := range wts {
+			if wt.Branch == "main" {
+				mainWTID = wt.ID
+			}
+		}
+		require.NotEmpty(mainWTID)
+		delResp := httpDo(t, ts, http.MethodPost, "/api/v1/projects/"+projectID+"/worktrees/"+mainWTID+"/delete",
+			mustMarshal(t, map[string]any{"remove_from_disk": true, "remove_branch": true}))
+		var problem map[string]any
+		require.NoError(json.NewDecoder(delResp.Body).Decode(&problem))
+		require.NoError(delResp.Body.Close())
+		require.Equal(http.StatusConflict, delResp.StatusCode)
+		require.Equal("branchProtected", problem["code"])
+		require.DirExists(wtMain)
+	})
 }

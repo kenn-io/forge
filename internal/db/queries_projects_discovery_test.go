@@ -260,8 +260,76 @@ func TestReconcileProjectInventory_FallbackDefaultBranchPreservesStoredValue(t *
 
 	require.NoError(d.ReconcileProjectInventory(ctx, stated.ID, ProjectInventory{
 		RepositoryKind: "standard",
-		DefaultBranch:  "debian/latest",
+		DefaultBranch:  "trunk",
 	}, now.Add(3*time.Minute)))
+	require.Equal("trunk", mustGetProject(t, d, stated.ID).DefaultBranch,
+		"authoritative confirmation of the same branch preserves explicit provenance")
+
+	require.NoError(d.ReconcileProjectInventory(ctx, stated.ID, ProjectInventory{
+		RepositoryKind:        "standard",
+		DefaultBranch:         "main",
+		DefaultBranchFallback: true,
+		LocalBranches:         []string{"main", "trunk"},
+	}, now.Add(4*time.Minute)))
+	require.Equal("trunk", mustGetProject(t, d, stated.ID).DefaultBranch,
+		"later inferred guesses still respect explicit provenance after origin/HEAD is removed")
+
+	require.NoError(d.ReconcileProjectInventory(ctx, stated.ID, ProjectInventory{
+		RepositoryKind: "standard",
+		DefaultBranch:  "debian/latest",
+	}, now.Add(5*time.Minute)))
 	require.Equal("debian/latest", mustGetProject(t, d, stated.ID).DefaultBranch,
 		"authoritative remote HEAD updates the default branch")
+}
+
+func TestMigration125PreservesExistingProjectDefaultBranches(t *testing.T) {
+	t.Parallel()
+
+	require := require.New(t)
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "upgrade-125.db")
+
+	raw := migrateToVersionForTest(t, path, 124)
+	_, err := raw.ExecContext(ctx, `
+		INSERT INTO forge_projects (id, display_name, local_path, default_branch)
+		VALUES ('p-trunk', 'trunk-proj', '/tmp/trunk-proj', 'trunk'),
+		       ('p-empty', 'empty-proj', '/tmp/empty-proj', '')`)
+	require.NoError(err)
+	require.NoError(raw.Close())
+
+	d, err := Open(path)
+	require.NoError(err)
+	t.Cleanup(func() { require.NoError(d.Close()) })
+
+	now := time.Date(2026, 6, 4, 12, 0, 0, 0, time.UTC)
+	require.NoError(d.ReconcileProjectInventory(ctx, "p-trunk", ProjectInventory{
+		RepositoryKind:        "standard",
+		DefaultBranch:         "main",
+		DefaultBranchFallback: true,
+		LocalBranches:         []string{"main", "trunk"},
+	}, now))
+	require.Equal("trunk", mustGetProject(t, d, "p-trunk").DefaultBranch,
+		"pre-upgrade non-empty default_branch must not be overwritten by inferred guesses")
+
+	require.NoError(d.ReconcileProjectInventory(ctx, "p-empty", ProjectInventory{
+		RepositoryKind:        "standard",
+		DefaultBranch:         "master",
+		DefaultBranchFallback: true,
+		LocalBranches:         []string{"master"},
+	}, now))
+	require.NoError(d.ReconcileProjectInventory(ctx, "p-empty", ProjectInventory{
+		RepositoryKind:        "standard",
+		DefaultBranch:         "main",
+		DefaultBranchFallback: true,
+		LocalBranches:         []string{"main"},
+	}, now.Add(time.Minute)))
+	require.Equal("main", mustGetProject(t, d, "p-empty").DefaultBranch,
+		"pre-upgrade empty default_branch stays inferred and tracks renames")
+
+	require.NoError(d.ReconcileProjectInventory(ctx, "p-trunk", ProjectInventory{
+		RepositoryKind: "standard",
+		DefaultBranch:  "debian/latest",
+	}, now.Add(2*time.Minute)))
+	require.Equal("debian/latest", mustGetProject(t, d, "p-trunk").DefaultBranch,
+		"authoritative remote HEAD still heals pre-upgrade defaults")
 }

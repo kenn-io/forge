@@ -504,8 +504,10 @@ func (d *DB) ReconcileProjectInventory(
 		if defaultBranch != "" {
 			switch {
 			case !inv.DefaultBranchFallback:
+				if defaultBranch != nextDefault {
+					nextExplicit = false
+				}
 				nextDefault = defaultBranch
-				nextExplicit = false
 			case nextExplicit && nextDefault != "":
 				// Preserve caller-registered default branch against inferred guesses.
 			case inv.DefaultBranchWeakFallback && nextDefault != "" && slices.Contains(inv.LocalBranches, nextDefault):

@@ -123,7 +123,7 @@ frontend-deps:
 check-vite-plus-bin:
 	@test -f node_modules/vite-plus/bin/vp || { echo "vite-plus is not installed; run make frontend-deps" >&2; exit 1; }
 
-# Install the global Vite+ launcher
+# Install every tool in mise.toml, which includes Vite+
 vite-plus-install:
 	mise install
 
@@ -315,7 +315,7 @@ roborev-api-generate: frontend-deps
 	mv frontend/src/lib/api/roborev/generated-next frontend/src/lib/api/roborev/generated
 	go generate ./internal/apiclient/roborev
 
-# Install air for backend live reload
+# Install every tool in mise.toml, which includes air
 air-install:
 	mise install
 
@@ -519,7 +519,7 @@ help:
 	@echo "  build          - Build with embedded frontend"
 	@echo "  build-release  - Release build (optimized, stripped)"
 	@echo "  install        - Build and install to ~/.local/bin or GOPATH"
-	@echo "  air-install    - Install air live reload tool"
+	@echo "  air-install    - Install the tools in mise.toml, which include air"
 	@echo ""
 	@echo "  dev            - Run Go server with air live reload, debug file logs, and info-level console logs"
 	@echo "  dev-ephemeral  - Run backend and frontend on free ports with copied DB state and sync disabled (ARGS=-sync opts in)"
@@ -527,7 +527,7 @@ help:
 	@echo "  dev-clone-db   - Clone current DB into tmp/dev-db-clone and run backend on DEV_CLONE_PORT (default 8092)"
 	@echo "  frontend-dev-clone-db - Run Vite against cloned DB backend (default port $(DEV_CLONE_FRONTEND_PORT))"
 	@echo "  frontend-deps  - Install Bun workspace dependencies for the frontend packages"
-	@echo "  vite-plus-install - Install global Vite+ launcher"
+	@echo "  vite-plus-install - Install the tools in mise.toml, which include Vite+"
 	@echo "  frontend       - Build frontend SPA with Vite+"
 	@echo "  frontend-dev   - Install deps and run Vite dev server, logging to tmp/logs/frontend-dev.log (honors KENN_FORGE_CONFIG)"
 	@echo "  frontend-dev-bun - Install deps with Bun and run Vite+ dev server (honors KENN_FORGE_CONFIG)"

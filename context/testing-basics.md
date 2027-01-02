@@ -67,8 +67,9 @@ fixtures, or changing shell-script coverage.
   platform goes in `mise.ci.toml`, never `mise.toml`, which must install on every workstation.
   Each file has a lockfile (`mise.lock`, `mise.ci.lock`) that `mise lock` and `mise --env ci lock`
   write. Keep them all in the `ci` path filter.
-- `make` lint targets run their tools through `mise run`, so run `mise trust` once per clone.
-  Linked worktrees inherit it.
+- `make` targets for lint, `dev`, `dev-clone-db`, `dev-ephemeral`, `huma-check`, `svelte-skills`,
+  and `docs-frontmatter` run their tools through `mise run`, so install mise and run `mise trust`
+  once per clone. Linked worktrees inherit it.
 - PRs run `ci.yml@main`, so workflow or tool-install changes take effect only after
   merge; exercise them first with `gh workflow run ci.yml --ref <branch>`.
 

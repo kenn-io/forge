@@ -582,7 +582,7 @@ func TestHostRuntimeLaunchPersistenceFailurePreservesReusedTmuxSession(
 	record, err := os.ReadFile(fixture.tmux.recordPath)
 	require.NoError(err)
 	assert.NotContains(
-		string(record), "kill-session\x00-t\x00"+original.TmuxSession,
+		string(record), "kill-session\x00-t\x00="+original.TmuxSession,
 	)
 	rows, err := fixture.server.db.ListHostRuntimeTmuxSessions(t.Context())
 	require.NoError(err)
@@ -632,7 +632,7 @@ func TestHostRuntimeLaunchPersistenceFailurePreservesReattachedTmuxBackend(
 	record, err := os.ReadFile(fixture.tmux.recordPath)
 	require.NoError(err)
 	assert.NotContains(
-		string(record), "kill-session\x00-t\x00"+original.TmuxSession,
+		string(record), "kill-session\x00-t\x00="+original.TmuxSession,
 	)
 	rows, err := fixture.server.db.ListHostRuntimeTmuxSessions(t.Context())
 	require.NoError(err)
@@ -920,7 +920,7 @@ func TestProjectWorktreeRuntimeLaunchPersistenceFailurePreservesReattachedComman
 	record, err := os.ReadFile(fixture.tmux.recordPath)
 	require.NoError(err)
 	assert.NotContains(
-		string(record), "kill-session\x00-t\x00"+original.TmuxSession,
+		string(record), "kill-session\x00-t\x00="+original.TmuxSession,
 	)
 	rows, err := fixture.server.db.ListProjectWorktreeTmuxSessions(
 		t.Context(), fixture.worktreeID,

@@ -436,12 +436,12 @@ exit 0
 	sessionName := tmuxSessionName("ws:alpha", "codex")
 
 	assert.Equal(
-		[]string{tmuxPath, "-u", "attach-session", "-E", "-t", sessionName},
+		[]string{tmuxPath, "-u", "attach-session", "-E", "-t", "=" + sessionName},
 		launch.Command,
 	)
 	assert.Equal(sessionName, launch.TmuxSession)
 	records := readNullArgvRecord(t, record)
-	assert.Contains(records, []string{"has-session", "-t", sessionName})
+	assert.Contains(records, []string{"has-session", "-t", "=" + sessionName})
 	var newSession []string
 	for _, record := range records {
 		if len(record) > 0 && record[0] == "new-session" {
@@ -631,7 +631,7 @@ exit 0
 	sessionName := tmuxSessionName("ws-1", "codex")
 
 	assert.Equal(
-		[]string{tmuxPath, "-L", "kenn-forge", "-u", "attach-session", "-E", "-t", sessionName},
+		[]string{tmuxPath, "-L", "kenn-forge", "-u", "attach-session", "-E", "-t", "=" + sessionName},
 		launch.Command,
 	)
 	assert.Equal(sessionName, launch.TmuxSession)
@@ -772,7 +772,7 @@ func TestManagerRestoredRuntimeCommandForcesUTF8(t *testing.T) {
 	assert.Equal(t,
 		[]string{
 			"/usr/bin/tmux", "-L", "kenn-forge-test",
-			"-u", "attach-session", "-E", "-t", "kenn-forge-ws-1-shell",
+			"-u", "attach-session", "-E", "-t", "=kenn-forge-ws-1-shell",
 		},
 		command,
 	)

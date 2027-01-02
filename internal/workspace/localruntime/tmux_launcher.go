@@ -208,7 +208,13 @@ func (l tmuxLauncher) prepare(ctx context.Context) (tmuxLaunchResult, error) {
 		return tmuxLaunchResult{}, err
 	}
 	if exists {
-		return l.prepareExisting(ctx)
+		res, alive, err := l.prepareExisting(ctx)
+		if err != nil {
+			return tmuxLaunchResult{}, err
+		}
+		if alive {
+			return res, nil
+		}
 	}
 
 	paneCommand, cleanupEnvFile, err := l.newSessionPaneCommand()
@@ -224,7 +230,13 @@ func (l tmuxLauncher) prepare(ctx context.Context) (tmuxLaunchResult, error) {
 	out, err := l.output(ctx, l.newSessionCommand(paneCommand))
 	if err != nil {
 		if retryErr := l.validateExistingAfterCreateRace(ctx); retryErr == nil {
-			return l.prepareExisting(ctx)
+			res, alive, existingErr := l.prepareExisting(ctx)
+			if existingErr != nil {
+				return tmuxLaunchResult{}, existingErr
+			}
+			if alive {
+				return res, nil
+			}
 		}
 		return tmuxLaunchResult{}, fmt.Errorf("tmux new-session: %w", err)
 	}
@@ -284,36 +296,49 @@ func (l tmuxLauncher) prepare(ctx context.Context) (tmuxLaunchResult, error) {
 	}, nil
 }
 
-func (l tmuxLauncher) prepareExisting(ctx context.Context) (tmuxLaunchResult, error) {
+func (l tmuxLauncher) prepareExisting(ctx context.Context) (tmuxLaunchResult, bool, error) {
 	if err := l.validateOwner(ctx); err != nil {
-		return tmuxLaunchResult{}, err
+		return tmuxLaunchResult{}, false, err
 	}
 	if err := l.replaceLaunchMarker(ctx); err != nil {
-		return tmuxLaunchResult{}, err
+		return tmuxLaunchResult{}, false, err
 	}
-	if err := l.applySessionLifecycle(ctx); err != nil {
-		return tmuxLaunchResult{}, err
+	deadPaneKillArgs, err := l.applySessionLifecycle(ctx)
+	if err != nil {
+		return tmuxLaunchResult{}, false, err
 	}
 	if l.ConfigureServer {
 		if err := l.run(ctx, l.globalPassthroughCommand()); err != nil {
-			return tmuxLaunchResult{}, fmt.Errorf("configure global tmux passthrough: %w", err)
+			return tmuxLaunchResult{}, false, fmt.Errorf("configure global tmux passthrough: %w", err)
 		}
 		if err := l.run(ctx, l.sixelCommand()); err != nil {
-			return tmuxLaunchResult{}, fmt.Errorf("configure tmux SIXEL: %w", err)
+			return tmuxLaunchResult{}, false, fmt.Errorf("configure tmux SIXEL: %w", err)
 		}
 		if err := l.run(ctx, l.tmuxMouseCommand()); err != nil {
-			return tmuxLaunchResult{}, fmt.Errorf("configure tmux mouse: %w", err)
+			return tmuxLaunchResult{}, false, fmt.Errorf("configure tmux mouse: %w", err)
 		}
 	}
 	if err := l.run(ctx, l.clipboardCommand()); err != nil {
-		return tmuxLaunchResult{}, fmt.Errorf("configure tmux clipboard: %w", err)
+		return tmuxLaunchResult{}, false, fmt.Errorf("configure tmux clipboard: %w", err)
 	}
 	if l.Graphics && !l.ConfigureServer {
 		if err := l.run(ctx, l.passthroughCommand()); err != nil {
-			return tmuxLaunchResult{}, fmt.Errorf("configure tmux passthrough: %w", err)
+			return tmuxLaunchResult{}, false, fmt.Errorf("configure tmux passthrough: %w", err)
 		}
 	}
-	return tmuxLaunchResult{AttachCommand: l.attachSessionCommand()}, nil
+	if len(deadPaneKillArgs) > 0 {
+		if err := l.run(ctx, append(slices.Clone(l.TmuxCommand), deadPaneKillArgs...)); err != nil && !IsTmuxTargetGone(err) {
+			return tmuxLaunchResult{}, false, fmt.Errorf("clean up dead tmux session panes: %w", err)
+		}
+		stillExists, err := l.sessionExists(ctx)
+		if err != nil {
+			return tmuxLaunchResult{}, false, err
+		}
+		if !stillExists {
+			return tmuxLaunchResult{}, false, nil
+		}
+	}
+	return tmuxLaunchResult{AttachCommand: l.attachSessionCommand()}, true, nil
 }
 
 func (l tmuxLauncher) cleanupNewSessionAfterError(
@@ -589,7 +614,7 @@ func writeTmuxPaneEnvironment(dir string, env []string, keys []string) (string, 
 }
 
 func (l tmuxLauncher) hasSessionCommand() []string {
-	return append(slices.Clone(l.TmuxCommand), "has-session", "-t", l.Session)
+	return append(slices.Clone(l.TmuxCommand), "has-session", "-t", "="+l.Session)
 }
 
 func (l tmuxLauncher) showOwnerCommand() []string {
@@ -632,10 +657,7 @@ func TmuxSessionTarget(session string) string {
 	return "=" + session + ":"
 }
 
-const (
-	tmuxWindowListFormat         = "#{window_id}:#{window_linked}"
-	tmuxPostCreatePaneListFormat = "#{window_id}:#{window_linked}:#{remain-on-exit}:#{pane_id}:#{pane_dead}"
-)
+const tmuxPostCreatePaneListFormat = "#{window_id}:#{window_linked}:#{remain-on-exit}:#{pane_id}:#{pane_dead}"
 
 // TmuxPostCreatePaneCleanupArgs parses the list-panes output emitted at the end
 // of TmuxNewSessionLifecycleOptionArgs and returns follow-up tmux command
@@ -742,34 +764,14 @@ func TmuxSessionLifecycleOptionArgs(session string, configureServer bool) []stri
 	return args
 }
 
-// TmuxUnlinkedWindowListArgs returns the list-windows command arguments used
-// to find unlinked windows inside an exact session.
-func TmuxUnlinkedWindowListArgs(session string) []string {
+// TmuxSessionPaneListArgs returns the list-panes command arguments used to
+// inspect unlinked windows and already-dead panes inside an exact session.
+func TmuxSessionPaneListArgs(session string) []string {
 	return []string{
-		"list-windows", "-t", TmuxSessionTarget(session), "-F", tmuxWindowListFormat,
+		"list-panes", "-a",
+		"-f", "#{==:#{session_name}," + session + "}",
+		"-F", tmuxPostCreatePaneListFormat,
 	}
-}
-
-// TmuxUnlinkedWindowRemainOnExitArgs builds a batched set-option command that
-// sets remain-on-exit off only on windows reported as unlinked ("0") by
-// TmuxUnlinkedWindowListArgs.
-func TmuxUnlinkedWindowRemainOnExitArgs(listWindowsOutput []byte) []string {
-	var args []string
-	for line := range strings.SplitSeq(string(listWindowsOutput), "\n") {
-		line = strings.TrimSpace(strings.TrimSuffix(line, "\r"))
-		if line == "" {
-			continue
-		}
-		windowID, linked, ok := strings.Cut(line, ":")
-		if !ok || windowID == "" || strings.TrimSpace(linked) != "0" {
-			continue
-		}
-		if len(args) > 0 {
-			args = append(args, ";")
-		}
-		args = append(args, "set-option", "-q", "-w", "-t", windowID, "remain-on-exit", "off")
-	}
-	return args
 }
 
 // IsTmuxTargetGone reports whether a tmux follow-up command failed only because
@@ -796,28 +798,27 @@ func IsTmuxTargetGone(err error) bool {
 		strings.Contains(msg, "can't find window")
 }
 
-func (l tmuxLauncher) applySessionLifecycle(ctx context.Context) error {
+func (l tmuxLauncher) applySessionLifecycle(ctx context.Context) ([]string, error) {
 	if err := l.run(ctx, append(slices.Clone(l.TmuxCommand), TmuxSessionLifecycleOptionArgs(l.Session, l.ConfigureServer)...)); err != nil {
-		return fmt.Errorf("configure tmux session lifecycle: %w", err)
+		return nil, fmt.Errorf("configure tmux session lifecycle: %w", err)
 	}
-	out, err := l.output(ctx, append(slices.Clone(l.TmuxCommand), TmuxUnlinkedWindowListArgs(l.Session)...))
+	out, err := l.output(ctx, append(slices.Clone(l.TmuxCommand), TmuxSessionPaneListArgs(l.Session)...))
 	if err != nil {
-		return fmt.Errorf("list tmux session windows: %w", err)
+		return nil, fmt.Errorf("list tmux session panes: %w", err)
 	}
-	windowArgs := TmuxUnlinkedWindowRemainOnExitArgs(out)
-	if len(windowArgs) == 0 {
-		return nil
+	windowArgs, deadPaneKillArgs := TmuxPostCreatePaneCleanupArgs(out, l.ConfigureServer)
+	if len(windowArgs) > 0 {
+		if err := l.run(ctx, append(slices.Clone(l.TmuxCommand), windowArgs...)); err != nil && !IsTmuxTargetGone(err) {
+			return nil, fmt.Errorf("configure tmux window lifecycle: %w", err)
+		}
 	}
-	if err := l.run(ctx, append(slices.Clone(l.TmuxCommand), windowArgs...)); err != nil {
-		return fmt.Errorf("configure tmux window lifecycle: %w", err)
-	}
-	return nil
+	return deadPaneKillArgs, nil
 }
 
 func (l tmuxLauncher) hideStatusCommand() []string {
 	return append(
 		slices.Clone(l.TmuxCommand),
-		"set-option", "-q", "-t", l.Session, "status", "off",
+		"set-option", "-q", "-t", TmuxSessionTarget(l.Session), "status", "off",
 	)
 }
 
@@ -828,7 +829,7 @@ func (l tmuxLauncher) passthroughCommand() []string {
 	}
 	return append(
 		slices.Clone(l.TmuxCommand),
-		"set-option", "-q", "-p", "-t", l.Session,
+		"set-option", "-q", "-p", "-t", TmuxSessionTarget(l.Session),
 		"allow-passthrough", value,
 	)
 }
@@ -904,7 +905,7 @@ func (l tmuxLauncher) tmuxMouseCommand() []string {
 
 func (l tmuxLauncher) killSessionCommand() []string {
 	return append(
-		slices.Clone(l.TmuxCommand), "kill-session", "-t", l.Session,
+		slices.Clone(l.TmuxCommand), "kill-session", "-t", "="+l.Session,
 	)
 }
 
@@ -920,7 +921,7 @@ func tmuxAttachSessionCommand(command []string, session string) []string {
 	// client's variables into the session environment.
 	return append(
 		slices.Clone(command),
-		"-u", "attach-session", "-E", "-t", session,
+		"-u", "attach-session", "-E", "-t", "="+session,
 	)
 }
 

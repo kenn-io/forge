@@ -1948,7 +1948,7 @@ func killProjectRuntimeTmuxSession(
 		return nil
 	}
 	args := append([]string{}, command[1:]...)
-	args = append(args, "kill-session", "-t", session)
+	args = append(args, "kill-session", "-t", "="+session)
 	cmd := procutil.CommandContext(ctx, command[0], args...)
 	cmd.Env = localruntime.TmuxClientEnvironment(os.Environ(), nil)
 	var stderr bytes.Buffer

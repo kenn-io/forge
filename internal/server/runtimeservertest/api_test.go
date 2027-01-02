@@ -154,16 +154,16 @@ exit 0
 			func(argv []string) bool {
 				return slices.Equal(argv, []string{
 					"kill-session", "-t",
-					"forge-0000000000000001-0123456789abcdef",
+					"=forge-0000000000000001-0123456789abcdef",
 				})
 			},
 		)
 	}, 2*time.Second, 20*time.Millisecond)
 	argvs := serverfake.ReadTmuxRecord(t, record)
 	assert.Contains(argvs, []string{
-		"kill-session", "-t", "forge-0000000000000001-0123456789abcdef",
+		"kill-session", "-t", "=forge-0000000000000001-0123456789abcdef",
 	})
 	assert.NotContains(argvs, []string{
-		"kill-session", "-t", "middleman-0000000000000001",
+		"kill-session", "-t", "=middleman-0000000000000001",
 	})
 }

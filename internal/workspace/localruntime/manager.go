@@ -1513,7 +1513,7 @@ func (m *Manager) tmuxSessionLaunchID(
 		return "", false, err
 	}
 	args := append([]string(nil), command[1:]...)
-	args = append(args, "show-options", "-qv", "-t", session, "@forge_launch")
+	args = append(args, "show-options", "-qv", "-t", TmuxSessionTarget(session), "@forge_launch")
 	cmd := procutil.CommandContext(ctx, command[0], args...)
 	cmd.Env = TmuxClientEnvironment(os.Environ(), m.currentStripEnvVars())
 	var stdout bytes.Buffer
@@ -1554,7 +1554,7 @@ func (m *Manager) killTmuxSession(
 		return err
 	}
 	args := append([]string(nil), command[1:]...)
-	args = append(args, "kill-session", "-t", session)
+	args = append(args, "kill-session", "-t", "="+session)
 	cmd := procutil.CommandContext(ctx, command[0], args...)
 	cmd.Env = TmuxClientEnvironment(os.Environ(), m.currentStripEnvVars())
 	var stderr bytes.Buffer

@@ -6062,7 +6062,7 @@ func TestManagerApplyTmuxGraphicsDisablesDedicatedServer(t *testing.T) {
 		{"-L", "kenn-forge", "list-sessions", "-F", tmuxSessionListFormat},
 		{"-L", "kenn-forge", "set-option", "-q", "-g", "allow-passthrough", "off"},
 		{"-L", "kenn-forge", "set-option", "-q", "-s", "-u", "terminal-features[100]"},
-		{"-L", "kenn-forge", "list-panes", "-s", "-t", "sess-A", "-F", tmuxPaneListFormat},
+		{"-L", "kenn-forge", "list-panes", "-s", "-t", "=sess-A", "-F", tmuxPaneListFormat},
 		{"-L", "kenn-forge", "set-option", "-q", "-p", "-u", "-t", "pane-A", "allow-passthrough"},
 		{"-L", "kenn-forge", "set-option", "-q", "-p", "-u", "-t", "pane-B", "allow-passthrough"},
 	}, readRecorderArgv(t, record))
@@ -6089,7 +6089,7 @@ func TestManagerApplyTmuxGraphicsEnablesEveryOwnedCustomPane(t *testing.T) {
 
 	assert.Equal([][]string{
 		{"list-sessions", "-F", tmuxSessionListFormat},
-		{"list-panes", "-s", "-t", "owned", "-F", tmuxPaneListFormat},
+		{"list-panes", "-s", "-t", "=owned", "-F", tmuxPaneListFormat},
 		{"set-option", "-q", "-p", "-t", "pane-A", "allow-passthrough", "on"},
 		{"set-option", "-q", "-p", "-t", "pane-B", "allow-passthrough", "on"},
 	}, readRecorderArgv(t, record))
@@ -6270,7 +6270,7 @@ func TestManagerCleanupPtyOwnerWorkspaceStopsStoredRuntimeTmuxSessions(t *testin
 	argvs := readRecorderArgv(t, record)
 	require.Len(argvs, 1)
 	assert.Equal(
-		[]string{"wrap", "kill-session", "-t", "kenn-forge-runtime-session"},
+		[]string{"wrap", "kill-session", "-t", "=kenn-forge-runtime-session"},
 		argvs[0],
 	)
 	stored, err := d.ListWorkspaceRuntimeTmuxSessions(t.Context(), ws.ID)
@@ -6308,7 +6308,7 @@ func TestManagerDeleteUsesTmuxPrefix(t *testing.T) {
 	argvs := readRecorderArgv(t, record)
 	require.Len(t, argvs, 1)
 	assert.Equal(
-		[]string{"wrap", "kill-session", "-t", ws.TmuxSession},
+		[]string{"wrap", "kill-session", "-t", "=" + ws.TmuxSession},
 		argvs[0],
 	)
 }
@@ -6355,7 +6355,7 @@ func TestManagerDeleteAllowsMissingTmuxSession(t *testing.T) {
 	argvs := readRecorderArgv(t, record)
 	require.Len(argvs, 1)
 	assert.Equal(
-		[]string{"wrap", "kill-session", "-t", ws.TmuxSession},
+		[]string{"wrap", "kill-session", "-t", "=" + ws.TmuxSession},
 		argvs[0],
 	)
 }
@@ -6468,7 +6468,7 @@ func TestManagerDeleteFailsWhenTmuxKillFails(t *testing.T) {
 	argvs := readRecorderArgv(t, record)
 	require.Len(argvs, 1)
 	assert.Equal(
-		[]string{"wrap", "kill-session", "-t", ws.TmuxSession},
+		[]string{"wrap", "kill-session", "-t", "=" + ws.TmuxSession},
 		argvs[0],
 	)
 }
@@ -6549,7 +6549,7 @@ func TestManagerDeleteTreatsTmuxServerExitDuringKillAsGone(t *testing.T) {
 	argvs := readRecorderArgv(t, record)
 	require.Len(argvs, 1)
 	assert.Equal(
-		[]string{"wrap", "kill-session", "-t", ws.TmuxSession},
+		[]string{"wrap", "kill-session", "-t", "=" + ws.TmuxSession},
 		argvs[0],
 	)
 }
@@ -6657,17 +6657,17 @@ func TestManagerReapOrphanTmuxSessionsKillsUnknownManagedSessions(t *testing.T) 
 	assert.Equal(
 		[]string{
 			"wrap", "kill-session", "-t",
-			"forge-aaaaaaaaaaaaaaaa-0123456789abcdef",
+			"=forge-aaaaaaaaaaaaaaaa-0123456789abcdef",
 		},
 		argvs[1],
 	)
 	assert.NotContains(argvs, []string{
 		"wrap", "show-options", "-qv", "-t",
-		"forge-aaaaaaaaaaaaaaaa-claude", "@forge_owner",
+		"=forge-aaaaaaaaaaaaaaaa-claude:", "@forge_owner",
 	})
 	assert.NotContains(argvs, []string{
 		"wrap", "kill-session", "-t",
-		"forge-aaaaaaaaaaaaaaaa-claude",
+		"=forge-aaaaaaaaaaaaaaaa-claude",
 	})
 }
 
@@ -6759,23 +6759,23 @@ func TestManagerReapOrphanTmuxSessionsKeepsStoredRuntimeSessions(
 	argvs := readRecorderArgv(t, record)
 	assert.Contains(argvs, []string{
 		"wrap", "kill-session", "-t",
-		"forge-aaaaaaaaaaaaaaaa-c857d09db23e6822",
+		"=forge-aaaaaaaaaaaaaaaa-c857d09db23e6822",
 	})
 	assert.Contains(argvs, []string{
-		"wrap", "kill-session", "-t", orphanHostSession,
+		"wrap", "kill-session", "-t", "=" + orphanHostSession,
 	})
 	assert.Contains(argvs, []string{
-		"wrap", "kill-session", "-t", orphanProjectSession,
+		"wrap", "kill-session", "-t", "=" + orphanProjectSession,
 	})
 	assert.NotContains(argvs, []string{
 		"wrap", "kill-session", "-t",
-		"middleman-0000000000000001-57de4cf40144bdf7",
+		"=middleman-0000000000000001-57de4cf40144bdf7",
 	})
 	assert.NotContains(argvs, []string{
-		"wrap", "kill-session", "-t", storedHostSession,
+		"wrap", "kill-session", "-t", "=" + storedHostSession,
 	})
 	assert.NotContains(argvs, []string{
-		"wrap", "kill-session", "-t", storedProjectSession,
+		"wrap", "kill-session", "-t", "=" + storedProjectSession,
 	})
 }
 
@@ -6962,10 +6962,10 @@ func TestManagerTmuxSessionListSurvivesTmux36Sanitization(t *testing.T) {
 	require.NoError(mgr.ReapOrphanTmuxSessions(ctx))
 	argvs := readRecorderArgv(t, record)
 	assert.Contains(argvs, []string{
-		"wrap", "kill-session", "-t", "forge-aaaaaaaaaaaaaaaa",
+		"wrap", "kill-session", "-t", "=forge-aaaaaaaaaaaaaaaa",
 	})
 	assert.NotContains(argvs, []string{
-		"wrap", "kill-session", "-t", "middleman-0000000000000001",
+		"wrap", "kill-session", "-t", "=middleman-0000000000000001",
 	})
 }
 
@@ -7141,19 +7141,19 @@ func TestManagerCleanupTmuxSessionKillsRuntimeSessionsForWorkspace(
 
 	argvs := readRecorderArgv(t, record)
 	assert.Contains(argvs, []string{
-		"kill-session", "-t", "kenn-forge-0000000000000001",
+		"kill-session", "-t", "=kenn-forge-0000000000000001",
 	})
 	assert.Contains(argvs, []string{
 		"kill-session", "-t",
-		"kenn-forge-0000000000000001-c857d09db23e6822",
+		"=kenn-forge-0000000000000001-c857d09db23e6822",
 	})
 	assert.Contains(argvs, []string{
 		"kill-session", "-t",
-		"kenn-forge-0000000000000001-57de4cf40144bdf7",
+		"=kenn-forge-0000000000000001-57de4cf40144bdf7",
 	})
 	assert.NotContains(argvs, []string{
 		"kill-session", "-t",
-		"kenn-forge-0000000000000002-57de4cf40144bdf7",
+		"=kenn-forge-0000000000000002-57de4cf40144bdf7",
 	})
 	stored, err := d.ListWorkspaceRuntimeTmuxSessions(t.Context(), ws.ID)
 	require.NoError(err)
@@ -7179,7 +7179,7 @@ func TestManagerCleanupTmuxSessionPreservesStoredRowsAfterRuntimeKillFailure(
 		`  prev="$a"` + "\n" +
 		`done` + "\n" +
 		`if [ "$1" = "kill-session" ]; then` + "\n" +
-		`  case "$target" in` + "\n" +
+		`  case "${target#=}" in` + "\n" +
 		`    kenn-forge-0000000000000001)` + "\n" +
 		`      echo "can't find session: $target" >&2` + "\n" +
 		`      exit 1` + "\n" +
@@ -7230,15 +7230,15 @@ func TestManagerCleanupTmuxSessionPreservesStoredRowsAfterRuntimeKillFailure(
 
 	argvs := readRecorderArgv(t, record)
 	assert.Contains(argvs, []string{
-		"kill-session", "-t", "kenn-forge-0000000000000001",
+		"kill-session", "-t", "=kenn-forge-0000000000000001",
 	})
 	assert.Contains(argvs, []string{
 		"kill-session", "-t",
-		"kenn-forge-0000000000000001-57de4cf40144bdf7",
+		"=kenn-forge-0000000000000001-57de4cf40144bdf7",
 	})
 	assert.Contains(argvs, []string{
 		"kill-session", "-t",
-		"kenn-forge-0000000000000001-c857d09db23e6822",
+		"=kenn-forge-0000000000000001-c857d09db23e6822",
 	})
 
 	stored, err := d.ListWorkspaceRuntimeTmuxSessions(t.Context(), ws.ID)
@@ -7714,7 +7714,7 @@ func TestManagerEnsureTmuxCreatesSessionOnMiss(t *testing.T) {
 		argvs[4],
 	)
 	assert.Equal(
-		[]string{"set-option", "-q", "-t", "sess-B", "status", "off"},
+		[]string{"set-option", "-q", "-t", "=sess-B:", "status", "off"},
 		argvs[5],
 	)
 }
@@ -8450,4 +8450,51 @@ func TestManagerEnsureTmuxAndStartupLifecycleResistHostileUserConfig(t *testing.
 	require.Equal("1", runTmux("display-message", "-p", "-t", linkedOutWinID, "#{window_linked}"))
 	require.Empty(runTmux("show-options", "-qv", "-w", "-t", linkedOutWinID, "remain-on-exit"),
 		"EnsureTmux must not mutate Forge's initial window once after-new-session linked it into an unowned session")
+
+	// Killing a missing base session must use exact target syntax and never kill
+	// a surviving sibling agent session sharing the prefix.
+	runTmux("new-session", "-d", "-s", "forge-prefix-agent", "sleep 60", ";",
+		"set-option", "-q", "-t", "=forge-prefix-agent:", "destroy-unattached", "off")
+	err = mgr.killTmuxSession(ctx, "forge-prefix")
+	require.Error(err)
+	require.Contains(err.Error(), "can't find session")
+	require.NoError(exec.CommandContext(ctx, tmuxCmd[0], append(slices.Clone(tmuxCmd[1:]), "has-session", "-t", "=forge-prefix-agent")...).Run(),
+		"killTmuxSession must not prefix-match and kill a sibling agent session")
+
+	// Startup lifecycle repair must close retained dead panes on owned sessions
+	// and guard window remain-on-exit writes against late after-list-panes links.
+	runTmux("new-session", "-d", "-s", "forge-startup-dead", "/bin/sh -c 'exit 0'", ";",
+		"set-option", "-q", "-t", "=forge-startup-dead:", "destroy-unattached", "off", ";",
+		"set-option", "-q", "-t", "=forge-startup-dead:", "@forge_owner", mgr.tmuxOwnerMarker())
+	require.Eventually(func() bool {
+		return runTmux("display-message", "-p", "-t", "=forge-startup-dead:", "#{pane_dead}") == "1"
+	}, 5*time.Second, 20*time.Millisecond)
+	runTmux("new-session", "-d", "-s", "forge-startup-late-link", "-n", "late-win", "sleep 60", ";",
+		"set-option", "-q", "-t", "=forge-startup-late-link:", "destroy-unattached", "off", ";",
+		"set-option", "-q", "-t", "=forge-startup-late-link:", "@forge_owner", mgr.tmuxOwnerMarker())
+	startupLateWinID := runTmux("display-message", "-p", "-t", "=forge-startup-late-link:late-win", "#{window_id}")
+	runTmux("set-hook", "-g", "after-list-panes", "link-window -s =forge-startup-late-link:late-win -t =user-own:")
+	require.NoError(mgr.ApplyTmuxSessionLifecycle(ctx))
+	runTmux("set-hook", "-gu", "after-list-panes")
+	require.Eventually(func() bool {
+		err := exec.CommandContext(ctx, tmuxCmd[0], append(slices.Clone(tmuxCmd[1:]), "has-session", "-t", "=forge-startup-dead")...).Run()
+		return err != nil
+	}, 5*time.Second, 20*time.Millisecond, "ApplyTmuxSessionLifecycle must close retained dead panes on owned sessions")
+	require.Equal("1", runTmux("display-message", "-p", "-t", startupLateWinID, "#{window_linked}"))
+	require.Empty(runTmux("show-options", "-qv", "-w", "-t", startupLateWinID, "remain-on-exit"),
+		"ApplyTmuxSessionLifecycle must not mutate a window linked by after-list-panes")
+
+	// EnsureTmux on an owned session whose only pane is already dead must close
+	// the dead pane and recreate a live session instead of leaving a dead pane
+	// or returning without a session.
+	runTmux("new-session", "-d", "-s", "forge-ensure-dead", "/bin/sh -c 'exit 0'", ";",
+		"set-option", "-q", "-t", "=forge-ensure-dead:", "destroy-unattached", "off", ";",
+		"set-option", "-q", "-t", "=forge-ensure-dead:", "@forge_owner", mgr.tmuxOwnerMarker())
+	require.Eventually(func() bool {
+		return runTmux("display-message", "-p", "-t", "=forge-ensure-dead:", "#{pane_dead}") == "1"
+	}, 5*time.Second, 20*time.Millisecond)
+	require.NoError(mgr.EnsureTmux(ctx, "forge-ensure-dead", dir))
+	require.Equal("0", runTmux("display-message", "-p", "-t", "=forge-ensure-dead:", "#{pane_dead}"),
+		"EnsureTmux must replace a retained dead-only owned session with a live pane")
+	require.Equal("off", runTmux("show-options", "-qv", "-w", "-t", "=forge-ensure-dead:", "remain-on-exit"))
 }

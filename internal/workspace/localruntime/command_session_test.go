@@ -141,7 +141,7 @@ func TestEnsureCommandSessionAndPersistLaunchesTmuxBackedCommand(t *testing.T) {
 	assert.Equal(sessionName, info.TmuxSession)
 
 	records := readNullArgvRecord(t, recordPath)
-	assert.Contains(records, []string{"has-session", "-t", sessionName})
+	assert.Contains(records, []string{"has-session", "-t", "=" + sessionName})
 	var newSession []string
 	for _, record := range records {
 		if len(record) > 0 && record[0] == "new-session" {

@@ -195,7 +195,7 @@ func TestTmuxLauncherCanHideStatusOnNewSessions(t *testing.T) {
 
 	assert.NotContains(newSession, "status")
 	assert.True(containsArgvSequence(hideStatus, []string{
-		"set-option", "-q", "-t", "kenn-forge-test", "status", "off",
+		"set-option", "-q", "-t", "=kenn-forge-test:", "status", "off",
 	}))
 	assert.NotContains(launcher.attachSessionCommand(), "status")
 }
@@ -210,7 +210,7 @@ func TestTmuxLauncherEnablesPassthroughPerPane(t *testing.T) {
 	assert.Equal(t,
 		[]string{
 			"/usr/bin/tmux", "-L", "kenn-forge-test",
-			"set-option", "-q", "-p", "-t", "kenn-forge-test",
+			"set-option", "-q", "-p", "-t", "=kenn-forge-test:",
 			"allow-passthrough", "on",
 		},
 		launcher.passthroughCommand(),
@@ -234,7 +234,7 @@ func TestTmuxLauncherDisablesGraphicsOnDedicatedServer(t *testing.T) {
 	}, launcher.sixelCommand())
 	assert.Equal(t, []string{
 		"/usr/bin/tmux", "-L", "kenn-forge-test",
-		"set-option", "-q", "-p", "-t", "kenn-forge-test",
+		"set-option", "-q", "-p", "-t", "=kenn-forge-test:",
 		"allow-passthrough", "off",
 	}, launcher.passthroughCommand())
 }
@@ -336,10 +336,10 @@ exit 0
 	assert.Contains(err.Error(), "hide tmux status")
 	records := readNullArgvRecord(t, record)
 	assert.Contains(records, []string{
-		"kill-session", "-t", "kenn-forge-test",
+		"kill-session", "-t", "=kenn-forge-test",
 	})
 	assert.NotContains(records, []string{
-		"-u", "attach-session", "-E", "-t", "kenn-forge-test",
+		"-u", "attach-session", "-E", "-t", "=kenn-forge-test",
 	})
 	assert.NoFileExists(created)
 }
@@ -427,7 +427,7 @@ exit 0
 	assert.Contains(err.Error(), "hide tmux status")
 	assert.NoFileExists(createdSessionState)
 	assert.Contains(readNullArgvRecord(t, record), []string{
-		"kill-session", "-t", launcher.Session,
+		"kill-session", "-t", "=" + launcher.Session,
 	})
 }
 
@@ -606,13 +606,13 @@ exit 0
 	require.Error(err)
 	records := readNullArgvRecord(t, record)
 	assert.Contains(records, []string{
-		"has-session", "-t", "kenn-forge-test",
+		"has-session", "-t", "=kenn-forge-test",
 	})
 	assert.Contains(records, []string{
 		"show-options", "-qv", "-t", "=kenn-forge-test:", "@forge_owner",
 	})
 	assert.NotContains(records, []string{
-		"-u", "attach-session", "-E", "-t", "kenn-forge-test",
+		"-u", "attach-session", "-E", "-t", "=kenn-forge-test",
 	})
 	assert.NotContains(records, []string{
 		"new-session", "-e", "PATH", "-e", "TERM",
@@ -736,7 +736,7 @@ func TestTmuxAgentPolicyPreservesTmuxTmpdirInClientEnv(t *testing.T) {
 // variables into the session environment where panes read them back.
 func TestTmuxAttachSessionCommandDisablesUpdateEnvironment(t *testing.T) {
 	assert.Equal(t,
-		[]string{"tmux", "-L", "sock", "-u", "attach-session", "-E", "-t", "kenn-forge-test"},
+		[]string{"tmux", "-L", "sock", "-u", "attach-session", "-E", "-t", "=kenn-forge-test"},
 		tmuxAttachSessionCommand(
 			[]string{"tmux", "-L", "sock"}, "kenn-forge-test",
 		),
@@ -1315,6 +1315,60 @@ func TestTmuxLauncherProtectsSessionsFromUserTmuxConfig(t *testing.T) {
 		err := exec.CommandContext(ctx, blockingDedicatedCmd[0], append(slices.Clone(blockingDedicatedCmd[1:]), "has-session", "-t", "=forge-blocking-dedicated:")...).Run()
 		return err != nil
 	}, 5*time.Second, 20*time.Millisecond, "fast-exiting pane behind a blocking after-new-session hook must not leave a dead pane on dedicated servers")
+
+	// Rollback/kill of a missing base session must use exact target syntax so a
+	// surviving sibling agent session sharing the prefix is never killed.
+	runTmux("new-session", "-d", "-s", "forge-prefix-agent", "sleep 60", ";",
+		"set-option", "-q", "-t", "=forge-prefix-agent:", "destroy-unattached", "off")
+	launcherPrefix := tmuxLauncher{
+		TmuxCommand: tmuxCmd,
+		Session:     "forge-prefix",
+		OwnerMarker: "owner-1",
+	}
+	_ = launcherPrefix.run(ctx, launcherPrefix.killSessionCommand())
+	require.NoError(exec.CommandContext(ctx, tmuxCmd[0], append(slices.Clone(tmuxCmd[1:]), "has-session", "-t", "=forge-prefix-agent")...).Run(),
+		"killing a missing base session must not prefix-match and kill a sibling agent session")
+
+	// A user after-list-panes hook that links an owned window into an unowned
+	// session right after discovery must not allow applySessionLifecycle to
+	// mutate the now-linked window's remain-on-exit option.
+	runTmux("new-session", "-d", "-s", "forge-late-link", "-n", "late-win", "sleep 60", ";",
+		"set-option", "-q", "-t", "=forge-late-link:", "destroy-unattached", "off", ";",
+		"set-option", "-q", "-t", "=forge-late-link:", "@forge_owner", "owner-1")
+	lateWinID := runTmux("display-message", "-p", "-t", "=forge-late-link:late-win", "#{window_id}")
+	runTmux("set-hook", "-g", "after-list-panes", "link-window -s =forge-late-link:late-win -t =user-own:")
+	launcherLateLink := tmuxLauncher{
+		TmuxCommand: tmuxCmd,
+		Session:     "forge-late-link",
+		OwnerMarker: "owner-1",
+		Pane:        tmuxAgentEnvPolicy.paneEnvironment(os.Environ(), []string{"sleep", "60"}, nil),
+	}
+	_, err = launcherLateLink.prepare(ctx)
+	require.NoError(err)
+	runTmux("set-hook", "-gu", "after-list-panes")
+	require.Equal("1", runTmux("display-message", "-p", "-t", lateWinID, "#{window_linked}"))
+	require.Empty(runTmux("show-options", "-qv", "-w", "-t", lateWinID, "remain-on-exit"),
+		"applySessionLifecycle must guard each window remain-on-exit write at mutation time")
+
+	// Existing owned session whose only pane is a retained dead pane must have
+	// the dead pane closed and be replaced with a fresh live session on prepare.
+	runTmux("new-session", "-d", "-s", "forge-retained-dead", "/bin/sh -c 'exit 0'", ";",
+		"set-option", "-q", "-t", "=forge-retained-dead:", "destroy-unattached", "off", ";",
+		"set-option", "-q", "-t", "=forge-retained-dead:", "@forge_owner", "owner-1")
+	require.Eventually(func() bool {
+		return runTmux("display-message", "-p", "-t", "=forge-retained-dead:", "#{pane_dead}") == "1"
+	}, 5*time.Second, 20*time.Millisecond)
+	launcherRetainedDead := tmuxLauncher{
+		TmuxCommand: tmuxCmd,
+		Session:     "forge-retained-dead",
+		OwnerMarker: "owner-1",
+		Pane:        tmuxAgentEnvPolicy.paneEnvironment(os.Environ(), []string{"sleep", "60"}, nil),
+	}
+	res, err := launcherRetainedDead.prepare(ctx)
+	require.NoError(err)
+	require.True(res.Created, "reopening a retained dead-only session must recreate a live session")
+	require.Equal("0", runTmux("display-message", "-p", "-t", "=forge-retained-dead:", "#{pane_dead}"))
+	require.Equal("off", runTmux("show-options", "-qv", "-w", "-t", "=forge-retained-dead:", "remain-on-exit"))
 }
 
 func TestTmuxClipboardArgsMatchesTmux37ListKeysSpacing(t *testing.T) {

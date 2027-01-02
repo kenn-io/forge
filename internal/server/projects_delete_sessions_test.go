@@ -55,7 +55,7 @@ func assertFakeTmuxKilledSession(
 	record, err := os.ReadFile(recordPath)
 	require.NoError(t, err)
 	assert.Contains(
-		t, string(record), "kill-session\x00-t\x00"+tmuxSession,
+		t, string(record), "kill-session\x00-t\x00="+tmuxSession,
 	)
 }
 

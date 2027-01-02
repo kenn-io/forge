@@ -7,6 +7,10 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -174,13 +178,52 @@ func TestTmuxAttachCommandForcesUTF8(t *testing.T) {
 		t,
 		[]string{
 			"/usr/bin/env", "tmux", "-u",
-			"attach-session", "-E", "-t", "kenn-forge-test",
+			"attach-session", "-E", "-t", "=kenn-forge-test",
 		},
 		tmuxAttachCommand(
 			[]string{"/usr/bin/env", "tmux"},
 			"kenn-forge-test",
 		),
 	)
+}
+
+func TestTmuxAttachCommandDoesNotPrefixMatchSiblingSessionRealTmux(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("tmux requires Unix")
+	}
+	tmuxPath, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Skip("tmux unavailable")
+	}
+	require := require.New(t)
+	ctx := t.Context()
+
+	sockDir, err := os.MkdirTemp("", "ftmux-*")
+	require.NoError(err)
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	socket := "forge-attach-exact"
+	t.Setenv("TMUX", "")
+	t.Setenv("TMUX_TMPDIR", sockDir)
+	tmuxBase := []string{tmuxPath, "-L", socket, "-f", "/dev/null"}
+	t.Cleanup(func() {
+		_ = exec.CommandContext(context.WithoutCancel(ctx), tmuxBase[0], append(slices.Clone(tmuxBase[1:]), "kill-server")...).Run()
+	})
+
+	out, err := exec.CommandContext(ctx, tmuxBase[0], append(slices.Clone(tmuxBase[1:]), "new-session", "-d", "-s", "forge-ws-agent", "sleep 60")...).CombinedOutput()
+	require.NoError(err, string(out))
+
+	// Attaching to the missing base session "forge-ws" must fail rather than
+	// prefix-matching the surviving sibling session "forge-ws-agent".
+	attachArgs := tmuxAttachCommand(tmuxBase, "forge-ws")
+	attachCmd := exec.CommandContext(ctx, attachArgs[0], attachArgs[1:]...)
+	ptmx, err := pty.Start(attachCmd)
+	require.NoError(err)
+	t.Cleanup(func() { _ = ptmx.Close() })
+	var output bytes.Buffer
+	_, _ = output.ReadFrom(ptmx)
+	err = attachCmd.Wait()
+	require.Error(err, "attach-session for missing base session must not prefix-match forge-ws-agent")
+	assert.Contains(t, output.String(), "can't find session")
 }
 
 func TestHandlerAttachesPtyOwnerTerminal(t *testing.T) {

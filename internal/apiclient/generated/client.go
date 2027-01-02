@@ -29013,6 +29013,7 @@ func (c *Client) GetRepoBrowserHistoryOnHostWithResponse(ctx context.Context, op
 	var err error
 
 	queryEncoding := map[string]runtime.QueryEncoding{
+		"offset":    {Style: "form", Explode: &[]bool{false}[0]},
 		"path":      {Style: "form", Explode: &[]bool{false}[0]},
 		"ref_name":  {Style: "form", Explode: &[]bool{false}[0]},
 		"ref_sha":   {Style: "form", Explode: &[]bool{false}[0]},
@@ -37683,6 +37684,7 @@ func (c *Client) GetRepoBrowserHistoryWithResponse(ctx context.Context, options 
 	var err error
 
 	queryEncoding := map[string]runtime.QueryEncoding{
+		"offset":    {Style: "form", Explode: &[]bool{false}[0]},
 		"path":      {Style: "form", Explode: &[]bool{false}[0]},
 		"ref_name":  {Style: "form", Explode: &[]bool{false}[0]},
 		"ref_sha":   {Style: "form", Explode: &[]bool{false}[0]},
@@ -49176,6 +49178,7 @@ func (c *Client) GetRepoBrowserCommitOnHostRaw(ctx context.Context, httpClient *
 func (c *Client) GetRepoBrowserHistoryOnHostRaw(ctx context.Context, httpClient *http.Client, options *GetRepoBrowserHistoryOnHostRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
 	queryEncoding := map[string]runtime.QueryEncoding{
+		"offset":    {Style: "form", Explode: &[]bool{false}[0]},
 		"path":      {Style: "form", Explode: &[]bool{false}[0]},
 		"ref_name":  {Style: "form", Explode: &[]bool{false}[0]},
 		"ref_sha":   {Style: "form", Explode: &[]bool{false}[0]},
@@ -51334,6 +51337,7 @@ func (c *Client) GetRepoBrowserCommitRaw(ctx context.Context, httpClient *http.C
 func (c *Client) GetRepoBrowserHistoryRaw(ctx context.Context, httpClient *http.Client, options *GetRepoBrowserHistoryRequestOptions, reqEditors ...runtime.RequestEditorFn) (*http.Response, error) {
 
 	queryEncoding := map[string]runtime.QueryEncoding{
+		"offset":    {Style: "form", Explode: &[]bool{false}[0]},
 		"path":      {Style: "form", Explode: &[]bool{false}[0]},
 		"ref_name":  {Style: "form", Explode: &[]bool{false}[0]},
 		"ref_sha":   {Style: "form", Explode: &[]bool{false}[0]},
@@ -57270,6 +57274,7 @@ func NewGetRepoBrowserHistoryOnHostRequest(ctx context.Context, baseURL string, 
 	c := NewClient(apiClient)
 
 	queryEncoding := map[string]runtime.QueryEncoding{
+		"offset":    {Style: "form", Explode: &[]bool{false}[0]},
 		"path":      {Style: "form", Explode: &[]bool{false}[0]},
 		"ref_name":  {Style: "form", Explode: &[]bool{false}[0]},
 		"ref_sha":   {Style: "form", Explode: &[]bool{false}[0]},
@@ -59557,6 +59562,7 @@ func NewGetRepoBrowserHistoryRequest(ctx context.Context, baseURL string, option
 	c := NewClient(apiClient)
 
 	queryEncoding := map[string]runtime.QueryEncoding{
+		"offset":    {Style: "form", Explode: &[]bool{false}[0]},
 		"path":      {Style: "form", Explode: &[]bool{false}[0]},
 		"ref_name":  {Style: "form", Explode: &[]bool{false}[0]},
 		"ref_sha":   {Style: "form", Explode: &[]bool{false}[0]},
@@ -65546,6 +65552,7 @@ type GetRepoBrowserHistoryOnHostQuery struct {
 	RefName  *string `json:"ref_name,omitempty"`
 	RefSha   *string `json:"ref_sha,omitempty"`
 	Path     *string `json:"path,omitempty"`
+	Offset   *int64  `json:"offset,omitempty"`
 }
 
 type GetRepoBrowserLastChangedOnHostQuery struct {
@@ -65800,6 +65807,7 @@ type GetRepoBrowserHistoryQuery struct {
 	RefName  *string `json:"ref_name,omitempty"`
 	RefSha   *string `json:"ref_sha,omitempty"`
 	Path     *string `json:"path,omitempty"`
+	Offset   *int64  `json:"offset,omitempty"`
 }
 
 type GetRepoBrowserLastChangedQuery struct {
@@ -73434,6 +73442,7 @@ type FilePreviewResponse struct {
 	Schema    *string `json:"$schema,omitempty"`
 	Content   string  `json:"content"`
 	Encoding  string  `json:"encoding"`
+	GitLfs    *bool   `json:"git_lfs,omitempty"`
 	MediaType string  `json:"media_type"`
 	Path      string  `json:"path"`
 	Size      int64   `json:"size"`
@@ -75600,6 +75609,7 @@ type RepoBrowserBlob struct {
 	Binary    bool   `json:"binary"`
 	Content   string `json:"content"`
 	Encoding  string `json:"encoding"`
+	GitLfs    *bool  `json:"git_lfs,omitempty"`
 	MediaType string `json:"media_type"`
 	Path      string `json:"path"`
 	Sha       string `json:"sha"`
@@ -75637,6 +75647,7 @@ type RepoBrowserHistoryResponse struct {
 	// Schema A URL to the JSON Schema for this object.
 	Schema  *string             `json:"$schema,omitempty"`
 	Commits []RepoBrowserCommit `json:"commits"`
+	HasMore bool                `json:"has_more"`
 	Path    string              `json:"path"`
 	Ref     RepoBrowserRef      `json:"ref"`
 	Repo    RepoRefResponse     `json:"repo"`

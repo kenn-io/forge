@@ -212,6 +212,77 @@ func TestRepoBrowserBlobReturnsTypedLargeAndBinaryStates(t *testing.T) {
 	assert.Empty(binaryBody.Blob.Content)
 }
 
+func TestRepoBrowserBlobDecodesNonUTF8AndDetectsGitLFS(t *testing.T) {
+	acquireRepoBrowserTestSlot(t)
+	require := require.New(t)
+	assert := assert.New(t)
+	srv, work := setupRepoBrowserServer(t, "github", "github.com", "acme/widgets")
+
+	latin1 := []byte{0x47, 0x72, 0xfc, 0xdf, 0x65, 0x0a}
+	lfsPointer := "version https://git-lfs.github.com/spec/v1\n" +
+		"oid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\n" +
+		"size 2048\n"
+	require.NoError(os.WriteFile(filepath.Join(work, "latin1.txt"), latin1, 0o644))
+	require.NoError(os.WriteFile(filepath.Join(work, "screen.png"), []byte(lfsPointer), 0o644))
+	serverRepoBrowserGit(t, work, "add", ".")
+	serverRepoBrowserGit(t, work, "commit", "-m", "latin1 and lfs")
+	serverRepoBrowserGit(t, work, "push", "origin", "main")
+	headSHA := testGitSHA(t, work, "HEAD")
+
+	latinRes := repoBrowserRequest(t, srv, http.MethodGet,
+		"/api/v1/repo/github/acme/widgets/browser/blob?repo_path=acme%2Fwidgets&ref_type=branch&ref_name=main&path=latin1.txt",
+	)
+	require.Equal(http.StatusOK, latinRes.Code)
+	var latinBody repobrowserapi.RepoBrowserBlobResponse
+	require.NoError(json.Unmarshal(latinRes.Body.Bytes(), &latinBody))
+	assert.False(latinBody.Blob.Binary)
+	assert.Equal("windows-1252", latinBody.Blob.Encoding)
+	assert.Equal("Grüße\n", latinBody.Blob.Content)
+
+	lfsBlobRes := repoBrowserRequest(t, srv, http.MethodGet,
+		"/api/v1/repo/github/acme/widgets/browser/blob?repo_path=acme%2Fwidgets&ref_type=branch&ref_name=main&path=screen.png",
+	)
+	require.Equal(http.StatusOK, lfsBlobRes.Code)
+	var lfsBlobBody repobrowserapi.RepoBrowserBlobResponse
+	require.NoError(json.Unmarshal(lfsBlobRes.Body.Bytes(), &lfsBlobBody))
+	assert.True(lfsBlobBody.Blob.GitLFS)
+	assert.Equal("text/plain; charset=utf-8", lfsBlobBody.Blob.MediaType)
+
+	lfsAssetRes := repoBrowserRequest(t, srv, http.MethodGet,
+		"/api/v1/repo/github/acme/widgets/browser/asset?repo_path=acme%2Fwidgets&ref_type=commit&ref_sha="+headSHA+"&path=screen.png",
+	)
+	assert.Equal(http.StatusUnsupportedMediaType, lfsAssetRes.Code)
+	assert.Contains(lfsAssetRes.Body.String(), `"git_lfs"`)
+}
+
+func TestRepoBrowserHistoryPaginatesWithHasMoreAndOffset(t *testing.T) {
+	acquireRepoBrowserTestSlot(t)
+	require := require.New(t)
+	assert := assert.New(t)
+	srv, work := setupRepoBrowserServer(t, "github", "github.com", "acme/widgets")
+
+	gitfixture.AppendFileCommits(t, work, "main", "changelog.txt", gitclone.RepoBrowserHistoryLimit+3)
+	serverRepoBrowserGit(t, work, "push", "origin", "main")
+
+	page1Res := repoBrowserRequest(t, srv, http.MethodGet,
+		"/api/v1/repo/github/acme/widgets/browser/history?repo_path=acme%2Fwidgets&ref_type=branch&ref_name=main&path=changelog.txt",
+	)
+	require.Equal(http.StatusOK, page1Res.Code)
+	var page1 repobrowserapi.RepoBrowserHistoryResponse
+	require.NoError(json.Unmarshal(page1Res.Body.Bytes(), &page1))
+	assert.True(page1.HasMore)
+	require.Len(page1.Commits, gitclone.RepoBrowserHistoryLimit)
+
+	page2Res := repoBrowserRequest(t, srv, http.MethodGet,
+		"/api/v1/repo/github/acme/widgets/browser/history?repo_path=acme%2Fwidgets&ref_type=commit&ref_sha="+page1.Ref.SHA+"&path=changelog.txt&offset=50",
+	)
+	require.Equal(http.StatusOK, page2Res.Code)
+	var page2 repobrowserapi.RepoBrowserHistoryResponse
+	require.NoError(json.Unmarshal(page2Res.Body.Bytes(), &page2))
+	assert.False(page2.HasMore)
+	require.Len(page2.Commits, 3)
+}
+
 func TestRepoBrowserBranchRefReportsStaleRequestedSHA(t *testing.T) {
 	acquireRepoBrowserTestSlot(t)
 	require := require.New(t)

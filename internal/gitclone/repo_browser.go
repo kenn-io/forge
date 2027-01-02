@@ -24,6 +24,8 @@ import (
 
 	"go.kenn.io/forge/internal/procutil"
 	"golang.org/x/sync/errgroup"
+	"golang.org/x/text/encoding/charmap"
+	"golang.org/x/text/encoding/unicode"
 )
 
 const (
@@ -40,11 +42,13 @@ const (
 )
 
 var (
-	ErrUnsafePath       = errors.New("unsafe repo browser path")
-	ErrTooManyPaths     = errors.New("too many repo browser paths")
-	ErrTooLargeAsset    = errors.New("repo browser asset too large")
-	ErrUnsupportedAsset = errors.New("unsupported repo browser asset type")
-	ErrCommitOutOfScope = errors.New("repo browser commit outside selected file history")
+	ErrUnsafePath           = errors.New("unsafe repo browser path")
+	ErrTooManyPaths         = errors.New("too many repo browser paths")
+	ErrTooLargeAsset        = errors.New("repo browser asset too large")
+	ErrUnsupportedAsset     = errors.New("unsupported repo browser asset type")
+	ErrGitLFSAsset          = errors.New("repo browser asset is stored in git lfs")
+	ErrCommitOutOfScope     = errors.New("repo browser commit outside selected file history")
+	ErrInvalidHistoryOffset = errors.New("invalid repo browser history offset")
 )
 
 // RemoveOldRepoBrowserCaches removes browser-only clones left by older releases.
@@ -119,6 +123,7 @@ type RepoBrowserBlob struct {
 	Content   string `json:"content"`
 	Binary    bool   `json:"binary"`
 	TooLarge  bool   `json:"too_large"`
+	GitLFS    bool   `json:"git_lfs,omitempty"`
 }
 
 type RepoBrowserCommit struct {
@@ -153,12 +158,14 @@ func (m *Manager) ListRepoBrowserRefs(
 		return nil, RepoBrowserRef{}, false, err
 	}
 	refLimit := m.repoBrowserRefCap()
-	// List branches before browser tags so repositories with >= refLimit
-	// tags never crowd out branches under the shared response cap.
+	// Fetch branches and tags independently and merge them with a reserved
+	// share for each kind so neither >= refLimit branches nor >= refLimit tags
+	// crowd the other out. Request one extra branch ref beyond refLimit+1 so
+	// refs/remotes/origin/HEAD (filtered in parseRepoBrowserRefs without
+	// --exclude for Git < 2.42 compatibility) cannot hide branch truncation.
 	branchOut, err := m.git(ctx, dir,
 		"for-each-ref",
-		"--count="+strconv.Itoa(refLimit+1),
-		"--exclude=refs/remotes/origin/HEAD",
+		"--count="+strconv.Itoa(refLimit+2),
 		"--sort=refname",
 		"--format=%(refname)%00%(objectname)%00%(*objectname)",
 		"refs/remotes/origin",
@@ -166,26 +173,17 @@ func (m *Manager) ListRepoBrowserRefs(
 	if err != nil {
 		return nil, RepoBrowserRef{}, false, fmt.Errorf("list repo browser branches: %w", err)
 	}
-	refs, truncated := capRepoBrowserRefs(parseRepoBrowserRefs(branchOut), refLimit)
-	if !truncated {
-		remaining := refLimit - len(refs)
-		tagOut, err := m.git(ctx, dir,
-			"for-each-ref",
-			"--count="+strconv.Itoa(remaining+1),
-			"--sort=refname",
-			"--format=%(refname)%00%(objectname)%00%(*objectname)",
-			repoBrowserTagRefNamespace,
-		)
-		if err != nil {
-			return nil, RepoBrowserRef{}, false, fmt.Errorf("list repo browser tags: %w", err)
-		}
-		tagRefs := parseRepoBrowserRefs(tagOut)
-		if len(tagRefs) > remaining {
-			truncated = true
-			tagRefs = tagRefs[:remaining]
-		}
-		refs = append(refs, tagRefs...)
+	tagOut, err := m.git(ctx, dir,
+		"for-each-ref",
+		"--count="+strconv.Itoa(refLimit+1),
+		"--sort=refname",
+		"--format=%(refname)%00%(objectname)%00%(*objectname)",
+		repoBrowserTagRefNamespace,
+	)
+	if err != nil {
+		return nil, RepoBrowserRef{}, false, fmt.Errorf("list repo browser tags: %w", err)
 	}
+	refs, truncated := mergeRepoBrowserRefs(parseRepoBrowserRefs(branchOut), parseRepoBrowserRefs(tagOut), refLimit)
 	sort.Slice(refs, func(i, j int) bool {
 		if refs[i].Type != refs[j].Type {
 			return refs[i].Type < refs[j].Type
@@ -231,11 +229,41 @@ func parseRepoBrowserRefs(out []byte) []RepoBrowserRef {
 	return refs
 }
 
-func capRepoBrowserRefs(refs []RepoBrowserRef, limit int) ([]RepoBrowserRef, bool) {
-	if len(refs) <= limit {
+// mergeRepoBrowserRefs combines branches and tags up to limit total entries.
+// When both exceed half the limit, each keeps its half; any unused share from
+// one kind rolls over to the other.
+func mergeRepoBrowserRefs(branches, tags []RepoBrowserRef, limit int) ([]RepoBrowserRef, bool) {
+	if limit <= 0 {
+		return nil, len(branches) > 0 || len(tags) > 0
+	}
+	if len(branches)+len(tags) <= limit {
+		refs := make([]RepoBrowserRef, 0, len(branches)+len(tags))
+		refs = append(refs, branches...)
+		refs = append(refs, tags...)
 		return refs, false
 	}
-	return refs[:limit], true
+	tagQuota := limit / 2
+	branchQuota := limit - tagQuota
+	branchTake := min(len(branches), branchQuota)
+	tagTake := min(len(tags), tagQuota)
+	remaining := limit - branchTake - tagTake
+	if remaining > 0 {
+		extraBranches := min(len(branches)-branchTake, remaining)
+		branchTake += extraBranches
+		remaining -= extraBranches
+	}
+	if remaining > 0 {
+		extraTags := min(len(tags)-tagTake, remaining)
+		tagTake += extraTags
+	}
+	refs := make([]RepoBrowserRef, 0, branchTake+tagTake)
+	if len(branches) > 0 {
+		refs = append(refs, branches[:branchTake]...)
+	}
+	if len(tags) > 0 {
+		refs = append(refs, tags[:tagTake]...)
+	}
+	return refs, true
 }
 
 func (m *Manager) ListRepoBrowserTree(
@@ -393,10 +421,42 @@ func (m *Manager) ReadRepoBrowserAsset(
 	if blob.TooLarge {
 		return RepoBrowserBlob{}, fmt.Errorf("%w: %w", ErrTooLargeAsset, ErrTooLarge)
 	}
+	if blob.GitLFS {
+		return RepoBrowserBlob{}, ErrGitLFSAsset
+	}
 	if !repoBrowserAssetMediaTypeAllowed(blob.MediaType) {
 		return RepoBrowserBlob{}, fmt.Errorf("%w: %s", ErrUnsupportedAsset, blob.MediaType)
 	}
 	return blob, nil
+}
+
+const maxGitLFSPointerBytes = 1024
+
+// IsGitLFSPointer reports whether data is a Git LFS v1 pointer file.
+func IsGitLFSPointer(data []byte) bool {
+	if len(data) == 0 || len(data) > maxGitLFSPointerBytes {
+		return false
+	}
+	text := strings.ReplaceAll(string(data), "\r\n", "\n")
+	if !strings.HasPrefix(text, "version https://git-lfs.github.com/spec/v1\n") {
+		return false
+	}
+	var hasOID, hasSize bool
+	for line := range strings.SplitSeq(text, "\n") {
+		if line == "" {
+			continue
+		}
+		if oid, ok := strings.CutPrefix(line, "oid sha256:"); ok {
+			if len(oid) == 64 && IsFullHexSHA(oid) {
+				hasOID = true
+			}
+		} else if sizeStr, ok := strings.CutPrefix(line, "size "); ok {
+			if n, err := strconv.ParseInt(sizeStr, 10, 64); err == nil && n >= 0 {
+				hasSize = true
+			}
+		}
+	}
+	return hasOID && hasSize
 }
 
 func (m *Manager) readRepoBrowserBlob(
@@ -435,16 +495,113 @@ func (m *Manager) readRepoBrowserBlob(
 	if err != nil {
 		return RepoBrowserBlob{}, fmt.Errorf("read repo browser blob %s: %w", cleanPath, err)
 	}
+	if IsGitLFSPointer(data) {
+		blob.GitLFS = true
+		blob.MediaType = "text/plain; charset=utf-8"
+		blob.Encoding = "utf-8"
+		blob.Content = string(data)
+		return blob, nil
+	}
 	if blob.MediaType == "" {
 		blob.MediaType = http.DetectContentType(data)
 	}
-	blob.Binary = bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data)
-	if blob.Binary && !asset {
+	if asset {
+		blob.Binary = bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data)
+		blob.Encoding = "utf-8"
+		blob.Content = string(data)
 		return blob, nil
 	}
-	blob.Encoding = "utf-8"
-	blob.Content = string(data)
+	encoding, content, ok := decodeRepoBrowserText(data, blob.MediaType)
+	if !ok {
+		blob.Binary = true
+		return blob, nil
+	}
+	blob.Encoding = encoding
+	blob.Content = content
 	return blob, nil
+}
+
+func decodeRepoBrowserText(data []byte, mediaType string) (encoding, content string, ok bool) {
+	if bytes.IndexByte(data, 0) < 0 && utf8.Valid(data) {
+		return "utf-8", string(data), true
+	}
+	if isBinaryMediaType(mediaType) {
+		return "", "", false
+	}
+	if decoded, matched := decodeUTF16WithBOM(data); matched {
+		return "utf-16", decoded, true
+	}
+	if bytes.IndexByte(data, 0) >= 0 {
+		return "", "", false
+	}
+	if !looksLikeLegacyText(data) {
+		return "", "", false
+	}
+	if decoded, err := charmap.Windows1252.NewDecoder().Bytes(data); err == nil {
+		return "windows-1252", string(decoded), true
+	}
+	if decoded, err := charmap.ISO8859_1.NewDecoder().Bytes(data); err == nil {
+		return "iso-8859-1", string(decoded), true
+	}
+	return "", "", false
+}
+
+func decodeUTF16WithBOM(data []byte) (string, bool) {
+	if len(data) < 2 || len(data)%2 != 0 {
+		return "", false
+	}
+	var endian unicode.Endianness
+	switch {
+	case data[0] == 0xFF && data[1] == 0xFE:
+		endian = unicode.LittleEndian
+	case data[0] == 0xFE && data[1] == 0xFF:
+		endian = unicode.BigEndian
+	default:
+		return "", false
+	}
+	decoded, err := unicode.UTF16(endian, unicode.ExpectBOM).NewDecoder().Bytes(data)
+	if err != nil || bytes.IndexByte(decoded, 0) >= 0 || !utf8.Valid(decoded) {
+		return "", false
+	}
+	if !looksLikeLegacyText(decoded) {
+		return "", false
+	}
+	return string(decoded), true
+}
+
+func looksLikeLegacyText(data []byte) bool {
+	if len(data) == 0 {
+		return true
+	}
+	controlCount := 0
+	for _, b := range data {
+		if b == 0 {
+			return false
+		}
+		if (b < 0x20 && b != '\t' && b != '\n' && b != '\v' && b != '\f' && b != '\r' && b != 0x1b) || b == 0x7f {
+			controlCount++
+		}
+	}
+	return controlCount*20 <= len(data)
+}
+
+func isBinaryMediaType(mediaType string) bool {
+	typ, _, err := mime.ParseMediaType(mediaType)
+	if err != nil {
+		typ = mediaType
+	}
+	typ = strings.ToLower(strings.TrimSpace(typ))
+	if typ == "image/svg+xml" {
+		return false
+	}
+	return strings.HasPrefix(typ, "image/") ||
+		strings.HasPrefix(typ, "audio/") ||
+		strings.HasPrefix(typ, "video/") ||
+		strings.HasPrefix(typ, "font/") ||
+		typ == "application/pdf" ||
+		typ == "application/zip" ||
+		typ == "application/gzip" ||
+		typ == "application/wasm"
 }
 
 type repoBrowserTreeEntryLookup struct {
@@ -524,11 +681,14 @@ func (m *Manager) RepoBrowserLastChanged(
 		"-z",
 		// A user's log.follow applies when a batch has a single path.
 		"--no-follow",
+		// Walk the first-parent chain and diff each merge against its first
+		// parent. Any path untouched across earlier merges agrees with a
+		// single-path walk; a path changed at a merge falls back to a
+		// single-path walk starting at that merge commit.
+		"--first-parent",
+		"-m",
 		"--max-count=" + strconv.Itoa(RepoBrowserLastChangedLogLimit),
 		"--format=" + repoBrowserLastChangedCommitFormat,
-		// Git omits a merge's paths by default. -c lists the ones that differ
-		// from every parent, which are the paths the merge itself changed.
-		"-c",
 		"--no-renames",
 		"--name-only",
 		"--end-of-options",
@@ -542,14 +702,13 @@ func (m *Manager) RepoBrowserLastChanged(
 	if err != nil {
 		return nil, fmt.Errorf("repo browser last changed: %w", err)
 	}
-	changed, err := parseRepoBrowserLastChanged(out, seen)
+	changed, mergeStarts, err := parseRepoBrowserLastChanged(out, seen)
 	if err != nil {
 		return nil, err
 	}
-	// Paths the bounded log did not settle each need their own history walk.
-	// The walks are independent reads of the pinned commit, so run a few at
-	// once instead of one after another.
-	// Collect the misses before starting workers, which write to changed.
+	// Paths that changed at a merge or fell past the bounded first-parent log
+	// need their own single-path walk. Starting from the merge where the path
+	// changed avoids re-walking earlier commits.
 	var missing []string
 	for _, cleanPath := range cleanPaths {
 		if _, ok := changed[cleanPath]; !ok {
@@ -560,8 +719,12 @@ func (m *Manager) RepoBrowserLastChanged(
 	group, groupCtx := errgroup.WithContext(ctx)
 	group.SetLimit(repoBrowserLastChangedFallbackConcurrency)
 	for _, cleanPath := range missing {
+		startSHA := sha
+		if mergeSHA, ok := mergeStarts[cleanPath]; ok {
+			startSHA = mergeSHA
+		}
 		group.Go(func() error {
-			commit, ok, err := m.repoBrowserLastChangedForPath(groupCtx, dir, sha, cleanPath)
+			commit, ok, err := m.repoBrowserLastChangedForPath(groupCtx, dir, startSHA, cleanPath)
 			if err != nil || !ok {
 				return err
 			}
@@ -583,11 +746,15 @@ func (m *Manager) RepoBrowserLastChanged(
 const repoBrowserLastChangedFallbackConcurrency = 8
 
 // parseRepoBrowserLastChanged returns the first commit listed for each wanted
-// path. It leaves out a path whose first commit is a merge. A log of several
-// paths can reach a merge edit that a later merge dropped, so such a path needs
-// its own history walk.
-func parseRepoBrowserLastChanged(out []byte, wanted map[string]bool) (map[string]RepoBrowserCommit, error) {
+// path along the first-parent chain. Non-merge hits settle the path directly;
+// merge hits are recorded in mergeStarts so callers can run a single-path walk
+// starting at that merge commit.
+func parseRepoBrowserLastChanged(
+	out []byte,
+	wanted map[string]bool,
+) (map[string]RepoBrowserCommit, map[string]string, error) {
 	changed := make(map[string]RepoBrowserCommit, len(wanted))
+	mergeStarts := make(map[string]string)
 	seen := make(map[string]bool, len(wanted))
 	var current RepoBrowserCommit
 	var isMerge bool
@@ -597,7 +764,7 @@ func parseRepoBrowserLastChanged(out []byte, wanted map[string]bool) (map[string
 			parents, line, _ := strings.Cut(line, "\x1f")
 			commit, err := parseRepoBrowserCommitLine(line)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			current = commit
 			isMerge = strings.Contains(parents, " ")
@@ -605,7 +772,9 @@ func parseRepoBrowserLastChanged(out []byte, wanted map[string]bool) (map[string
 		}
 		if wanted[token] && !seen[token] {
 			seen[token] = true
-			if !isMerge {
+			if isMerge {
+				mergeStarts[token] = current.SHA
+			} else {
 				changed[token] = current
 			}
 		}
@@ -613,7 +782,7 @@ func parseRepoBrowserLastChanged(out []byte, wanted map[string]bool) (map[string
 			break
 		}
 	}
-	return changed, nil
+	return changed, mergeStarts, nil
 }
 
 func (m *Manager) repoBrowserLastChangedForPath(
@@ -650,38 +819,55 @@ func (m *Manager) RepoBrowserFileHistory(
 	repo RepoBrowserRepoRef,
 	ref RepoBrowserRef,
 	pathName string,
-) ([]RepoBrowserCommit, error) {
+	offset int,
+) ([]RepoBrowserCommit, bool, error) {
+	if offset < 0 {
+		return nil, false, ErrInvalidHistoryOffset
+	}
 	cleanPath, err := cleanRepoBrowserPath(pathName)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	dir, sha, _, err := m.resolveRepoBrowserRef(ctx, repo, ref)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	entry, err := m.lookupRepoBrowserTreeEntry(ctx, dir, sha, cleanPath)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if entry.Type != "blob" {
-		return nil, fmt.Errorf("%w: %s", ErrNotFound, cleanPath)
+		return nil, false, fmt.Errorf("%w: %s", ErrNotFound, cleanPath)
 	}
-	out, err := m.git(ctx, dir,
+	args := []string{
 		"log",
 		// log.follow would list commits from before a rename, which do not touch
 		// this path, and leave out merges that edited the file.
 		"--no-follow",
-		"--max-count="+strconv.Itoa(RepoBrowserHistoryLimit),
+		"--max-count=" + strconv.Itoa(RepoBrowserHistoryLimit+1),
+	}
+	if offset > 0 {
+		args = append(args, "--skip="+strconv.Itoa(offset))
+	}
+	args = append(args,
 		"--format="+repoBrowserCommitFormat,
 		"--end-of-options",
 		sha,
 		"--",
 		literalRepoBrowserPathspec(cleanPath),
 	)
+	out, err := m.git(ctx, dir, args...)
 	if err != nil {
-		return nil, fmt.Errorf("repo browser file history %s: %w", cleanPath, err)
+		return nil, false, fmt.Errorf("repo browser file history %s: %w", cleanPath, err)
 	}
-	return parseRepoBrowserCommitLines(out)
+	commits, err := parseRepoBrowserCommitLines(out)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(commits) > RepoBrowserHistoryLimit {
+		return commits[:RepoBrowserHistoryLimit], true, nil
+	}
+	return commits, false, nil
 }
 
 func (m *Manager) RepoBrowserCommitDetail(

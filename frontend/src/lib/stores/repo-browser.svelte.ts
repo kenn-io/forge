@@ -46,6 +46,7 @@ type RepoBrowserPathSnapshot = {
   selectedPath: string | null;
   blob: RepoBrowserBlob | null;
   fileHistory: RepoBrowserCommit[];
+  fileHistoryHasMore: boolean;
   selectedCommit: RepoBrowserCommit | null;
 };
 
@@ -83,6 +84,7 @@ export function createRepoBrowserStore() {
   let activeOwner = createRepoBrowserOwner();
   let repo = $state<ProviderRouteRef | null>(null);
   let refs = $state.raw<RepoBrowserRef[]>([]);
+  let refsTruncated = $state(false);
   let defaultRef = $state<RepoBrowserRef | null>(null);
   let selectedRef = $state<RepoBrowserRef | null>(null);
   let tree = $state.raw<RepoBrowserTreeEntry[]>([]);
@@ -96,6 +98,9 @@ export function createRepoBrowserStore() {
   let selectedPath = $state<string | null>(null);
   let blob = $state<RepoBrowserBlob | null>(null);
   let fileHistory = $state.raw<RepoBrowserCommit[]>([]);
+  let fileHistoryHasMore = $state(false);
+  let fileHistoryLoadingMore = $state(false);
+  let fileHistoryError = $state<string | null>(null);
   let selectedCommit = $state<RepoBrowserCommit | null>(null);
   let lastUsablePathState: RepoBrowserPathSnapshot | null = null;
   let fileCategoryFilter = $state<DiffFileCategoryFilter>("all");
@@ -179,6 +184,7 @@ export function createRepoBrowserStore() {
             },
             onSuccess: (response: RepoBrowserRefsResponse) => {
               refs = response.refs ?? [];
+              refsTruncated = Boolean(response.truncated);
               defaultRef = response.default_ref;
               refsError = null;
             },
@@ -220,6 +226,7 @@ export function createRepoBrowserStore() {
                     Effect.andThen(
                       Effect.sync(() => {
                         refs = response.refs ?? [];
+                        refsTruncated = Boolean(response.truncated);
                         defaultRef = response.default_ref;
                         refsLoading = false;
                         refsError = null;
@@ -320,6 +327,7 @@ export function createRepoBrowserStore() {
 
   function applyRefs(response: RepoBrowserRefsResponse, requestedRef?: RepoBrowserRef | undefined): void {
     refs = response.refs ?? [];
+    refsTruncated = Boolean(response.truncated);
     defaultRef = response.default_ref;
     selectedRef = chooseSelectedRef(requestedRef);
   }
@@ -371,7 +379,9 @@ export function createRepoBrowserStore() {
               treeTruncated = payload.truncated;
               webURL = payload.web_url;
               const requestedPathKind = requestedPath ? repoBrowserPathKind(requestedPath) : "missing";
-              const requestedPathExists = requestedPathKind !== "missing";
+              const requestedPathExists =
+                requestedPathKind !== "missing" ||
+                (Boolean(requestedPath) && treeTruncated && missingPathBehavior === "retain");
               return requestedPathExists || !requestedPath || missingPathBehavior === "fallback"
                 ? requestedPathExists
                   ? requestedPath
@@ -395,6 +405,9 @@ export function createRepoBrowserStore() {
                 selectedPath = requestedPath;
                 blob = null;
                 fileHistory = [];
+                fileHistoryHasMore = false;
+                fileHistoryLoadingMore = false;
+                fileHistoryError = null;
                 selectedCommit = null;
                 error = `Path not found: ${requestedPath}`;
                 return;
@@ -402,6 +415,9 @@ export function createRepoBrowserStore() {
               selectedPath = null;
               blob = null;
               fileHistory = [];
+              fileHistoryHasMore = false;
+              fileHistoryLoadingMore = false;
+              fileHistoryError = null;
               selectedCommit = null;
               rememberUsablePathState();
             });
@@ -539,8 +555,11 @@ export function createRepoBrowserStore() {
                         selectedPath,
                         blob,
                         fileHistory,
+                        fileHistoryHasMore,
                         selectedCommit,
                       } = previousState);
+                      fileHistoryLoadingMore = false;
+                      fileHistoryError = null;
                       inFlightLastChangedPaths = new Set();
                       lastChangedTreeVersion += 1;
                       blobLoading = false;
@@ -573,6 +592,9 @@ export function createRepoBrowserStore() {
     error = readErrorMessage(failure, "failed to load repository path");
     blob = null;
     fileHistory = [];
+    fileHistoryHasMore = false;
+    fileHistoryLoadingMore = false;
+    fileHistoryError = null;
     selectedCommit = null;
     blobLoading = false;
   }
@@ -593,6 +615,9 @@ export function createRepoBrowserStore() {
           error = null;
           blob = null;
           fileHistory = [];
+          fileHistoryHasMore = false;
+          fileHistoryLoadingMore = false;
+          fileHistoryError = null;
           selectedCommit = null;
           if (pathKind === "directory") {
             rememberUsablePathState();
@@ -639,6 +664,9 @@ export function createRepoBrowserStore() {
                 Effect.sync(() => {
                   blob = blobResponse.blob;
                   fileHistory = historyResponse.commits ?? [];
+                  fileHistoryHasMore = Boolean(historyResponse.has_more);
+                  fileHistoryLoadingMore = false;
+                  fileHistoryError = null;
                   selectedCommit = fileHistory[0] ?? null;
                   blobLoading = false;
                   rememberUsablePathState();
@@ -730,8 +758,96 @@ export function createRepoBrowserStore() {
     });
   }
 
+  function loadMoreHistory(owner: RepoBrowserOwner) {
+    return Effect.gen(function* () {
+      const workflow = yield* RepoBrowserWorkflow;
+      yield* active(owner);
+      const ref = repo;
+      const requestedRef = treeContentQueryRef();
+      const path = selectedPath;
+      if (!ref || !requestedRef || !path || !fileHistoryHasMore || fileHistoryLoadingMore) return;
+      const offset = fileHistory.length;
+      fileHistoryLoadingMore = true;
+      fileHistoryError = null;
+      const query = {
+        ...queryFor(ref, requestedRef),
+        path,
+        offset,
+      };
+      yield* workflow
+        .historyMore(
+          owner,
+          executeGeneratedApiRequest("GET repository file history page", (client, signal) =>
+            providerUsesHostRoute(ref)
+              ? client.RepositoriesService.getRepoBrowserHistoryOnHost({ ...providerHostRouteParams(ref) }, query, {
+                  signal,
+                })
+              : client.RepositoriesService.getRepoBrowserHistory({ ...providerRouteParams(ref) }, query, { signal }),
+          ).pipe(
+            retryIdempotentRead,
+            Effect.tap(() => active(owner)),
+            Effect.tap((response: RepoBrowserHistoryResponse) =>
+              Effect.sync(() => {
+                if (selectedPath !== path) return;
+                const existing = new Set(fileHistory.map((commit) => commit.sha));
+                const nextCommits = (response.commits ?? []).filter((commit) => !existing.has(commit.sha));
+                fileHistory = [...fileHistory, ...nextCommits];
+                fileHistoryHasMore = Boolean(response.has_more);
+                fileHistoryLoadingMore = false;
+                fileHistoryError = null;
+                rememberUsablePathState();
+              }),
+            ),
+          ),
+        )
+        .pipe(
+          Effect.catch((failure) =>
+            active(owner).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  fileHistoryLoadingMore = false;
+                  fileHistoryError = readErrorMessage(failure, "failed to load more file history");
+                }),
+              ),
+            ),
+          ),
+        );
+    });
+  }
+
+  function isPathGitLFS(owner: RepoBrowserOwner, path: string): Effect.Effect<boolean, never, RepoBrowserWorkflow> {
+    return Effect.gen(function* () {
+      const workflow = yield* RepoBrowserWorkflow;
+      yield* active(owner);
+      const ref = repo;
+      const requestedRef = treeContentQueryRef();
+      if (!ref || !requestedRef || !path) return false;
+      const query = {
+        ...queryFor(ref, requestedRef),
+        path,
+      };
+      const result = yield* workflow
+        .probe(
+          executeGeneratedApiRequest("GET repository blob metadata", (client, signal) =>
+            providerUsesHostRoute(ref)
+              ? client.RepositoriesService.getRepoBrowserBlobOnHost({ ...providerHostRouteParams(ref) }, query, {
+                  signal,
+                })
+              : client.RepositoriesService.getRepoBrowserBlob({ ...providerRouteParams(ref) }, query, { signal }),
+          ).pipe(
+            retryIdempotentRead,
+            Effect.tap(() => active(owner)),
+            Effect.map((response: RepoBrowserBlobResponse) => Boolean(response.blob.git_lfs)),
+          ),
+        )
+        .pipe(Effect.catch(() => Effect.succeed(false)));
+      return result;
+    });
+  }
+
   function clearRepoData(): void {
     refs = [];
+    refsTruncated = false;
     defaultRef = null;
     selectedRef = null;
     webURL = null;
@@ -740,7 +856,7 @@ export function createRepoBrowserStore() {
   }
 
   function currentPathState(): RepoBrowserPathSnapshot {
-    return { selectedPath, blob, fileHistory, selectedCommit };
+    return { selectedPath, blob, fileHistory, fileHistoryHasMore, selectedCommit };
   }
 
   function rememberUsablePathState(): void {
@@ -753,6 +869,9 @@ export function createRepoBrowserStore() {
     selectedPath = null;
     blob = null;
     fileHistory = [];
+    fileHistoryHasMore = false;
+    fileHistoryLoadingMore = false;
+    fileHistoryError = null;
     selectedCommit = null;
     blobLoading = false;
   }
@@ -769,6 +888,7 @@ export function createRepoBrowserStore() {
   const view = {
     getRepo: () => repo,
     getRefs: () => refs,
+    isRefsTruncated: () => refsTruncated,
     getDefaultRef: () => defaultRef,
     getSelectedRef: () => selectedRef,
     getTree: () => tree,
@@ -778,6 +898,9 @@ export function createRepoBrowserStore() {
     getSelectedPath: () => selectedPath,
     getBlob: () => blob,
     getFileHistory: () => fileHistory,
+    hasMoreFileHistory: () => fileHistoryHasMore,
+    isFileHistoryLoadingMore: () => fileHistoryLoadingMore,
+    getFileHistoryError: () => fileHistoryError,
     getSelectedCommit: () => selectedCommit,
     getFileEntries: (): SourceBrowserFileEntry[] => fileEntries,
     getVisibleFileEntries: (): SourceBrowserFileEntry[] => visibleFileEntries,
@@ -804,6 +927,8 @@ export function createRepoBrowserStore() {
       loadLastChanged: (paths: readonly string[]) => loadLastChanged(owner, paths),
       selectRef: (ref: RepoBrowserRef) => selectRef(owner, ref),
       selectPath: (path: string) => selectPath(owner, path),
+      loadMoreHistory: () => loadMoreHistory(owner),
+      isPathGitLFS: (path: string) => isPathGitLFS(owner, path),
       selectCommit: (sha: string) => selectCommit(owner, sha),
       stop: () => stop(owner),
     };
@@ -819,6 +944,7 @@ export function createRepoBrowserStore() {
         loading = false;
         refsLoading = false;
         blobLoading = false;
+        fileHistoryLoadingMore = false;
       });
     });
   }

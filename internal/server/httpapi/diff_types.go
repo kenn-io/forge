@@ -27,6 +27,7 @@ type FilePreviewResponse struct {
 	Encoding  string `json:"encoding"`
 	Content   string `json:"content"`
 	Size      int64  `json:"size"`
+	GitLFS    bool   `json:"git_lfs,omitempty"`
 }
 
 type CommitResponse struct {

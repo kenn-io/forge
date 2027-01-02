@@ -23,6 +23,7 @@
     type ReviewThread,
     type ReviewThreadCardPlacement,
   } from "./review-thread-context.js";
+  import { buildForgeHref } from "../../features/repo-browser/repoBrowserViewState.js";
 
   interface Props {
     runtime: AppRuntime;
@@ -111,6 +112,8 @@
   const markdownPreview = $derived(documentBlocks ? anchorReviewThreads(documentBlocks, reviewThreads) : null);
   const text = $derived(preview ? decodeText(preview.content) : "");
   const dataURL = $derived(preview ? `data:${preview.media_type};base64,${preview.content}` : "");
+  const isGitLFS = $derived(Boolean(preview?.git_lfs));
+  const lfsForgeHref = $derived(buildLFSForgeHref(itemURL, provider, platformHost, diffHeadSHA, file.path));
   const kind = $derived(previewKind(file.path, preview?.media_type ?? ""));
   const displayText = $derived(formatText(file.path, text));
   const fallbackReviewThreads = $derived<ReviewThreadPlacement[]>(
@@ -176,6 +179,29 @@
       onSettled: () => {},
     });
   });
+
+  function buildLFSForgeHref(
+    url: string | undefined,
+    providerKind: string,
+    host: string | undefined,
+    sha: string | undefined,
+    path: string,
+  ): string | null {
+    if (!url) return null;
+    if (sha) {
+      const repoWebURL = url.replace(/\/(?:-\/merge_requests|pulls?|pull-requests)\/\d+(?:[/?#].*)?$/, "");
+      if (repoWebURL && repoWebURL !== url) {
+        const href = buildForgeHref(
+          { provider: providerKind, ...(host ? { platformHost: host } : {}) },
+          repoWebURL,
+          { type: "commit", name: "", sha, stale: false },
+          path,
+        );
+        if (href) return href;
+      }
+    }
+    return url;
+  }
 
   function decodeText(content: string): string {
     const binary = atob(content);
@@ -405,7 +431,14 @@
   {:else if error}
     <div class="preview-state preview-state--error">{error}</div>
   {:else if preview}
-    {#if kind === "markdown"}
+    {#if isGitLFS}
+      <div class="preview-state preview-state--lfs">
+        <span>Stored in Git LFS — preview unavailable locally.</span>
+        {#if lfsForgeHref}
+          <a class="preview-lfs-link" href={lfsForgeHref} target="_blank" rel="noreferrer">Open on forge</a>
+        {/if}
+      </div>
+    {:else if kind === "markdown"}
       <div class="diff-rich-preview markdown-body">
         <MarkdownHtml raw={text} repo={repoContext} />
       </div>
@@ -461,6 +494,17 @@
 
   .preview-state--error {
     color: var(--accent-red);
+  }
+
+  .preview-state--lfs {
+    flex-direction: column;
+    gap: 6px;
+    color: var(--text-secondary);
+  }
+
+  .preview-lfs-link {
+    color: var(--accent-blue);
+    text-decoration: underline;
   }
 
   .diff-rich-preview {

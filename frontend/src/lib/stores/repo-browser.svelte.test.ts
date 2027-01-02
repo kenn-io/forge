@@ -1418,6 +1418,94 @@ describe("createRepoBrowserStore", () => {
     expect(store.isLoading()).toBe(false);
     expect(store.isRefsLoading()).toBe(false);
   });
+
+  it("loads a directly linked file beyond a truncated tree and tracks refs truncation", async () => {
+    const base = testClient();
+    const client = {
+      GET: vi.fn((path: string, options?: TestGetOptions) => {
+        const url = testURL(path, options);
+        if (url === "/repo/github/acme/widgets/browser/refs?repo_path=acme%2Fwidgets") {
+          return Promise.resolve({
+            data: {
+              repo,
+              refs: [{ type: "branch", name: "main", sha: "main-sha", stale: false }],
+              default_ref: { type: "branch", name: "main", sha: "main-sha", stale: false },
+              truncated: true,
+            },
+            response: new Response(null, { status: 200 }),
+          });
+        }
+        if (
+          url ===
+          "/repo/github/acme/widgets/browser/tree?repo_path=acme%2Fwidgets&ref_type=branch&ref_name=main&ref_sha=main-sha"
+        ) {
+          return Promise.resolve({
+            data: {
+              repo,
+              web_url: "https://github.com/acme/widgets",
+              ref: { type: "branch", name: "main", sha: "main-sha", stale: false },
+              entries: [{ path: "README.md", type: "blob", size: 10 }],
+              truncated: true,
+            },
+            response: new Response(null, { status: 200 }),
+          });
+        }
+        if (
+          url ===
+          "/repo/github/acme/widgets/browser/blob?repo_path=acme%2Fwidgets&ref_type=commit&ref_sha=main-sha&path=vendor%2Fpkg.go"
+        ) {
+          return Promise.resolve(blobResponse("vendor/pkg.go", "package pkg\n"));
+        }
+        if (
+          url ===
+          "/repo/github/acme/widgets/browser/history?repo_path=acme%2Fwidgets&ref_type=commit&ref_sha=main-sha&path=vendor%2Fpkg.go"
+        ) {
+          return Promise.resolve({
+            data: {
+              repo,
+              ref: { type: "branch", name: "main", sha: "main-sha", stale: false },
+              path: "vendor/pkg.go",
+              commits: [commit("first"), commit("second")],
+              has_more: true,
+            },
+            response: new Response(null, { status: 200 }),
+          });
+        }
+        if (
+          url ===
+          "/repo/github/acme/widgets/browser/history?repo_path=acme%2Fwidgets&ref_type=commit&ref_sha=main-sha&path=vendor%2Fpkg.go&offset=2"
+        ) {
+          return Promise.resolve({
+            data: {
+              repo,
+              ref: { type: "branch", name: "main", sha: "main-sha", stale: false },
+              path: "vendor/pkg.go",
+              commits: [commit("third")],
+              has_more: false,
+            },
+            response: new Response(null, { status: 200 }),
+          });
+        }
+        return base.GET(path, options);
+      }),
+    } as unknown as TestClient;
+    const store = createTestRepoBrowserStore(client);
+
+    await runStoreEffect(store.loadRepo(repo, { path: "vendor/pkg.go" }));
+
+    expect(store.isTreeTruncated()).toBe(true);
+    expect(store.isRefsTruncated()).toBe(true);
+    expect(store.getError()).toBeNull();
+    expect(store.getSelectedPath()).toBe("vendor/pkg.go");
+    expect(store.getBlob()?.content).toBe("package pkg\n");
+    expect(store.getFileHistory().map((item) => item.subject)).toEqual(["first", "second"]);
+    expect(store.hasMoreFileHistory()).toBe(true);
+
+    await runStoreEffect(store.loadMoreHistory());
+
+    expect(store.getFileHistory().map((item) => item.subject)).toEqual(["first", "second", "third"]);
+    expect(store.hasMoreFileHistory()).toBe(false);
+  });
 });
 
 function testURL(path: string, options?: TestGetOptions): string {

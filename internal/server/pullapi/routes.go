@@ -3010,16 +3010,21 @@ func (s *Handler) getFilePreview(ctx context.Context, input *getFilePreviewInput
 		return nil, httpapi.Upstream("failed to read file preview", "", "")
 	}
 
+	gitLFS := gitclone.IsGitLFSPointer(content.Data)
 	return &getFilePreviewOutput{Body: filePreviewResponse{
 		Path:      content.Path,
 		MediaType: previewMediaType(content.Path, content.Data),
 		Encoding:  "base64",
 		Content:   base64.StdEncoding.EncodeToString(content.Data),
 		Size:      content.Size,
+		GitLFS:    gitLFS,
 	}}, nil
 }
 
 func previewMediaType(path string, data []byte) string {
+	if gitclone.IsGitLFSPointer(data) {
+		return "text/plain; charset=utf-8"
+	}
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".md", ".markdown", ".mdown", ".mkd":
 		return "text/markdown; charset=utf-8"

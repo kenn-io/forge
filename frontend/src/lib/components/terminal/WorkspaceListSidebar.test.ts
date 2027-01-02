@@ -4908,4 +4908,59 @@ describe("WorkspaceListSidebar", () => {
       name: "kenn-forge",
     });
   });
+
+  it("shows, links, and searches the opened PR for an issue workspace", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        workspaces: [
+          workspaceFixture({
+            id: "ws-issue-with-pr",
+            provider: "github",
+            platformHost: "github.com",
+            owner: "acme",
+            name: "widgets",
+            number: 7,
+            title: "Fix login",
+            itemType: "issue",
+            associatedPRNumber: 42,
+          }),
+          workspaceFixture({
+            id: "ws-issue-only",
+            provider: "github",
+            platformHost: "github.com",
+            owner: "acme",
+            name: "widgets",
+            number: 8,
+            title: "Open issue",
+            itemType: "issue",
+          }),
+        ],
+      },
+    });
+    const onOpenItemSidebar = vi.fn();
+
+    const { container } = render(WorkspaceListSidebar, {
+      props: { selectedId: "ws-issue-with-pr", onOpenItemSidebar },
+    });
+    await waitFor(() => expect(rowTitles(container)).toEqual(["Fix login", "Open issue"]));
+
+    const bubbles = Array.from(container.querySelectorAll(".item-bubble"));
+    expect(bubbles.map((b) => b.textContent?.trim())).toEqual(["#42", "#8"]);
+    expect(bubbles[0]!.getAttribute("title")).toBe("Open PR #42");
+    expect(bubbles[1]!.getAttribute("title")).toBe("Open issue #8");
+
+    await fireEvent.click(bubbles[0]!);
+    expect(onOpenItemSidebar).toHaveBeenCalledWith("ws-issue-with-pr", "pr", undefined);
+
+    await fireEvent.contextMenu(container.querySelectorAll(".ws-row")[0]!);
+    await fireEvent.click(screen.getByRole("menuitem", { name: "Copy item URL" }));
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith("https://github.com/acme/widgets/pull/42");
+
+    const search = screen.getByLabelText("Filter workspaces");
+    await fireEvent.input(search, { target: { value: "pr 42" } });
+    await waitFor(() => expect(rowTitles(container)).toEqual(["Fix login"]));
+
+    await fireEvent.input(search, { target: { value: "#7" } });
+    await waitFor(() => expect(rowTitles(container)).toEqual([]));
+  });
 });

@@ -1,3 +1,5 @@
+import { isComposingKey } from "@kenn-io/kit-ui";
+
 const EDITABLE_SELECTOR = "input, textarea, select, [contenteditable='true']";
 
 // Subtrees that hold nothing but a terminal, so anything inside one is the
@@ -33,6 +35,32 @@ export function isTerminalKeyboardTarget(target: EventTarget | null): boolean {
   }
 
   return element.closest(TERMINAL_SUBTREE_SELECTOR) != null || element.matches(TERMINAL_FOCUS_HOLDER_SELECTOR);
+}
+
+const ASCII_LETTER = /^[a-z]$/i;
+
+function physicalKeyCode(specKey: string): string | null {
+  if (specKey.length === 1 && ASCII_LETTER.test(specKey)) {
+    return `Key${specKey.toUpperCase()}`;
+  }
+  if (specKey === "[") return "BracketLeft";
+  if (specKey === "]") return "BracketRight";
+  if (specKey === "/") return "Slash";
+  return null;
+}
+
+/**
+ * Matches a shortcut key against a KeyboardEvent. Compares event.key first so
+ * Latin layouts (QWERTY, Dvorak, AZERTY, QWERTZ) keep their letter positions.
+ * When a non-Latin layout (Russian, Greek, Hebrew, etc.) reports a non-ASCII
+ * character in event.key, falls back to the physical key position (event.code)
+ * unless IME composition is active.
+ */
+export function matchesEventKey(specKey: string, event: KeyboardEvent): boolean {
+  if (event.key.toLowerCase() === specKey.toLowerCase()) return true;
+  if (isComposingKey(event) || event.key.length !== 1 || event.key.charCodeAt(0) < 0x80) return false;
+  const code = physicalKeyCode(specKey);
+  return code !== null && event.code === code;
 }
 
 function closestMatch(target: EventTarget | null, selector: string): boolean {

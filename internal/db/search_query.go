@@ -3,6 +3,7 @@ package db
 import (
 	"slices"
 	"strings"
+	"unicode"
 
 	"go.kenn.io/kit/search/textmatch"
 )
@@ -87,14 +88,30 @@ func parseSearchTeam(text string) (SearchTeam, bool) {
 }
 
 func isSearchAuthorSegment(segment string) bool {
-	if isSearchTeamSegment(segment) {
+	if isSearchAuthorChars(segment) {
 		return true
 	}
 	lower := strings.ToLower(segment)
 	if base, ok := strings.CutSuffix(lower, "[bot]"); ok {
-		return isSearchTeamSegment(base)
+		return isSearchAuthorChars(base)
 	}
 	return false
+}
+
+// isSearchAuthorChars allows dots inside usernames (GitLab, Gitea, Forgejo)
+// while rejecting bare or leading/trailing dots so punctuation stays literal.
+func isSearchAuthorChars(segment string) bool {
+	if segment == "" || segment[0] == '.' || segment[len(segment)-1] == '.' {
+		return false
+	}
+	for i := range len(segment) {
+		b := segment[i]
+		isAlphaNum := ('a' <= b && b <= 'z') || ('A' <= b && b <= 'Z') || ('0' <= b && b <= '9')
+		if !isAlphaNum && b != '-' && b != '_' && b != '.' {
+			return false
+		}
+	}
+	return true
 }
 
 func isSearchTeamSegment(segment string) bool {
@@ -149,7 +166,7 @@ func searchTokens(search string) []searchToken {
 		case (r == '"' || r == '\'') && atStart:
 			quote = r
 			tok.quoted = true
-		case r == ' ' || r == '\t' || r == '\n' || r == '\r':
+		case unicode.IsSpace(r):
 			flush()
 		default:
 			b.WriteRune(r)

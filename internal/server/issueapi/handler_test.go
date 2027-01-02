@@ -2,8 +2,10 @@ package issueapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -264,4 +266,173 @@ func TestListIssuesWorkspaceActivityRecencyIsOptIn(t *testing.T) {
 	require.NoError(err)
 	require.Len(enabled.Body, 2)
 	assert.Equal(t, 1, enabled.Body[0].Number)
+}
+
+type limitedIssueSource struct {
+	stubIssueProviderSource
+	queries []ListQuery
+}
+
+func (s *limitedIssueSource) ListIssues(_ context.Context, q ListQuery) ([]IssueResponse, error) {
+	s.queries = append(s.queries, q)
+	var rows []IssueResponse
+	for _, row := range s.rows {
+		if len(q.Numbers) == 0 || slices.Contains(q.Numbers, int64(row.Number)) {
+			rows = append(rows, row)
+		}
+	}
+	rows = rows[min(q.Offset, len(rows)):]
+	if q.Limit > 0 && q.Limit < len(rows) {
+		rows = rows[:q.Limit]
+	}
+	return rows, nil
+}
+
+func TestSpokeWorkspaceFilterBeforeLimit(t *testing.T) {
+	t.Parallel()
+	repo := httpapi.RepoRefResponse{Provider: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(1001)}
+	otherRepo := httpapi.RepoRefResponse{Provider: "github", PlatformHost: "github.com", Key: platform.RepositoryIDKey(1002)}
+
+	makeSnapshot := func(issueNumbers ...int) workspaceapi.WorkspaceSubjectSnapshot {
+		ownRefs := make(map[db.WorkspaceSubjectKey]workspaceapi.WorkspaceRef, len(issueNumbers))
+		for _, num := range issueNumbers {
+			key := db.WorkspaceSubjectKey{RepoID: 7, ItemType: db.WorkspaceItemTypeIssue, ItemNumber: num}
+			ownRefs[key] = workspaceapi.WorkspaceRef{ID: "ws-local", Status: "ready"}
+		}
+		return workspaceapi.WorkspaceSubjectSnapshot{
+			OwnReferences: ownRefs,
+			Repositories: map[int64]platform.RepositoryIdentity{
+				7: {Provider: "github", PlatformHost: "github.com", Key: repo.Key},
+			},
+		}
+	}
+
+	t.Run("has_workspace finds item past page limit and filters cross-repo collision", func(t *testing.T) {
+		t.Parallel()
+		require := require.New(t)
+		assert := assert.New(t)
+		source := &limitedIssueSource{}
+		for i := 1; i <= 45; i++ {
+			source.rows = append(source.rows, IssueResponse{Number: i, Repo: repo, Title: "issue"})
+		}
+		source.rows = append(source.rows, IssueResponse{Number: 40, Repo: otherRepo, Title: "other repo issue"})
+		h := New(Deps{
+			ProviderSource: source,
+			WorkspaceSubjects: func(context.Context) (workspaceapi.WorkspaceSubjectSnapshot, error) {
+				return makeSnapshot(40), nil
+			},
+		})
+
+		rows, err := h.ListService(t.Context(), ListQuery{State: "open", HasWorkspace: true, Limit: 30})
+		require.NoError(err)
+		require.Len(rows, 1)
+		assert.Equal(40, rows[0].Number)
+		assert.Equal(repo, rows[0].Repo)
+		require.NotNil(rows[0].Workspace)
+		require.Len(source.queries, 1)
+		assert.Equal([]int64{40}, source.queries[0].Numbers)
+		assert.False(source.queries[0].HasWorkspace)
+	})
+
+	t.Run("no_workspace pages past workspace-backed issues", func(t *testing.T) {
+		t.Parallel()
+		require := require.New(t)
+		assert := assert.New(t)
+		source := &limitedIssueSource{}
+		workspaceNums := make([]int, 0, 210)
+		for i := 1; i <= 230; i++ {
+			source.rows = append(source.rows, IssueResponse{Number: i, Repo: repo, Title: "issue"})
+			if i <= 210 {
+				workspaceNums = append(workspaceNums, i)
+			}
+		}
+		h := New(Deps{
+			ProviderSource: source,
+			WorkspaceSubjects: func(context.Context) (workspaceapi.WorkspaceSubjectSnapshot, error) {
+				return makeSnapshot(workspaceNums...), nil
+			},
+		})
+
+		rows, err := h.ListService(t.Context(), ListQuery{State: "open", NoWorkspace: true, Limit: 30})
+		require.NoError(err)
+		require.Len(rows, 20)
+		assert.Equal(211, rows[0].Number)
+		assert.Equal(230, rows[19].Number)
+		assert.Len(source.queries, 2)
+		assert.Equal(200, source.queries[0].Limit)
+		assert.Equal(0, source.queries[0].Offset)
+		assert.Equal(200, source.queries[1].Limit)
+		assert.Equal(200, source.queries[1].Offset)
+	})
+
+	t.Run("has_workspace paginates across offset when more than limit match", func(t *testing.T) {
+		t.Parallel()
+		require := require.New(t)
+		assert := assert.New(t)
+		source := &limitedIssueSource{}
+		workspaceNums := make([]int, 0, 35)
+		for i := 1; i <= 45; i++ {
+			source.rows = append(source.rows, IssueResponse{Number: i, Repo: repo, Title: "issue"})
+			if i <= 35 {
+				workspaceNums = append(workspaceNums, i)
+			}
+		}
+		h := New(Deps{
+			ProviderSource: source,
+			WorkspaceSubjects: func(context.Context) (workspaceapi.WorkspaceSubjectSnapshot, error) {
+				return makeSnapshot(workspaceNums...), nil
+			},
+		})
+
+		page1, err := h.ListService(t.Context(), ListQuery{HasWorkspace: true, Limit: 30})
+		require.NoError(err)
+		require.Len(page1, 30)
+		assert.Equal(1, page1[0].Number)
+		assert.Equal(30, page1[29].Number)
+
+		page2, err := h.ListService(t.Context(), ListQuery{HasWorkspace: true, Limit: 30, Offset: 30})
+		require.NoError(err)
+		require.Len(page2, 5)
+		assert.Equal(31, page2[0].Number)
+		assert.Equal(35, page2[4].Number)
+	})
+
+	t.Run("has_workspace with no local workspaces returns empty slice without hub call", func(t *testing.T) {
+		t.Parallel()
+		require := require.New(t)
+		source := &limitedIssueSource{}
+		h := New(Deps{
+			ProviderSource: source,
+			WorkspaceSubjects: func(context.Context) (workspaceapi.WorkspaceSubjectSnapshot, error) {
+				return makeSnapshot(), nil
+			},
+		})
+
+		rows, err := h.ListService(t.Context(), ListQuery{HasWorkspace: true, Limit: 30})
+		require.NoError(err)
+		encoded, err := json.Marshal(rows)
+		require.NoError(err)
+		require.JSONEq(`[]`, string(encoded))
+		require.Empty(source.queries)
+	})
+
+	t.Run("has_workspace and no_workspace together cancel out", func(t *testing.T) {
+		t.Parallel()
+		require := require.New(t)
+		source := &limitedIssueSource{}
+		for i := 1; i <= 5; i++ {
+			source.rows = append(source.rows, IssueResponse{Number: i, Repo: repo, Title: "issue"})
+		}
+		h := New(Deps{
+			ProviderSource: source,
+			WorkspaceSubjects: func(context.Context) (workspaceapi.WorkspaceSubjectSnapshot, error) {
+				return makeSnapshot(2), nil
+			},
+		})
+
+		rows, err := h.ListService(t.Context(), ListQuery{HasWorkspace: true, NoWorkspace: true, Limit: 3})
+		require.NoError(err)
+		require.Len(rows, 3)
+		require.Equal([]ListQuery{{Limit: 3}}, source.queries)
+	})
 }

@@ -1,4 +1,4 @@
-import { isBitbucketCloud } from "../../utils/bot-author.js";
+import { isBotAuthor } from "../../utils/bot-author.js";
 import { visitSetting } from "../../stores/visit-setting.js";
 import type { PREvent } from "../../api/types.js";
 import { compareEventsAscending, timelineThreadID } from "../../utils/comment-threads.js";
@@ -24,13 +24,6 @@ export const DEFAULT_PR_TIMELINE_FILTER: PRTimelineFilterState = {
   showForcePushes: true,
   hideBots: false,
 };
-
-const BOT_SUFFIXES = ["[bot]", "-bot", "bot"];
-
-export function isBotAuthor(author: string): boolean {
-  const lower = author.toLowerCase();
-  return BOT_SUFFIXES.some((suffix) => lower.endsWith(suffix));
-}
 
 export function timelineEventBucket(event: PREvent): PRTimelineEventBucket {
   switch (event.EventType) {
@@ -102,7 +95,7 @@ export function filterPREvents(
 
   return events.filter((event) => {
     const threadID = timelineThreadID(event);
-    if (filter.hideBots && !isBitbucketCloud(provider, host) && isBotAuthor(event.Author)) return false;
+    if (filter.hideBots && isBotAuthor(event.Author, provider, host)) return false;
     if (!filter.showReplies && threadID && threadRoots.get(threadID)?.ID !== event.ID) {
       return false;
     }

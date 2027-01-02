@@ -39,10 +39,16 @@ func TestNormalizeAgentMessage(t *testing.T) {
 		wantErr   string
 	}{
 		{name: "line endings", kind: terminal, message: "first\r\nsecond\rthird", want: "first\nsecond\nthird", wantBytes: 18},
+		{name: "full-width space", kind: terminal, message: "ログイン\u3000修正", want: "ログイン\u3000修正", wantBytes: len("ログイン\u3000修正")},
+		{name: "non-breaking space", kind: terminal, message: "review\u00a0this", want: "review\u00a0this", wantBytes: len("review\u00a0this")},
+		{name: "zero-width non-joiner", kind: terminal, message: "می\u200cخواهم", want: "می\u200cخواهم", wantBytes: len("می\u200cخواهم")},
+		{name: "zwj emoji", kind: terminal, message: "fix 👩\u200d💻 bug", want: "fix 👩\u200d💻 bug", wantBytes: len("fix 👩\u200d💻 bug")},
 		{name: "tab", kind: terminal, message: "review\tthis", wantErr: "control character"},
 		{name: "vertical tab", kind: terminal, message: "review\vthis", wantErr: "control character"},
 		{name: "form feed", kind: terminal, message: "review\fthis", wantErr: "control character"},
 		{name: "next line", kind: terminal, message: "review\u0085this", wantErr: "control character"},
+		{name: "delete", kind: terminal, message: "review\x7fthis", wantErr: "control character"},
+		{name: "c1 csi", kind: terminal, message: "review\u009bthis", wantErr: "control character"},
 		{name: "maximum", kind: terminal, message: strings.Repeat("a", 64<<10), wantBytes: 64 << 10},
 		{name: "blank", kind: terminal, message: " \n\t ", wantErr: "must not be blank"},
 		{name: "invalid utf8", kind: terminal, message: string([]byte{0xff}), wantErr: "valid UTF-8"},

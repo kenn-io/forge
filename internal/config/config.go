@@ -3082,7 +3082,7 @@ func normalizeQuickActionPrompt(prompt string) (string, error) {
 		return "", errors.New("prompt is required")
 	}
 	for _, value := range prompt {
-		if value != '\n' && !unicode.IsPrint(value) {
+		if value != '\n' && unicode.IsControl(value) {
 			return "", fmt.Errorf("prompt contains unsafe control character U+%04X", value)
 		}
 	}

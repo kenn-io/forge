@@ -1,5 +1,5 @@
 import { registerScopedActions } from "../stores/keyboard/registry.svelte.js";
-import { shouldIgnoreGlobalShortcutTarget } from "./keyboardShortcuts.js";
+import { matchesEventKey, shouldIgnoreGlobalShortcutTarget } from "./keyboardShortcuts.js";
 
 /**
  * File-manager style row selection for sidebar lists: shift-click selects the
@@ -126,7 +126,7 @@ export function preventShiftTextSelection(event: MouseEvent): void {
 /** Cmd/Ctrl+A outside a text field, which keeps its own select-all. */
 export function isSelectAllShortcut(event: KeyboardEvent): boolean {
   return (
-    event.key.toLowerCase() === "a" &&
+    matchesEventKey("a", event) &&
     (event.metaKey || event.ctrlKey) &&
     !event.shiftKey &&
     !event.altKey &&

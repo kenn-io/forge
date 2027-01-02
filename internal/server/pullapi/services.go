@@ -90,24 +90,29 @@ type DiffQuery struct {
 	To         string
 }
 
+const (
+	spokeWorkspaceFilterPageSize   = 200
+	maxSpokeWorkspaceNumbersFilter = 200
+)
+
 func (s *Handler) ListService(ctx context.Context, req ListQuery) ([]MergeRequestResponse, error) {
 	subjects, discardSubjects := s.startWorkspaceSubjects(ctx)
 	defer discardSubjects()
 	var rows []MergeRequestResponse
 	var err error
 	if s.providerSource != nil {
-		// The hub cannot see this server's workspaces, so apply workspace filters locally.
+		// The hub cannot see this server's workspaces, so apply workspace filters locally
+		// before applying pagination limits.
 		var workspaceAttributes []string
 		req.Attributes, workspaceAttributes = SplitWorkspaceAttributes(req.Attributes)
+		hasWorkspace := slices.Contains(workspaceAttributes, "has_workspace")
+		noWorkspace := slices.Contains(workspaceAttributes, "no_workspace")
+		filterActive := hasWorkspace != noWorkspace
 		matchesWorkspace := func(row MergeRequestResponse) bool {
-			attribute := "no_workspace"
-			if row.Workspace != nil {
-				attribute = "has_workspace"
-			}
-			return slices.Contains(workspaceAttributes, attribute)
+			return (row.Workspace != nil) == hasWorkspace
 		}
-		if len(workspaceAttributes) > 0 && req.Limit > 0 && req.TitleContains != "" {
-			if slices.Contains(workspaceAttributes, "has_workspace") && !slices.Contains(workspaceAttributes, "no_workspace") {
+		if filterActive && (req.Limit > 0 || req.Offset > 0) {
+			if hasWorkspace {
 				snapshot, err := subjects()
 				if err != nil {
 					return nil, httpapi.Internal("load workspace activity failed")
@@ -122,24 +127,28 @@ func (s *Handler) ListService(ctx context.Context, req ListQuery) ([]MergeReques
 				if len(numbers) == 0 {
 					return []MergeRequestResponse{}, nil
 				}
-				req.Numbers = make([]int64, 0, len(numbers))
-				for number := range numbers {
-					req.Numbers = append(req.Numbers, number)
+				if len(numbers) <= maxSpokeWorkspaceNumbersFilter {
+					filtered := make([]int64, 0, len(numbers))
+					for number := range numbers {
+						filtered = append(filtered, number)
+					}
+					slices.Sort(filtered)
+					req.Numbers = filtered
 				}
 			}
 			limit, skip := req.Limit, max(req.Offset, 0)
-			req.Limit, req.Offset = 200, 0
+			req.Limit, req.Offset = spokeWorkspaceFilterPageSize, 0
 			matches := []MergeRequestResponse{}
 			for {
 				page, err := s.providerSource.ListPulls(ctx, req)
 				if err != nil {
 					return nil, err
 				}
-				rows, err := s.overlayLocalWorkspaces(page, subjects)
+				overlaid, err := s.overlayLocalWorkspaces(page, subjects)
 				if err != nil {
 					return nil, err
 				}
-				for _, row := range rows {
+				for _, row := range overlaid {
 					if !matchesWorkspace(row) {
 						continue
 					}
@@ -148,7 +157,7 @@ func (s *Handler) ListService(ctx context.Context, req ListQuery) ([]MergeReques
 						continue
 					}
 					matches = append(matches, row)
-					if len(matches) == limit {
+					if limit > 0 && len(matches) == limit {
 						return matches, nil
 					}
 				}
@@ -163,7 +172,7 @@ func (s *Handler) ListService(ctx context.Context, req ListQuery) ([]MergeReques
 			return nil, err
 		}
 		rows, err = s.overlayLocalWorkspaces(rows, subjects)
-		if err != nil || len(workspaceAttributes) == 0 {
+		if err != nil || !filterActive {
 			return rows, err
 		}
 		return slices.DeleteFunc(rows, func(row MergeRequestResponse) bool {

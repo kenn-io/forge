@@ -113,12 +113,16 @@ func (d *DB) CreateProject(ctx context.Context, in CreateProjectInput) (*Project
 	}
 
 	defaultBranch := strings.TrimSpace(in.DefaultBranch)
+	defaultBranchExplicit := 0
+	if defaultBranch != "" {
+		defaultBranchExplicit = 1
+	}
 
 	_, err = d.execContext(ctx,
 		`INSERT INTO forge_projects (
-		    id, display_name, local_path, repo_id, default_branch
-		 ) VALUES (?, ?, ?, ?, ?)`,
-		id, displayName, localPath, in.RepoID, defaultBranch,
+		    id, display_name, local_path, repo_id, default_branch, default_branch_explicit
+		 ) VALUES (?, ?, ?, ?, ?, ?)`,
+		id, displayName, localPath, in.RepoID, defaultBranch, defaultBranchExplicit,
 	)
 	if err != nil {
 		if isUniqueConstraintErr(err, "forge_projects.local_path") {
@@ -449,14 +453,18 @@ type DiscoveredWorktree struct {
 // registered project: its live repository kind and default branch plus every
 // worktree reported by `git worktree list` (root checkout included).
 type ProjectInventory struct {
-	RepositoryKind string
-	DefaultBranch  string
-	Worktrees      []DiscoveredWorktree
+	RepositoryKind            string
+	DefaultBranch             string
+	DefaultBranchFallback     bool
+	DefaultBranchWeakFallback bool
+	LocalBranches             []string
+	Worktrees                 []DiscoveredWorktree
 }
 
 // ReconcileProjectInventory folds a successful discovery pass into the registry
 // in one transaction. It clears the project's stale flag and refreshes its
-// repository kind (and default branch, when discovery resolved one), upserts
+// repository kind (and default branch, when discovery resolved one; fallback
+// guesses fill only an empty stored default branch), upserts
 // each discovered worktree by its stable path so an existing row keeps its id
 // and tmux-session links, and marks any previously known worktree absent from
 // this pass as stale rather than deleting it. A path that reappears clears its
@@ -480,14 +488,49 @@ func (d *DB) ReconcileProjectInventory(
 	defaultBranch := strings.TrimSpace(inv.DefaultBranch)
 
 	return d.Tx(ctx, func(tx *sql.Tx) error {
+		var currentDefault sql.NullString
+		var currentExplicitInt int
+		err := tx.QueryRowContext(ctx,
+			`SELECT default_branch, default_branch_explicit
+			 FROM forge_projects
+			 WHERE id = ?`,
+			projectID,
+		).Scan(&currentDefault, &currentExplicitInt)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("read project default branch: %w", err)
+		}
+		nextDefault := strings.TrimSpace(currentDefault.String)
+		nextExplicit := currentExplicitInt != 0
+		if defaultBranch != "" {
+			switch {
+			case !inv.DefaultBranchFallback:
+				if defaultBranch != nextDefault {
+					nextExplicit = false
+				}
+				nextDefault = defaultBranch
+			case nextExplicit && nextDefault != "":
+				// Preserve caller-registered default branch against inferred guesses.
+			case inv.DefaultBranchWeakFallback && nextDefault != "" && slices.Contains(inv.LocalBranches, nextDefault):
+				// Preserve a previously inferred custom default branch while it
+				// still exists locally so switching checkouts does not overwrite it.
+			default:
+				nextDefault = defaultBranch
+				nextExplicit = false
+			}
+		}
+		nextExplicitInt := 0
+		if nextExplicit {
+			nextExplicitInt = 1
+		}
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE forge_projects
 			SET repository_kind = ?,
-			    default_branch = CASE WHEN ? != '' THEN ? ELSE default_branch END,
+			    default_branch = ?,
+			    default_branch_explicit = ?,
 			    is_stale = 0,
 			    updated_at = ?
 			WHERE id = ?`,
-			repoKind, defaultBranch, defaultBranch, ts, projectID,
+			repoKind, nextDefault, nextExplicitInt, ts, projectID,
 		); err != nil {
 			return fmt.Errorf("update project inventory: %w", err)
 		}

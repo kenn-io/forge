@@ -10,7 +10,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -1666,6 +1668,109 @@ func TestRepoBrowserMarkdownAssetRejectsUnsafeAndOversizedPaths(t *testing.T) {
 
 	_, err = mgr.ReadRepoBrowserAsset(t.Context(), repo, ref, "huge.png")
 	assert.True(errors.Is(err, ErrTooLarge) || errors.Is(err, ErrTooLargeAsset))
+}
+
+func TestRepoBrowserListRefsTruncationWithOriginHEAD(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	mgr, repo, work := setupRepoBrowserTestRepo(t)
+	mgr.SetRepoBrowserRefLimitForTesting(2)
+
+	commitTestRun(t, work, "git", "checkout", "-b", "alpha")
+	commitTestRun(t, work, "git", "push", "origin", "HEAD:refs/heads/alpha")
+	require.NoError(mgr.RefreshRepoBrowserClone(t.Context(), repo))
+
+	// With two branches (alpha, main) plus refs/remotes/origin/HEAD, the cap
+	// of 2 is not exceeded.
+	refs, _, truncated, err := mgr.ListRepoBrowserRefs(t.Context(), repo, "main")
+	require.NoError(err)
+	assert.False(truncated)
+	require.Len(refs, 2)
+	assert.Equal([]string{"alpha", "main"}, []string{refs[0].Name, refs[1].Name})
+
+	// Adding a third branch exceeds the cap even though HEAD sorts before
+	// lowercase branch names.
+	commitTestRun(t, work, "git", "checkout", "-b", "beta")
+	commitTestRun(t, work, "git", "push", "origin", "HEAD:refs/heads/beta")
+	require.NoError(mgr.RefreshRepoBrowserClone(t.Context(), repo))
+
+	refs, _, truncated, err = mgr.ListRepoBrowserRefs(t.Context(), repo, "main")
+	require.NoError(err)
+	assert.True(truncated)
+	require.Len(refs, 2)
+	assert.Equal("alpha", refs[0].Name)
+	assert.Equal("beta", refs[1].Name)
+}
+
+func TestRepoBrowserHasRefsUnderExcludesOriginHEAD(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	mgr, repo, _ := setupRepoBrowserTestRepo(t)
+	dir, err := mgr.repoBrowserClonePath(repo)
+	require.NoError(err)
+
+	has, err := mgr.hasRepoBrowserOriginRefs(t.Context(), dir)
+	require.NoError(err)
+	assert.True(has)
+
+	// Delete the real origin branch while keeping refs/remotes/origin/HEAD
+	// resolvable (a dangling symref is omitted by git for-each-ref).
+	mainSHAOut, err := mgr.git(t.Context(), dir, "rev-parse", "refs/remotes/origin/main")
+	require.NoError(err)
+	_, err = mgr.git(t.Context(), dir, "update-ref", "--no-deref", "refs/remotes/origin/HEAD", strings.TrimSpace(string(mainSHAOut)))
+	require.NoError(err)
+	_, err = mgr.git(t.Context(), dir, "update-ref", "-d", "refs/remotes/origin/main")
+	require.NoError(err)
+	rawRefs, err := mgr.git(t.Context(), dir, "for-each-ref", "--format=%(refname)", "refs/remotes/origin")
+	require.NoError(err)
+	require.Equal("refs/remotes/origin/HEAD", strings.TrimSpace(string(rawRefs)))
+
+	has, err = mgr.hasRepoBrowserOriginRefs(t.Context(), dir)
+	require.NoError(err)
+	assert.False(has)
+}
+
+func TestRepoBrowserWithoutForEachRefExcludeOption(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX wrapper script")
+	}
+	require := require.New(t)
+	assert := assert.New(t)
+
+	realGit, err := exec.LookPath("git")
+	require.NoError(err)
+
+	// Simulate Git < 2.42 where `git for-each-ref --exclude=...` fails with
+	// an unknown option error.
+	binDir := t.TempDir()
+	wrapper := filepath.Join(binDir, "git")
+	script := fmt.Sprintf(`#!/bin/sh
+set -eu
+is_for_each_ref=0
+for arg in "$@"; do
+	if [ "$is_for_each_ref" -eq 1 ]; then
+		case "$arg" in
+		--exclude|--exclude=*)
+			echo "error: unknown option 'exclude'" >&2
+			exit 129
+			;;
+		esac
+	elif [ "$arg" = "for-each-ref" ]; then
+		is_for_each_ref=1
+	fi
+done
+exec %q "$@"
+`, realGit)
+	require.NoError(os.WriteFile(wrapper, []byte(script), 0o755))
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	mgr, repo, _ := setupRepoBrowserTestRepo(t)
+	refs, defaultRef, truncated, err := mgr.ListRepoBrowserRefs(t.Context(), repo, "main")
+	require.NoError(err)
+	assert.False(truncated)
+	assert.Equal("main", defaultRef.Name)
+	require.Len(refs, 1)
+	assert.Equal("main", refs[0].Name)
 }
 
 func setupRepoBrowserTestRepo(t *testing.T) (*Manager, RepoBrowserRepoRef, string) {

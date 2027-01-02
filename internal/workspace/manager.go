@@ -4188,6 +4188,9 @@ func (m *Manager) cleanupWorkspaceArtifactsForDeleteLocked(
 			}
 		}
 		if len(files) > 0 {
+			if movedRefBlocker != "" {
+				files = append(files, movedRefBlocker)
+			}
 			return &dirtyWorktreeError{files: files}
 		}
 	}

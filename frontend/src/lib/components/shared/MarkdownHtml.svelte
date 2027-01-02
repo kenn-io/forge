@@ -40,7 +40,7 @@
   const repoKey = $derived(
     repo === undefined
       ? ""
-      : `${repo.provider}\0${repo.platformHost ?? ""}\0${repo.owner}\0${repo.name}\0${repo.repoPath}\0${repo.itemURL ?? ""}`,
+      : `${repo.provider}\0${repo.platformHost ?? ""}\0${repo.owner}\0${repo.name}\0${repo.repoPath}\0${repo.itemURL ?? ""}\0${repo.webURL ?? ""}\0${repo.defaultBranch ?? ""}`,
   );
   const interactiveTasks = $derived(options?.interactiveTasks ?? false);
   const collapseSingleLineBreaks = $derived(options?.collapseSingleLineBreaks ?? false);

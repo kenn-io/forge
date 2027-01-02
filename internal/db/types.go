@@ -1700,6 +1700,7 @@ type WorkspaceSummary struct {
 	RepoID      int64
 	RepoKey     platform.RepositoryKey
 	RepoPrivate *bool
+	RepoWebURL  string
 	// SourceItemVisible and AssociatedPRVisible are false only at the public
 	// removed-upstream boundary. Inaccessible and not-yet-synced items remain
 	// visible by number, matching the rest of the public read contract.

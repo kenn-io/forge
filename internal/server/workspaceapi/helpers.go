@@ -78,8 +78,15 @@ func repoProviderHost(repo db.Repo) string {
 	return platform.DefaultGitHubHost
 }
 
+func workspaceRepoWebURL(provider, host, owner, name, storedWebURL string) string {
+	if strings.TrimSpace(storedWebURL) == "" {
+		return ""
+	}
+	return httpapi.RepositoryWebURL(platform.Kind(provider), host, owner, name, storedWebURL)
+}
+
 func (s *Handler) repoRefFromParts(
-	provider, host, owner, name string, repoKey platform.RepositoryKey, private *bool,
+	provider, host, owner, name string, repoKey platform.RepositoryKey, private *bool, webURL string,
 ) httpapi.RepoRefResponse {
 	provider = strings.TrimSpace(provider)
 	if provider == "" {
@@ -89,6 +96,7 @@ func (s *Handler) repoRefFromParts(
 		Provider: provider, PlatformHost: host,
 		Key:      repoKey,
 		RepoPath: owner + "/" + name, Owner: owner, Name: name,
+		WebURL:  workspaceRepoWebURL(provider, host, owner, name, webURL),
 		Private: private,
 	}
 	if s.resolver != nil {
@@ -175,6 +183,9 @@ func toWorkspaceResponse(summary *db.WorkspaceSummary) workspaceResponse {
 			Key:      summary.RepoKey,
 			RepoPath: db.RepoPath(summary.RepoOwner, summary.RepoName),
 			Owner:    summary.RepoOwner, Name: summary.RepoName,
+			WebURL: workspaceRepoWebURL(
+				summary.Platform, summary.PlatformHost, summary.RepoOwner, summary.RepoName, summary.RepoWebURL,
+			),
 		},
 		PlatformHost:       summary.PlatformHost,
 		RepoOwner:          summary.RepoOwner,

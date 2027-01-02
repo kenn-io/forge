@@ -93,6 +93,7 @@ type RepoRefResponse struct {
 	Owner         string                 `json:"owner"`
 	Name          string                 `json:"name"`
 	DefaultBranch string                 `json:"default_branch,omitempty"`
+	WebURL        string                 `json:"web_url,omitempty"`
 	// Private is absent until the provider reports the repository's privacy.
 	Private      *bool                        `json:"private,omitempty"`
 	Capabilities ProviderCapabilitiesResponse `json:"capabilities"`

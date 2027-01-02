@@ -730,6 +730,18 @@ describe("comment navigation", () => {
     navigate("/pulls#issuecomment-123");
     expect(getCommentNavigation(item)).toBeNull();
   });
+
+  it("matches mixed-case repository routes and preserves comment anchors on untyped item lookups", () => {
+    navigate("/pulls/github/Acme/Widgets/42#discussion_r55");
+    expect(getCommentNavigation({ ...prRef, itemType: "pull" })?.commentAnchor).toBe("discussion_r55");
+
+    navigate("/issues/github/acme/widgets/42?type=unknown#issuecomment-123");
+    expect(getRoute()).toMatchObject({
+      page: "item-lookup",
+      number: 42,
+      commentAnchor: "issuecomment-123",
+    });
+  });
 });
 
 describe("router URL change count", () => {

@@ -35,6 +35,11 @@ export type ReviewThreadContext = {
   outdated: boolean;
 };
 
+export type ReviewSuggestionRangeOffset = {
+  linesAbove: number;
+  linesBelow: number;
+};
+
 export type ReviewThreadProviderHiddenState = {
   reason: string | null;
 };
@@ -172,7 +177,11 @@ function oldPathMatches(thread: ReviewThread, oldPath: string): boolean {
   return thread.path === oldPath || (!!thread.old_path && !!oldPath && thread.old_path === oldPath);
 }
 
-export function reviewThreadContext(diff: DiffResult | null | undefined, thread: ReviewThread): ReviewThreadContext {
+export function reviewThreadContext(
+  diff: DiffResult | null | undefined,
+  thread: ReviewThread,
+  rangeOffset?: ReviewSuggestionRangeOffset,
+): ReviewThreadContext {
   const fallback: ReviewThreadContext = {
     path: thread.path,
     lineLabel: reviewThreadLineLabel(thread),
@@ -189,10 +198,50 @@ export function reviewThreadContext(diff: DiffResult | null | undefined, thread:
     diff.files.find((item) => oldPathMatches(thread, item.old_path));
   if (!file || file.is_binary) return fallback;
 
-  const startSide = reviewThreadStartSide(thread);
   const endSide = reviewThreadTargetSide(thread);
-  const startLine = reviewThreadStartLine(thread);
   const endLine = reviewThreadTargetLine(thread);
+
+  if (rangeOffset) {
+    const rangeStart = endLine - rangeOffset.linesAbove;
+    const rangeEnd = endLine + rangeOffset.linesBelow;
+    if (rangeStart < 1) return fallback;
+    const expectedLineCount = rangeEnd - rangeStart + 1;
+    const lineLabel = rangeStart !== rangeEnd ? `${file.path}:${rangeStart}-${rangeEnd}` : `${file.path}:${rangeEnd}`;
+
+    for (const hunk of file.hunks ?? []) {
+      const targetIndexes: number[] = [];
+      const matchedLineNumbers = new Set<number>();
+      for (let index = 0; index < hunk.lines.length; index++) {
+        const lineNumber = lineNumberForSide(hunk.lines[index]!, endSide);
+        if (lineNumber != null && lineNumber >= rangeStart && lineNumber <= rangeEnd) {
+          targetIndexes.push(index);
+          matchedLineNumbers.add(lineNumber);
+        }
+      }
+      if (matchedLineNumbers.size !== expectedLineCount || targetIndexes.length === 0) continue;
+
+      const targetSet = new Set(targetIndexes);
+      const first = Math.max(0, targetIndexes[0]! - 1);
+      const last = Math.min(hunk.lines.length - 1, targetIndexes.at(-1)! + 1);
+      return {
+        path: file.path,
+        lineLabel,
+        outdated: false,
+        lines: hunk.lines.slice(first, last + 1).map((line, offset) => ({
+          key: `${first + offset}:${line.old_num ?? ""}:${line.new_num ?? ""}`,
+          type: line.type,
+          oldNum: line.old_num,
+          newNum: line.new_num,
+          content: line.content,
+          target: targetSet.has(first + offset),
+        })),
+      };
+    }
+    return fallback;
+  }
+
+  const startSide = reviewThreadStartSide(thread);
+  const startLine = reviewThreadStartLine(thread);
   const minLine = Math.min(startLine, endLine);
   const maxLine = Math.max(startLine, endLine);
 

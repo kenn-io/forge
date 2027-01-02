@@ -75440,6 +75440,7 @@ type RawWorkspace struct {
 	ProjectID              *string            `json:"projectID,omitempty"`
 	ProjectPath            *string            `json:"projectPath,omitempty"`
 	RepoPrivate            *bool              `json:"repoPrivate,omitempty"`
+	RepoWebURL             *string            `json:"repoWebURL,omitempty"`
 	Repository             RepositoryIdentity `json:"repository"`
 	SessionBackend         *string            `json:"sessionBackend,omitempty"`
 	SourceItemVisible      bool               `json:"sourceItemVisible"`
@@ -75816,6 +75817,7 @@ type RepoRefResponse struct {
 	Private                 *bool                        `json:"private,omitempty"`
 	Provider                string                       `json:"provider"`
 	RepoPath                string                       `json:"repo_path"`
+	WebURL                  *string                      `json:"web_url,omitempty"`
 }
 
 type RepoResponse struct {
@@ -76065,9 +76067,18 @@ type ResolveItemResponse struct {
 	Schema *string `json:"$schema,omitempty"`
 
 	// ItemType 'pr' or 'issue'
-	ItemType    string `json:"item_type"`
-	Number      int64  `json:"number"`
-	RepoTracked bool   `json:"repo_tracked"`
+	ItemType string `json:"item_type"`
+
+	// Name Canonical repository name for the tracked repository.
+	Name   *string `json:"name,omitempty"`
+	Number int64   `json:"number"`
+
+	// Owner Canonical repository owner for the tracked repository.
+	Owner *string `json:"owner,omitempty"`
+
+	// RepoPath Canonical repository path for the tracked repository.
+	RepoPath    *string `json:"repo_path,omitempty"`
+	RepoTracked bool    `json:"repo_tracked"`
 }
 
 type RestoreWorkspaceChatOutputBody struct {
@@ -77469,6 +77480,7 @@ type WorkspaceRepositorySummary struct {
 	Private                 *bool      `json:"private,omitempty"`
 	Provider                string     `json:"provider"`
 	RepoPath                string     `json:"repo_path"`
+	WebURL                  *string    `json:"web_url,omitempty"`
 }
 
 type WorkspaceResponse struct {

@@ -32,11 +32,13 @@ vi.mock("../stores/router.svelte.js", async (importOriginal) => {
   return {
     ...actual,
     navigate: mocks.navigate,
-    buildItemRoute: vi.fn((ref) =>
-      ref.itemType === "pr"
-        ? `/pulls/${ref.provider}/${ref.repoPath}/${ref.number}`
-        : `/issues/${ref.provider}/${ref.repoPath}/${ref.number}`,
-    ),
+    buildItemRoute: vi.fn((ref) => {
+      const base =
+        ref.itemType === "pr"
+          ? `/pulls/${ref.provider}/${ref.repoPath}/${ref.number}`
+          : `/issues/${ref.provider}/${ref.repoPath}/${ref.number}`;
+      return ref.commentAnchor ? `${base}#${ref.commentAnchor}` : base;
+    }),
   };
 });
 
@@ -499,5 +501,28 @@ describe("itemRefHandler", () => {
       tone: "danger",
     });
     expect(mocks.navigateToURL).not.toHaveBeenCalled();
+  });
+
+  it("navigates with the server canonical repository spelling and preserves comment anchors", async () => {
+    mocks.post.mockResolvedValue({
+      repo_tracked: true,
+      item_type: "pr",
+      owner: "acme",
+      name: "widgets",
+      repo_path: "acme/widgets",
+    });
+
+    await clickItemRef({
+      "data-provider": "github",
+      "data-platform-host": "github.com",
+      "data-owner": "Acme",
+      "data-name": "Widgets",
+      "data-repo-path": "Acme/Widgets",
+      "data-number": "42",
+      "data-item-type": "pr",
+      "data-comment-anchor": "issuecomment-999",
+    });
+
+    expect(mocks.navigate).toHaveBeenCalledWith("/pulls/github/acme/widgets/42#issuecomment-999");
   });
 });

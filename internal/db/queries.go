@@ -6802,7 +6802,7 @@ var workspaceSummaryColumns = `
 	w.git_head_ref, w.mr_head_repo, w.workspace_branch,
 	w.worktree_path, w.tmux_session, w.terminal_backend, w.status,
 	w.error_message, w.created_at, w.kata_metadata, w.external_worktree, COALESCE(w.project_id, ''), COALESCE(p.local_path, ''),
-	r.id, r.platform_repo_id, r.bitbucket_repository_uuid, r.is_private,
+	r.id, r.platform_repo_id, r.bitbucket_repository_uuid, r.is_private, COALESCE(r.web_url, ''),
 	CASE
 	    WHEN r.id IS NULL THEN 0
 	    WHEN w.item_type = 'pull_request' THEN NOT EXISTS (
@@ -6909,7 +6909,7 @@ func scanWorkspaceSummary(
 		&s.GitHeadRef, &s.MRHeadRepo, &s.WorkspaceBranch,
 		&s.WorktreePath, &s.TmuxSession, &s.TerminalBackend, &s.Status,
 		&s.ErrorMessage, &s.CreatedAt, &kataMetadataJSON, &s.ExternalWorktree, &s.ProjectID, &s.ProjectPath,
-		&repoID, keyID, keyUUID, &s.RepoPrivate,
+		&repoID, keyID, keyUUID, &s.RepoPrivate, &s.RepoWebURL,
 		&s.SourceItemVisible, &s.AssociatedPRVisible,
 		&s.SourceTitle, &s.SourceState, &s.SourceURL,
 		&s.MRIsDraft, &s.MRCIStatus,

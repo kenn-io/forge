@@ -112,7 +112,7 @@ func (s *Handler) cachedWorkspaceResponse(
 	defer s.applyAgentActivity(ctx, &resp, summary)
 	resp.Repo = s.repoRefFromParts(
 		summary.Platform, summary.PlatformHost, summary.RepoOwner, summary.RepoName,
-		summary.RepoKey, summary.RepoPrivate,
+		summary.RepoKey, summary.RepoPrivate, summary.RepoWebURL,
 	)
 	if s.workspaceEnrichmentDisabled {
 		return
@@ -145,7 +145,7 @@ func (s *Handler) workspaceResponseFromEnrichmentCacheEntry(
 	resp := toWorkspaceResponse(summary)
 	resp.Repo = s.repoRefFromParts(
 		summary.Platform, summary.PlatformHost, summary.RepoOwner, summary.RepoName,
-		summary.RepoKey, summary.RepoPrivate,
+		summary.RepoKey, summary.RepoPrivate, summary.RepoWebURL,
 	)
 	resp.EnrichmentStatus = workspaceEnrichmentPending
 	if entry == nil {

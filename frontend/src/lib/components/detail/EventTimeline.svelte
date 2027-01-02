@@ -96,6 +96,8 @@
     provider?: string | undefined;
     platformHost?: string | undefined;
     itemURL?: string | undefined;
+    webURL?: string | undefined;
+    defaultBranch?: string | undefined;
     repositoryKey?: RepositoryKey | undefined;
     repoOwner?: string;
     repoName?: string;
@@ -149,6 +151,8 @@
     provider,
     platformHost,
     itemURL,
+    webURL,
+    defaultBranch,
     repositoryKey,
     repoOwner,
     repoName,
@@ -1568,7 +1572,7 @@
 
   const markdownRepo = $derived(
     provider && repoOwner && repoName && repoPath
-      ? { provider, platformHost, itemURL, owner: repoOwner, name: repoName, repoPath }
+      ? { provider, platformHost, itemURL, webURL, defaultBranch, owner: repoOwner, name: repoName, repoPath }
       : undefined,
   );
 
@@ -1936,29 +1940,45 @@
                       </div>
                     {/if}
                   {:else if reviewThread}
-                    {@const blockKey = suggestionKey(event, block)}
-                    <ReviewSuggestionBlock
-                      thread={reviewThread.thread}
-                      context={reviewThreadContext(suggestionDiff, reviewThread.thread)}
-                      replacement={block.replacement}
-                      {currentHeadSHA}
-                      applying={applyingSuggestionKey === blockKey}
-                      submissionBusy={suggestionSubmissionBusy}
-                      batched={batchedSuggestionKeys.includes(blockKey)}
-                      error={suggestionErrors[blockKey] ?? null}
-                      onCommit={
-                        onApplySuggestion !== undefined
-                          ? () => commitSuggestion(event, block, reviewThread.thread)
-                          : undefined
-                      }
-                      onToggleBatch={
-                        onApplySuggestion !== undefined
-                          ? () => toggleSuggestionBatch(event, block, reviewThread.thread)
-                          : undefined
-                      }
-                    />
+                    {@const suggestionContext = reviewThreadContext(
+                      suggestionDiff,
+                      reviewThread.thread,
+                      block.rangeOffset,
+                    )}
+                    {#if
+                      block.rangeOffset &&
+                      (block.rangeOffset.linesAbove > 0 || block.rangeOffset.linesBelow > 0) &&
+                      suggestionContext.outdated
+                    }
+                      {@const fallback = "```" + (block.info || "suggestion") + "\n" + block.replacement + "\n```"}
+                      <div class="event-body-segment">
+                        <MarkdownHtml raw={fallback} repo={markdownRepo} options={markdownOptions} />
+                      </div>
+                    {:else}
+                      {@const blockKey = suggestionKey(event, block)}
+                      <ReviewSuggestionBlock
+                        thread={reviewThread.thread}
+                        context={suggestionContext}
+                        replacement={block.replacement}
+                        {currentHeadSHA}
+                        applying={applyingSuggestionKey === blockKey}
+                        submissionBusy={suggestionSubmissionBusy}
+                        batched={batchedSuggestionKeys.includes(blockKey)}
+                        error={suggestionErrors[blockKey] ?? null}
+                        onCommit={
+                          onApplySuggestion !== undefined
+                            ? () => commitSuggestion(event, block, reviewThread.thread)
+                            : undefined
+                        }
+                        onToggleBatch={
+                          onApplySuggestion !== undefined
+                            ? () => toggleSuggestionBatch(event, block, reviewThread.thread)
+                            : undefined
+                        }
+                      />
+                    {/if}
                   {:else}
-                    {@const fallback = "```suggestion\n" + block.replacement + "\n```"}
+                    {@const fallback = "```" + (block.info || "suggestion") + "\n" + block.replacement + "\n```"}
                     <div class="event-body-segment">
                       <MarkdownHtml raw={fallback} repo={markdownRepo} options={markdownOptions} />
                     </div>

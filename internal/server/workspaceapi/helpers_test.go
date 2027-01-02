@@ -110,3 +110,26 @@ func TestWorkspaceResponseBranchHidesPlaceholders(t *testing.T) {
 		assert.Equal(t, want, toWorkspaceResponse(&db.WorkspaceSummary{WorkspaceBranch: stored}).WorkspaceBranch)
 	}
 }
+
+func TestToWorkspaceResponseCarriesRepoWebURL(t *testing.T) {
+	t.Parallel()
+	got := toWorkspaceResponse(&db.WorkspaceSummary{
+		ID:           "ws-gitea",
+		Platform:     "gitea",
+		PlatformHost: "gitea.example.test:3000",
+		RepoOwner:    "acme",
+		RepoName:     "widgets",
+		RepoWebURL:   "http://gitea.example.test:3000/acme/widgets",
+	})
+	assert.Equal(t, "http://gitea.example.test:3000/acme/widgets", got.Repo.WebURL)
+
+	gotUnsafe := toWorkspaceResponse(&db.WorkspaceSummary{
+		ID:           "ws-unsafe",
+		Platform:     "bitbucket",
+		PlatformHost: "bitbucket.example.com",
+		RepoOwner:    "ACME",
+		RepoName:     "widgets",
+		RepoWebURL:   "javascript:alert(1)",
+	})
+	assert.Equal(t, "https://bitbucket.example.com/projects/ACME/repos/widgets", gotUnsafe.Repo.WebURL)
+}

@@ -5,10 +5,14 @@ import { isSafeExternalHTTPURL } from "./safe-external-url.js";
 
 export type ItemReferenceType = "pr" | "issue";
 
+export const GITHUB_COMMENT_ANCHOR_RE = /^(?:issuecomment-|discussion_r|pullrequestreview-)\d+$/;
+
 export type ResolvableItemReference = RepositoryRouteRef & {
   number: number;
   itemType?: ItemReferenceType | undefined;
   externalUrl?: string | undefined;
+  webURL?: string | undefined;
+  commentAnchor?: string | undefined;
 };
 
 export type ItemReferenceDataAttributes = {
@@ -20,6 +24,7 @@ export type ItemReferenceDataAttributes = {
   "data-platform-host"?: string | undefined;
   "data-item-type"?: ItemReferenceType | undefined;
   "data-external-url"?: string | undefined;
+  "data-comment-anchor"?: string | undefined;
 };
 
 export type ItemReferenceLink = {
@@ -45,6 +50,23 @@ function encodeRepoPath(repoPath: string): string {
     .join("/");
 }
 
+// Returns the normalized repository web URL when provided and safe, undefined
+// when absent, or null when a non-empty webURL is unsafe and must be rejected.
+function normalizedRepoWebURL(
+  provider: string,
+  host: string,
+  rawWebURL: string | undefined,
+): string | null | undefined {
+  const trimmed = rawWebURL?.trim();
+  if (!trimmed) return undefined;
+  if (!isSafeExternalHTTPURL(trimmed)) return null;
+  let stripped = trimmed.replace(/\/+$/, "");
+  if (provider === "bitbucket" && host.toLowerCase() !== "bitbucket.org" && stripped.endsWith("/browse")) {
+    stripped = stripped.slice(0, -"/browse".length);
+  }
+  return stripped;
+}
+
 export function buildProviderIssueListURL(
   ref: Pick<RepositoryRouteRef, "provider" | "platformHost" | "repoPath"> & { webURL?: string | undefined },
 ): string | undefined {
@@ -52,7 +74,9 @@ export function buildProviderIssueListURL(
   const host = providerHost(provider, ref.platformHost);
   const repoPath = encodeRepoPath(ref.repoPath);
   if (!host || !repoPath || (provider === "bitbucket" && host.toLowerCase() !== "bitbucket.org")) return undefined;
-  const repoURL = ref.webURL?.replace(/\/+$/, "") || `https://${host}/${repoPath}`;
+  const repoBase = normalizedRepoWebURL(provider, host, ref.webURL);
+  if (repoBase === null) return undefined;
+  const repoURL = repoBase ?? `https://${host}/${repoPath}`;
   const issueListURL = `${repoURL}${provider === "gitlab" ? "/-/issues" : "/issues"}`;
   return isSafeExternalHTTPURL(issueListURL) ? issueListURL : undefined;
 }
@@ -67,8 +91,12 @@ export function buildCanonicalProviderItemURL(ref: ResolvableItemReference): str
   if (!host || !repoPath) return undefined;
   const provider = canonicalProvider(ref.provider);
   const number = encodeURIComponent(ref.number.toString());
+  const repoBase = normalizedRepoWebURL(provider, host, ref.webURL);
+  if (repoBase === null) return undefined;
   if (provider === "bitbucket" && host.toLowerCase() !== "bitbucket.org") {
-    return `https://${host}/projects/${encodeURIComponent(ref.owner)}/repos/${encodeURIComponent(ref.name)}/pull-requests/${number}`;
+    const base =
+      repoBase ?? `https://${host}/projects/${encodeURIComponent(ref.owner)}/repos/${encodeURIComponent(ref.name)}`;
+    return `${base}/pull-requests/${number}`;
   }
   let itemPath: string;
   if (provider === "gitlab") {
@@ -80,7 +108,7 @@ export function buildCanonicalProviderItemURL(ref: ResolvableItemReference): str
   } else {
     itemPath = `/pulls/${number}`;
   }
-  return `https://${host}/${repoPath}${itemPath}`;
+  return `${repoBase ?? `https://${host}/${repoPath}`}${itemPath}`;
 }
 
 // Only previews ask for these tabs. Recognizing them elsewhere would send a
@@ -149,13 +177,24 @@ export function parseProviderItemURL(
     numberText = segments[5]!;
   } else if (provider === "gitlab") {
     const marker = segments.lastIndexOf("-");
-    if (marker < 1 || segments.length !== marker + 3) return null;
-    const kind = segments[marker + 1];
-    if (kind === "merge_requests") itemType = "pr";
-    else if (kind === "issues") itemType = "issue";
-    else return null;
-    repoSegments = segments.slice(0, marker);
-    numberText = segments[marker + 2]!;
+    if (marker >= 1) {
+      if (segments.length !== marker + 3) return null;
+      const kind = segments[marker + 1];
+      if (kind === "merge_requests") itemType = "pr";
+      else if (kind === "issues" || kind === "work_items") itemType = "issue";
+      else return null;
+      repoSegments = segments.slice(0, marker);
+      numberText = segments[marker + 2]!;
+    } else {
+      // Legacy GitLab URLs omit the `/-/` separator.
+      if (segments.length < 4) return null;
+      const kind = segments[segments.length - 2];
+      if (kind === "merge_requests") itemType = "pr";
+      else if (kind === "issues") itemType = "issue";
+      else return null;
+      repoSegments = segments.slice(0, -2);
+      numberText = segments[segments.length - 1]!;
+    }
   } else {
     const kind = segments[2];
     // Bitbucket Cloud puts the title after the number, as in 12/fix-login. A
@@ -177,6 +216,18 @@ export function parseProviderItemURL(
   if (!/^\d+$/.test(numberText) || repoSegments.length < 2) return null;
   const name = repoSegments[repoSegments.length - 1]!;
   const owner = repoSegments.slice(0, -1).join("/");
+  let commentAnchor: string | undefined;
+  if (provider === "github" && url.hash.length > 1) {
+    let rawAnchor = url.hash.slice(1);
+    try {
+      rawAnchor = decodeURIComponent(rawAnchor);
+    } catch {
+      // Leave malformed percent-encoding as-is so validation rejects it.
+    }
+    if (GITHUB_COMMENT_ANCHOR_RE.test(rawAnchor)) {
+      commentAnchor = rawAnchor;
+    }
+  }
   return {
     provider: repo.provider,
     platformHost: repo.platformHost,
@@ -186,6 +237,7 @@ export function parseProviderItemURL(
     number: parseInt(numberText, 10),
     itemType,
     externalUrl: url.toString(),
+    ...(commentAnchor ? { commentAnchor } : {}),
   };
 }
 
@@ -234,6 +286,9 @@ export function itemReferenceDataAttributes(ref: ResolvableItemReference): ItemR
     ...(externalUrl && {
       "data-external-url": externalUrl,
     }),
+    ...(ref.commentAnchor && {
+      "data-comment-anchor": ref.commentAnchor,
+    }),
   };
 }
 
@@ -261,6 +316,7 @@ export function itemReferenceAnchorAttributes(ref: ResolvableItemReference, clas
     ["data-number", link.dataAttributes["data-number"]],
     ["data-item-type", link.dataAttributes["data-item-type"]],
     ["data-external-url", link.dataAttributes["data-external-url"]],
+    ["data-comment-anchor", link.dataAttributes["data-comment-anchor"]],
   ];
   return attrs
     .filter(([, value]) => value !== undefined)

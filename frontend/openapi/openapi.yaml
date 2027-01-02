@@ -8814,6 +8814,8 @@ components:
           type: string
         repoPrivate:
           type: boolean
+        repoWebURL:
+          type: string
         repository:
           $ref: "#/components/schemas/RepositoryIdentity"
         sessionBackend:
@@ -9785,6 +9787,8 @@ components:
           type: string
         repo_path:
           type: string
+        web_url:
+          type: string
       required:
         - provider
         - platform_host
@@ -10461,9 +10465,18 @@ components:
         item_type:
           description: "'pr' or 'issue'"
           type: string
+        name:
+          description: Canonical repository name for the tracked repository.
+          type: string
         number:
           format: int64
           type: integer
+        owner:
+          description: Canonical repository owner for the tracked repository.
+          type: string
+        repo_path:
+          description: Canonical repository path for the tracked repository.
+          type: string
         repo_tracked:
           type: boolean
       required:
@@ -14213,6 +14226,8 @@ components:
         provider:
           type: string
         repo_path:
+          type: string
+        web_url:
           type: string
       required:
         - provider

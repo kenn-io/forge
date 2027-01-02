@@ -15,7 +15,7 @@ export type NumberedItemRef = NumberedRouteItemRef;
 export type HostedItemRef = IssueRouteRef;
 export type RoutableItemRef = RoutedItemRef;
 
-export type Route = RoutePage & { commentAnchor?: string };
+export type Route = RoutePage & { commentAnchor?: string | undefined };
 
 type RoutePage =
   | { page: "activity" }
@@ -201,6 +201,9 @@ function parseRoute(fullPath: string): Route {
       return { ...parsed, commentAnchor: anchor };
     }
     if (parsed.page === "focus" && (parsed.itemType === "pr" || parsed.itemType === "issue")) {
+      return { ...parsed, commentAnchor: anchor };
+    }
+    if (parsed.page === "item-lookup") {
       return { ...parsed, commentAnchor: anchor };
     }
   }
@@ -803,8 +806,8 @@ export function getCommentNavigation(item: {
     !selected ||
     kind !== item.itemType ||
     canonicalProvider(selected.provider) !== "github" ||
-    selected.platformHost !== (item.platformHost ?? "github.com") ||
-    selected.repoPath !== item.repoPath ||
+    (selected.platformHost ?? "github.com").toLowerCase() !== (item.platformHost ?? "github.com").toLowerCase() ||
+    selected.repoPath.toLowerCase() !== (item.repoPath ?? "").toLowerCase() ||
     selected.number !== item.number ||
     ("tab" in current && current.tab === "files")
   )

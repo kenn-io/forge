@@ -44,6 +44,8 @@
     repositoryKey?: RepositoryKey | undefined;
     platformHost?: string | undefined;
     itemURL?: string | undefined;
+    webURL?: string | undefined;
+    defaultBranch?: string | undefined;
     repoPath: string;
     reviewMode?: "enabled" | "disabled";
     diffHeadSHA?: string | undefined;
@@ -76,6 +78,8 @@
     repositoryKey,
     platformHost,
     itemURL,
+    webURL,
+    defaultBranch,
     repoPath,
     reviewMode = "enabled",
     diffHeadSHA = undefined,
@@ -805,6 +809,8 @@
                 {platformHost}
                 {repositoryKey}
                 {itemURL}
+                {webURL}
+                {defaultBranch}
                 {owner}
                 {name}
                 {repoPath}

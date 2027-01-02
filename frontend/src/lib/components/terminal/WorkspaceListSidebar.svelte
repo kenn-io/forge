@@ -1044,6 +1044,7 @@
         owner: ws.repo_owner,
         name: ws.repo_name,
         repoPath: ws.repo?.repo_path ?? (ws.repo_owner ? `${ws.repo_owner}/${ws.repo_name}` : ws.repo_name),
+        webURL: ws.repo?.web_url,
         number: itemNumber,
         itemType: ws.item_type === "issue" ? "issue" : "pr",
       }) ?? null

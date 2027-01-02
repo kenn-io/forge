@@ -221,4 +221,68 @@ describe("reviewThreadContext", () => {
       "new 51",
     ]);
   });
+
+  it("expands target lines for GitLab suggestion range offsets and marks incomplete ranges outdated", () => {
+    const diff: DiffResult = {
+      stale: false,
+      whitespace_only_count: 0,
+      diff_head_sha: "head-sha",
+      files: [
+        {
+          path: "src/app.ts",
+          old_path: "src/app.ts",
+          status: "modified",
+          is_binary: false,
+          is_generated: false,
+          is_whitespace_only: false,
+          additions: 1,
+          deletions: 0,
+          patch: "",
+          hunks: [
+            {
+              old_start: 7,
+              old_count: 7,
+              new_start: 7,
+              new_count: 7,
+              lines: [
+                { type: "context", content: "line 7", old_num: 7, new_num: 7 },
+                { type: "context", content: "line 8", old_num: 8, new_num: 8 },
+                { type: "context", content: "line 9", old_num: 9, new_num: 9 },
+                { type: "add", content: "line 10", new_num: 10 },
+                { type: "context", content: "line 11", old_num: 10, new_num: 11 },
+                { type: "context", content: "line 12", old_num: 11, new_num: 12 },
+                { type: "context", content: "line 13", old_num: 12, new_num: 13 },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const thread = makeThread({
+      path: "src/app.ts",
+      side: "right",
+      line: 10,
+      new_line: 10,
+      diff_head_sha: "head-sha",
+    });
+
+    const expanded = reviewThreadContext(diff, thread, { linesAbove: 2, linesBelow: 2 });
+    expect(expanded.outdated).toBe(false);
+    expect(expanded.lineLabel).toBe("src/app.ts:8-12");
+    expect(expanded.lines.filter((line) => line.target).map((line) => line.content)).toEqual([
+      "line 8",
+      "line 9",
+      "line 10",
+      "line 11",
+      "line 12",
+    ]);
+
+    const outOfHunk = reviewThreadContext(diff, thread, { linesAbove: 5, linesBelow: 0 });
+    expect(outOfHunk.outdated).toBe(true);
+    expect(outOfHunk.lines).toEqual([]);
+
+    const belowLineOne = reviewThreadContext(diff, thread, { linesAbove: 10, linesBelow: 0 });
+    expect(belowLineOne.outdated).toBe(true);
+    expect(belowLineOne.lines).toEqual([]);
+  });
 });

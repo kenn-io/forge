@@ -211,4 +211,68 @@ describe("item reference hrefs", () => {
     expect(buildItemReferenceLink(ref).href).toBe("/forge/pulls/github/acme/widgets/5");
     expect(itemReferenceAnchorAttributes(ref)).toContain('href="/forge/pulls/github/acme/widgets/5"');
   });
+
+  it("preserves GitHub comment and review anchors in parsed references and built hrefs", async () => {
+    const { buildItemReferenceLink, itemReferenceAnchorAttributes, parseProviderItemURL } = await importAtBasePath("");
+
+    for (const anchor of ["issuecomment-123", "discussion_r456", "pullrequestreview-789"]) {
+      const url = `https://github.com/acme/widgets/pull/5#${anchor}`;
+      const parsed = parseProviderItemURL(url, { provider: "github" });
+      expect(parsed).toMatchObject({ number: 5, itemType: "pr", commentAnchor: anchor, externalUrl: url });
+      expect(buildItemReferenceLink(parsed!).href).toBe(`/pulls/github/acme/widgets/5#${anchor}`);
+      expect(itemReferenceAnchorAttributes(parsed!)).toContain(`data-comment-anchor="${anchor}"`);
+    }
+
+    const nonComment = parseProviderItemURL("https://github.com/acme/widgets/pull/5#top", { provider: "github" });
+    expect(nonComment?.commentAnchor).toBeUndefined();
+    expect(buildItemReferenceLink(nonComment!).href).toBe("/pulls/github/acme/widgets/5");
+  });
+});
+
+describe("GitLab work item and legacy item URLs", () => {
+  it.each([
+    ["https://gitlab.com/group/project/-/work_items/42", "group", "project", "issue", 42],
+    ["https://gitlab.com/group/sub/project/-/work_items/7", "group/sub", "project", "issue", 7],
+    ["https://gitlab.com/group/project/issues/42", "group", "project", "issue", 42],
+    ["https://gitlab.com/group/sub/project/merge_requests/9", "group/sub", "project", "pr", 9],
+  ] as const)("recognizes %s", (url, owner, name, itemType, number) => {
+    expect(parseProviderItemURL(url, { provider: "gitlab" })).toEqual({
+      provider: "gitlab",
+      platformHost: undefined,
+      owner,
+      name,
+      repoPath: `${owner}/${name}`,
+      number,
+      itemType,
+      externalUrl: url,
+    });
+  });
+
+  it("uses stored repository webURL for plain-HTTP Gitea and Bitbucket Data Center canonical URLs", () => {
+    expect(
+      buildCanonicalProviderItemURL({
+        provider: "gitea",
+        platformHost: "gitea.example.test:3000",
+        owner: "acme",
+        name: "widgets",
+        repoPath: "acme/widgets",
+        webURL: "http://gitea.example.test:3000/acme/widgets",
+        number: 12,
+        itemType: "pr",
+      }),
+    ).toBe("http://gitea.example.test:3000/acme/widgets/pulls/12");
+
+    expect(
+      buildCanonicalProviderItemURL({
+        provider: "bitbucket",
+        platformHost: "bitbucket.example.com",
+        owner: "ACME",
+        name: "widgets",
+        repoPath: "ACME/widgets",
+        webURL: "http://bitbucket.example.com/projects/ACME/repos/widgets/browse",
+        number: 3,
+        itemType: "pr",
+      }),
+    ).toBe("http://bitbucket.example.com/projects/ACME/repos/widgets/pull-requests/3");
+  });
 });

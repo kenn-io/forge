@@ -74,6 +74,7 @@ func rawWorkspaceFromSummary(
 			Owner: summary.RepoOwner, Name: summary.RepoName,
 		},
 		RepoPrivate: summary.RepoPrivate,
+		RepoWebURL:  response.Repo.WebURL,
 		ItemType:    summary.ItemType, ItemNumber: summary.ItemNumber,
 		SourceItemVisible: summary.SourceItemVisible,
 		ItemKey:           summary.ItemKey, GitHeadRef: summary.GitHeadRef,

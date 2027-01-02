@@ -74,6 +74,7 @@ export function resolveAnchorItemReference(
       number: parseInt(numberStr, 10),
       itemType: itemType === "pr" || itemType === "issue" ? itemType : undefined,
       externalUrl: anchor.dataset.externalUrl,
+      ...(anchor.dataset.commentAnchor ? { commentAnchor: anchor.dataset.commentAnchor } : {}),
     };
   }
   return parseKnownProviderItemURL(anchor.href, providerContexts, options);
@@ -140,16 +141,22 @@ export const resolveItemReferenceEffect = Effect.fn("resolveItemReference")(
         };
       }
 
+      const canonicalOwner = result.data.owner || owner;
+      const canonicalName = result.data.name || name;
+      const canonicalRepoPath =
+        result.data.repo_path ||
+        (result.data.owner && result.data.name ? `${result.data.owner}/${result.data.name}` : repoPath);
       return {
         kind: "item",
         item: {
           itemType: result.data.item_type === "pr" ? "pr" : "issue",
           provider,
           platformHost,
-          owner,
-          name,
-          repoPath,
+          owner: canonicalOwner,
+          name: canonicalName,
+          repoPath: canonicalRepoPath,
           number,
+          ...(ref.commentAnchor ? { commentAnchor: ref.commentAnchor } : {}),
         },
       };
     });

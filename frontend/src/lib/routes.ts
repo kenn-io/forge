@@ -18,6 +18,7 @@ export type ProviderRouteRef = {
 
 export type NumberedRouteItemRef = RepositoryRouteRef & {
   number: number;
+  commentAnchor?: string | undefined;
 };
 
 export type PullRequestRouteRef = NumberedRouteItemRef;
@@ -43,7 +44,7 @@ export type RepoBrowserRouteRef = RepositoryRouteRef & {
 };
 
 export function buildPullRequestRoute(ref: PullRequestRouteRef): string {
-  return buildProviderPullRequestRoute(providerRouteRef(ref));
+  return withCommentAnchor(buildProviderPullRequestRoute(providerRouteRef(ref)), ref.commentAnchor);
 }
 
 export function buildPullRequestFilesRoute(ref: PullRequestRouteRef): string {
@@ -59,13 +60,13 @@ export function buildProviderPullRequestFilesRoute(ref: ProviderRouteRef & { num
 }
 
 export function buildIssueRoute(ref: IssueRouteRef): string {
-  return buildProviderIssueRoute(providerRouteRef(ref));
+  return withCommentAnchor(buildProviderIssueRoute(providerRouteRef(ref)), ref.commentAnchor);
 }
 
 // Some providers write "#42" for both pull requests and issues. This address is
 // the issue's, marked so that the app looks the number up before it opens one.
 export function buildUntypedItemRoute(ref: NumberedRouteItemRef): string {
-  return `${buildIssueRoute(ref)}?type=unknown`;
+  return withCommentAnchor(`${buildProviderIssueRoute(providerRouteRef(ref))}?type=unknown`, ref.commentAnchor);
 }
 
 export function buildProviderIssueRoute(ref: ProviderRouteRef & { number: number }): string {
@@ -73,7 +74,10 @@ export function buildProviderIssueRoute(ref: ProviderRouteRef & { number: number
 }
 
 export function buildFocusPullRequestRoute(ref: PullRequestRouteRef): string {
-  return withRepositoryKey(`/focus${buildProviderPullRequestRoute(providerRouteRef(ref))}`, ref.repositoryKey);
+  return withCommentAnchor(
+    withRepositoryKey(`/focus${buildProviderPullRequestRoute(providerRouteRef(ref))}`, ref.repositoryKey),
+    ref.commentAnchor,
+  );
 }
 
 export function buildFocusPullRequestFilesRoute(ref: PullRequestRouteRef): string {
@@ -81,7 +85,14 @@ export function buildFocusPullRequestFilesRoute(ref: PullRequestRouteRef): strin
 }
 
 export function buildFocusIssueRoute(ref: IssueRouteRef): string {
-  return withRepositoryKey(`/focus${buildProviderIssueRoute(providerRouteRef(ref))}`, ref.repositoryKey);
+  return withCommentAnchor(
+    withRepositoryKey(`/focus${buildProviderIssueRoute(providerRouteRef(ref))}`, ref.repositoryKey),
+    ref.commentAnchor,
+  );
+}
+
+function withCommentAnchor(route: string, commentAnchor: string | undefined): string {
+  return commentAnchor ? `${route}#${encodeURIComponent(commentAnchor)}` : route;
 }
 
 // Owner/name is a mutable route that another repository can take over. A

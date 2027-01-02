@@ -1028,3 +1028,134 @@ describe("markdown video", () => {
     expect(html).not.toContain("data-kenn-forge-media");
   });
 });
+
+describe("GitLab Markdown syntax, entities, and plain-HTTP references", () => {
+  const gitlabRepo: RepoContext = {
+    provider: "gitlab",
+    platformHost: "gitlab.com",
+    owner: "group",
+    name: "project",
+    repoPath: "group/project",
+    defaultBranch: "main",
+  };
+  const githubRepo: RepoContext = {
+    provider: "github",
+    platformHost: "github.com",
+    owner: "acme",
+    name: "widgets",
+    repoPath: "acme/widgets",
+  };
+
+  function renderDOM(raw: string, repo: RepoContext): HTMLDivElement {
+    const container = document.createElement("div");
+    container.innerHTML = renderMarkdownSync(raw, repo);
+    return container;
+  }
+
+  it("does not turn word-prefixed !N in GitLab comments into current-project MR links", () => {
+    const dom = renderDOM("See backend!9 and Done!15 left, plus group/backend!9 and !4 and (!7).", gitlabRepo);
+    const links = [...dom.querySelectorAll("a.item-ref")];
+
+    expect(links.map((a) => a.textContent)).toEqual(["group/backend!9", "!4", "!7"]);
+    expect(links[0]?.getAttribute("data-repo-path")).toBe("group/backend");
+    expect(links[0]?.getAttribute("data-item-type")).toBe("pr");
+    expect(links[0]?.getAttribute("data-number")).toBe("9");
+    expect(links[1]?.getAttribute("data-repo-path")).toBe("group/project");
+    expect(links[1]?.getAttribute("data-number")).toBe("4");
+    expect(dom.textContent).toContain("See backend!9 and Done!15 left");
+  });
+
+  it("decodes numeric HTML character entities without tearing them into item links", () => {
+    const gh = renderDOM("It&#39;s caf&#233;, don&#8217;t link &#35;17, do link #17.", githubRepo);
+    expect([...gh.querySelectorAll("a.item-ref")].map((a) => a.textContent)).toEqual(["#17"]);
+    expect(gh.textContent).toContain("It's café, don’t link #17, do link #17.");
+
+    const gl = renderDOM("Escaped &#33;12 and &#35;8 stay text while !12 links.", gitlabRepo);
+    expect([...gl.querySelectorAll("a.item-ref")].map((a) => a.textContent)).toEqual(["!12"]);
+    expect(gl.textContent).toContain("Escaped !12 and #8 stay text while !12 links.");
+  });
+
+  it("turns GitLab named short links (#N and !N) into item references while leaving heading anchors alone", () => {
+    const gl = renderDOM("[Dependency Dashboard](#2076), [the other one](!12), and [Setup](#setup).", gitlabRepo);
+    const itemLinks = [...gl.querySelectorAll("a.item-ref")];
+    expect(
+      itemLinks.map((a) => [a.textContent, a.getAttribute("data-item-type"), a.getAttribute("data-number")]),
+    ).toEqual([
+      ["Dependency Dashboard", "issue", "2076"],
+      ["the other one", "pr", "12"],
+    ]);
+    const setupLink = [...gl.querySelectorAll("a")].find((a) => a.textContent === "Setup");
+    expect(setupLink?.classList.contains("item-ref")).toBe(false);
+    expect(setupLink?.getAttribute("href")).toBe("#setup");
+
+    const gh = renderDOM("[Section](#2076)", githubRepo);
+    expect(gh.querySelectorAll("a.item-ref")).toHaveLength(0);
+  });
+
+  it("rewrites GitLab relative repository file links to the default branch", () => {
+    const dom = renderDOM(
+      "[globals](doc/globals.md), [section](./doc/globals.md#overview), [docs](doc/), [up](../other/file.md), [head](#setup)",
+      gitlabRepo,
+    );
+    const hrefFor = (label: string) => [...dom.querySelectorAll("a")].find((a) => a.textContent === label);
+
+    expect(hrefFor("globals")?.getAttribute("href")).toBe(
+      "https://gitlab.com/group/project/-/blob/main/doc/globals.md",
+    );
+    expect(hrefFor("globals")?.getAttribute("target")).toBe("_blank");
+    expect(hrefFor("section")?.getAttribute("href")).toBe(
+      "https://gitlab.com/group/project/-/blob/main/doc/globals.md#overview",
+    );
+    expect(hrefFor("docs")?.getAttribute("href")).toBe("https://gitlab.com/group/project/-/tree/main/doc");
+    expect(hrefFor("up")?.getAttribute("href")).toBe("../other/file.md");
+    expect(hrefFor("head")?.getAttribute("href")).toBe("#setup");
+
+    const fallbackBranch = renderDOM("[globals](doc/globals.md)", { ...gitlabRepo, defaultBranch: undefined });
+    expect(fallbackBranch.querySelector("a")?.getAttribute("href")).toBe(
+      "https://gitlab.com/group/project/-/blob/HEAD/doc/globals.md",
+    );
+  });
+
+  it("applies GitLab image and video dimension attributes and strips the attribute block", () => {
+    const dom = renderDOM(
+      [
+        "![shot](https://cdn.example.com/a.png){width=900 height=583}",
+        "![half](https://cdn.example.com/b.png){width=50%}",
+        "![px](https://cdn.example.com/c.png){width=100px}",
+        "![clip](/uploads/abc/demo.mp4){width=900 height=583}",
+        "![plain](https://cdn.example.com/d.png){not an attribute}",
+      ].join("\n\n"),
+      gitlabRepo,
+    );
+
+    const imgs = [...dom.querySelectorAll("img")];
+    expect(imgs[0]?.getAttribute("width")).toBe("900");
+    expect(imgs[0]?.getAttribute("height")).toBe("583");
+    expect(imgs[1]?.getAttribute("width")).toBe("50%");
+    expect(imgs[2]?.getAttribute("width")).toBe("100");
+    expect(dom.textContent).not.toContain("{width=900 height=583}");
+    expect(dom.textContent).not.toContain("{width=50%}");
+    expect(dom.textContent).not.toContain("{width=100px}");
+    expect(dom.textContent).toContain("{not an attribute}");
+
+    const video = dom.querySelector("video.markdown-video");
+    expect(video?.getAttribute("width")).toBe("900");
+    expect(video?.getAttribute("height")).toBe("583");
+  });
+
+  it("preserves plain HTTP scheme for same-repo and cross-repo Gitea text references", () => {
+    const giteaRepo: RepoContext = {
+      provider: "gitea",
+      platformHost: "gitea.example.test:3000",
+      owner: "acme",
+      name: "widgets",
+      repoPath: "acme/widgets",
+      webURL: "http://gitea.example.test:3000/acme/widgets",
+    };
+    const dom = renderDOM("Track #12 and other/service#34.", giteaRepo);
+    const links = [...dom.querySelectorAll("a.item-ref")];
+
+    expect(links[0]?.getAttribute("data-external-url")).toBe("http://gitea.example.test:3000/acme/widgets/issues/12");
+    expect(links[1]?.getAttribute("data-external-url")).toBe("http://gitea.example.test:3000/other/service/issues/34");
+  });
+});

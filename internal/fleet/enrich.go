@@ -200,6 +200,9 @@ func copyProviderWorkspaceFields(target *RawWorkspace, source RawWorkspace) {
 	if source.RepoPrivate != nil {
 		target.RepoPrivate = source.RepoPrivate
 	}
+	if source.RepoWebURL != "" {
+		target.RepoWebURL = source.RepoWebURL
+	}
 	target.ItemAuthor = source.ItemAuthor
 	target.ItemLastActivityAt = source.ItemLastActivityAt
 	target.MRTitle = source.MRTitle
@@ -453,6 +456,7 @@ func buildWorkspaceSummaries(
 				Key:      repository.Key,
 				RepoPath: db.RepoPath(repository.Owner, repository.Name),
 				Owner:    repository.Owner, Name: repository.Name,
+				WebURL:  workspace.RepoWebURL,
 				Private: workspace.RepoPrivate,
 			},
 			PlatformHost: repository.PlatformHost,

@@ -8,6 +8,7 @@ import type {
   RepoSummaryReleaseResponse,
 } from "../../api/types.js";
 import { canonicalProvider } from "../../api/provider-routes.js";
+import { isSafeExternalHTTPURL } from "../../utils/safe-external-url.js";
 
 export type RepoSummaryCard = Omit<RepoSummary, "active_authors" | "recent_issues" | "commit_timeline" | "releases"> & {
   active_authors: RepoSummaryAuthor[];
@@ -145,6 +146,28 @@ export function shouldShowPlatformHost(summary: {
   const defaultHost = summary.default_platform_host?.toLowerCase();
   if (!defaultHost) return true;
   return host !== defaultHost;
+}
+
+export function repoWebURL(
+  summary: Pick<RepoSummary, "platform_host" | "owner" | "name" | "web_url"> & {
+    repo: Pick<RepoSummary["repo"], "provider" | "platform_host" | "repo_path" | "web_url">;
+  },
+): string {
+  const stored = summary.web_url?.trim() || summary.repo.web_url?.trim();
+  if (stored && isSafeExternalHTTPURL(stored)) {
+    return stored;
+  }
+  const provider = canonicalProvider(summary.repo.provider.trim());
+  const host = summary.repo.platform_host || summary.platform_host;
+  if (provider === "bitbucket" && host.toLowerCase() !== "bitbucket.org") {
+    return `https://${host}/projects/${encodeURIComponent(summary.owner)}/repos/${encodeURIComponent(summary.name)}/browse`;
+  }
+  const repoPath = (summary.repo.repo_path || `${summary.owner}/${summary.name}`)
+    .split("/")
+    .filter(Boolean)
+    .map((part) => encodeURIComponent(part))
+    .join("/");
+  return `https://${host}/${repoPath}`;
 }
 
 export function localDateTimeLabel(dateStr: string): string {

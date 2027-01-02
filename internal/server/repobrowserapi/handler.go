@@ -80,6 +80,7 @@ type RepoBrowserHistoryResponse struct {
 	Ref     gitclone.RepoBrowserRef      `json:"ref"`
 	Path    string                       `json:"path"`
 	Commits []gitclone.RepoBrowserCommit `json:"commits"`
+	HasMore bool                         `json:"has_more"`
 }
 
 type RepoBrowserCommitResponse struct {
@@ -149,6 +150,32 @@ type repoBrowserHostPathInput struct {
 	RefName      string `query:"ref_name"`
 	RefSHA       string `query:"ref_sha"`
 	Path         string `query:"path"`
+}
+
+type repoBrowserHistoryInput struct {
+	Provider     string `path:"provider"`
+	PlatformHost string
+	Owner        string `path:"owner"`
+	Name         string `path:"name"`
+	RepoPath     string `query:"repo_path"`
+	RefType      string `query:"ref_type"`
+	RefName      string `query:"ref_name"`
+	RefSHA       string `query:"ref_sha"`
+	Path         string `query:"path"`
+	Offset       int    `query:"offset" minimum:"0"`
+}
+
+type repoBrowserHostHistoryInput struct {
+	Provider     string `path:"provider"`
+	PlatformHost string `path:"platform_host"`
+	Owner        string `path:"owner"`
+	Name         string `path:"name"`
+	RepoPath     string `query:"repo_path"`
+	RefType      string `query:"ref_type"`
+	RefName      string `query:"ref_name"`
+	RefSHA       string `query:"ref_sha"`
+	Path         string `query:"path"`
+	Offset       int    `query:"offset" minimum:"0"`
 }
 
 type repoBrowserLastChangedInput struct {
@@ -411,16 +438,16 @@ func (h *Handler) getRepoBrowserLastChangedFor(
 
 func (h *Handler) getRepoBrowserHistory(
 	ctx context.Context,
-	input *repoBrowserPathInput,
+	input *repoBrowserHistoryInput,
 ) (*httpapi.BodyOutput[RepoBrowserHistoryResponse], error) {
-	return h.getRepoBrowserHistoryFor(ctx, input.Provider, input.PlatformHost, input.Owner, input.Name, input.RepoPath, repoBrowserRef(input.RefType, input.RefName, input.RefSHA), input.Path)
+	return h.getRepoBrowserHistoryFor(ctx, input.Provider, input.PlatformHost, input.Owner, input.Name, input.RepoPath, repoBrowserRef(input.RefType, input.RefName, input.RefSHA), input.Path, input.Offset)
 }
 
 func (h *Handler) getRepoBrowserHistoryOnHost(
 	ctx context.Context,
-	input *repoBrowserHostPathInput,
+	input *repoBrowserHostHistoryInput,
 ) (*httpapi.BodyOutput[RepoBrowserHistoryResponse], error) {
-	return h.getRepoBrowserHistoryFor(ctx, input.Provider, input.PlatformHost, input.Owner, input.Name, input.RepoPath, repoBrowserRef(input.RefType, input.RefName, input.RefSHA), input.Path)
+	return h.getRepoBrowserHistoryFor(ctx, input.Provider, input.PlatformHost, input.Owner, input.Name, input.RepoPath, repoBrowserRef(input.RefType, input.RefName, input.RefSHA), input.Path, input.Offset)
 }
 
 func (h *Handler) getRepoBrowserHistoryFor(
@@ -428,6 +455,7 @@ func (h *Handler) getRepoBrowserHistoryFor(
 	provider, platformHost, owner, name, repoPath string,
 	ref gitclone.RepoBrowserRef,
 	path string,
+	offset int,
 ) (*httpapi.BodyOutput[RepoBrowserHistoryResponse], error) {
 	repo, repoRef, err := h.ensureRepoBrowserClone(ctx, provider, platformHost, owner, name, repoPath)
 	if err != nil {
@@ -437,7 +465,7 @@ func (h *Handler) getRepoBrowserHistoryFor(
 	if err != nil {
 		return nil, repoBrowserProblem(err)
 	}
-	commits, err := h.clones.RepoBrowserFileHistory(ctx, repoRef, repoBrowserPinnedRef(resolvedRef), path)
+	commits, hasMore, err := h.clones.RepoBrowserFileHistory(ctx, repoRef, repoBrowserPinnedRef(resolvedRef), path, offset)
 	if err != nil {
 		return nil, repoBrowserProblem(err)
 	}
@@ -446,6 +474,7 @@ func (h *Handler) getRepoBrowserHistoryFor(
 		Ref:     resolvedRef,
 		Path:    path,
 		Commits: commits,
+		HasMore: hasMore,
 	}}, nil
 }
 
@@ -670,6 +699,12 @@ func repoBrowserProblem(err error) error {
 	}
 	if errors.Is(err, gitclone.ErrTooLarge) || errors.Is(err, gitclone.ErrTooLargeAsset) {
 		return httpapi.NewProblem(http.StatusRequestEntityTooLarge, httpapi.CodeBadRequest, err.Error(), map[string]any{"reason": "too_large"})
+	}
+	if errors.Is(err, gitclone.ErrInvalidHistoryOffset) {
+		return httpapi.BadRequest(httpapi.CodeBadRequest, err.Error(), map[string]any{"reason": "invalid_history_offset"})
+	}
+	if errors.Is(err, gitclone.ErrGitLFSAsset) {
+		return httpapi.NewProblem(http.StatusUnsupportedMediaType, httpapi.CodeBadRequest, err.Error(), map[string]any{"reason": "git_lfs"})
 	}
 	if errors.Is(err, gitclone.ErrUnsupportedAsset) {
 		return httpapi.NewProblem(http.StatusUnsupportedMediaType, httpapi.CodeBadRequest, err.Error(), map[string]any{"reason": "unsupported_asset"})

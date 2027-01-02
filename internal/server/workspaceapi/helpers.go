@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/forge/internal/db"
 	"go.kenn.io/forge/internal/fleet"
+	"go.kenn.io/forge/internal/gitclone"
 	"go.kenn.io/forge/internal/server/httpapi"
 	"go.kenn.io/forge/internal/workspace"
 	"go.kenn.io/forge/platform"
@@ -214,6 +215,9 @@ func formatUTCRFC3339(value time.Time) string {
 const maxFilePreviewBytes int64 = 4 * 1024 * 1024
 
 func previewMediaType(path string, data []byte) string {
+	if gitclone.IsGitLFSPointer(data) {
+		return "text/plain; charset=utf-8"
+	}
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".md", ".markdown", ".mdown", ".mkd":
 		return "text/markdown; charset=utf-8"

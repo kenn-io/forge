@@ -9,6 +9,7 @@ export interface RepoBrowserHistoryResponse {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
   commits: RepoBrowserCommit[];
+  has_more: boolean;
   path: string;
   ref: RepoBrowserRef;
   repo: RepoRefResponse;

@@ -733,3 +733,12 @@ func TestListPullsTitleContainsBeforeLimit(t *testing.T) {
 	require.Len(t, result.Body, 1)
 	require.Equal(t, 12, result.Body[0].Number)
 }
+
+func TestPreviewMediaTypeTreatsGitLFSPointerAsPlainText(t *testing.T) {
+	t.Parallel()
+	pointer := []byte("version https://git-lfs.github.com/spec/v1\n" +
+		"oid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\n" +
+		"size 4096\n")
+	assert.Equal(t, "text/plain; charset=utf-8", previewMediaType("images/screen.png", pointer))
+	assert.Equal(t, "image/png", previewMediaType("images/screen.png", []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}))
+}

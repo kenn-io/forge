@@ -4041,9 +4041,13 @@ components:
           type: string
         encoding:
           type: string
+        git_lfs:
+          type: boolean
         media_type:
           type: string
         path:
+          type: string
+        ref:
           type: string
         size:
           format: int64
@@ -9209,6 +9213,8 @@ components:
           type: string
         encoding:
           type: string
+        git_lfs:
+          type: boolean
         media_type:
           type: string
         path:
@@ -9313,6 +9319,8 @@ components:
           items:
             $ref: "#/components/schemas/RepoBrowserCommit"
           type: array
+        has_more:
+          type: boolean
         path:
           type: string
         ref:
@@ -9324,6 +9332,7 @@ components:
         - ref
         - path
         - commits
+        - has_more
       type: object
     RepoBrowserLastChangedResponse:
       additionalProperties: false
@@ -24320,6 +24329,13 @@ paths:
           name: path
           schema:
             type: string
+        - explode: false
+          in: query
+          name: offset
+          schema:
+            format: int64
+            minimum: 0
+            type: integer
       responses:
         "200":
           content:
@@ -30029,6 +30045,13 @@ paths:
           name: path
           schema:
             type: string
+        - explode: false
+          in: query
+          name: offset
+          schema:
+            format: int64
+            minimum: 0
+            type: integer
       responses:
         "200":
           content:

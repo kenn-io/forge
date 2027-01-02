@@ -6,6 +6,7 @@ export interface RepoBrowserBlob {
   binary: boolean;
   content: string;
   encoding: string;
+  git_lfs?: boolean;
   media_type: string;
   path: string;
   sha: string;

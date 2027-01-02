@@ -34,6 +34,7 @@
     // attempted, so the parent can treat the anchor as one-shot and not
     // re-apply it to a later document that has the same heading id.
     onAnchorConsumed?: () => void;
+    onImageError?: (img: HTMLImageElement) => void;
   }
 
   let {
@@ -44,6 +45,7 @@
     onSelectKataReference,
     scrollToAnchor = null,
     onAnchorConsumed,
+    onImageError,
   }: Props = $props();
 
   let container: HTMLDivElement | null = $state(null);
@@ -121,6 +123,25 @@
       ),
     );
     return execution.interrupt;
+  });
+
+  $effect(() => {
+    void html;
+    if (!container || !onImageError) return;
+    const target = container;
+    const notify = onImageError;
+    const handleError = (event: Event) => {
+      if (event.target instanceof HTMLImageElement) {
+        notify(event.target);
+      }
+    };
+    target.addEventListener("error", handleError, true);
+    for (const img of target.querySelectorAll("img")) {
+      if (img.complete && img.naturalWidth === 0) {
+        notify(img);
+      }
+    }
+    return () => target.removeEventListener("error", handleError, true);
   });
 
   function colorCode(rendered: string) {

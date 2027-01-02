@@ -1080,6 +1080,118 @@ describe("DiffFile", () => {
     expect(screen.getByText("Error non-markdown review note")).toBeTruthy();
   });
 
+  it("shows an unavailable notice with forge link when Markdown rich preview is stored in Git LFS", async () => {
+    const pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:abc\nsize 123\n";
+    renderDiffFile(makeFile({ path: "docs/spec.md", old_path: "docs/spec.md" }), {
+      richPreview: true,
+      diffHeadSHA: "pr-head-sha",
+      repository: {
+        provider: "github",
+        platformHost: "github.com",
+        itemURL: "https://github.com/acme/widgets/pull/42",
+      },
+      loadFileContextPreviews: (_owner, _name, _number, _source, callbacks) => {
+        callbacks?.onSuccess?.({
+          old: textPreview("docs/spec.md", "# Old heading\n"),
+          new: { ...textPreview("docs/spec.md", pointer), git_lfs: true, ref: "commit-sha-1" },
+        });
+        callbacks?.onSettled?.();
+      },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("Stored in Git LFS — preview unavailable locally.")).toBeTruthy();
+    });
+    expect(screen.queryByText(/git-lfs\.github\.com/)).toBeNull();
+    const link = screen.getByRole("link", { name: "Open on forge" });
+    expect(link.getAttribute("href")).toBe("https://github.com/acme/widgets/blob/commit-sha-1/docs/spec.md");
+  });
+
+  it("links deleted and commit-scoped Git LFS previews to the previewed revision and path", async () => {
+    const pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:def\nsize 456\n";
+    const deleted = renderDiffFile(
+      makeFile({ status: "deleted", path: "assets/old-banner.png", old_path: "assets/old-banner.png" }),
+      {
+        richPreview: true,
+        diffHeadSHA: "pr-head-sha",
+        repository: {
+          provider: "github",
+          platformHost: "github.com",
+          itemURL: "https://github.com/acme/widgets/pull/42",
+        },
+        loadFilePreview: (_owner, _name, _number, _path, _side, callbacks) => {
+          callbacks?.onSuccess?.({
+            ...textPreview("assets/old-banner.png", pointer),
+            git_lfs: true,
+            ref: "base-sha-99",
+          });
+          callbacks?.onSettled?.();
+        },
+      },
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Stored in Git LFS — preview unavailable locally.")).toBeTruthy();
+    });
+    expect(screen.getByRole("link", { name: "Open on forge" }).getAttribute("href")).toBe(
+      "https://github.com/acme/widgets/blob/base-sha-99/assets/old-banner.png",
+    );
+    deleted.unmount();
+
+    const scoped = renderDiffFile(
+      makeFile({ status: "modified", path: "assets/diagram.pdf", old_path: "assets/diagram.pdf" }),
+      {
+        richPreview: true,
+        diffHeadSHA: "pr-head-sha",
+        scope: { kind: "commit", sha: "selected-commit-sha" },
+        repository: {
+          provider: "github",
+          platformHost: "github.com",
+          itemURL: "https://github.com/acme/widgets/pull/42",
+        },
+        loadFilePreview: (_owner, _name, _number, _path, _side, callbacks) => {
+          callbacks?.onSuccess?.({
+            ...textPreview("assets/diagram.pdf", pointer),
+            git_lfs: true,
+            ref: "selected-commit-sha",
+          });
+          callbacks?.onSettled?.();
+        },
+      },
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole("link", { name: "Open on forge" }).getAttribute("href")).toBe(
+        "https://github.com/acme/widgets/blob/selected-commit-sha/assets/diagram.pdf",
+      );
+    });
+    scoped.unmount();
+
+    // Without a resolved preview ref, a deleted LFS file falls back to the PR link rather than PR HEAD.
+    renderDiffFile(makeFile({ status: "deleted", path: "assets/gone.png", old_path: "assets/gone.png" }), {
+      richPreview: true,
+      diffHeadSHA: "pr-head-sha",
+      repository: {
+        provider: "github",
+        platformHost: "github.com",
+        itemURL: "https://github.com/acme/widgets/pull/42",
+      },
+      loadFilePreview: (_owner, _name, _number, _path, _side, callbacks) => {
+        callbacks?.onSuccess?.({
+          ...textPreview("assets/gone.png", pointer),
+          git_lfs: true,
+        });
+        callbacks?.onSettled?.();
+      },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole("link", { name: "Open on forge" }).getAttribute("href")).toBe(
+        "https://github.com/acme/widgets/pull/42",
+      );
+    });
+  });
+
   it("hides content after clicking the header to collapse", async () => {
     renderDiffFile(makeFile());
 

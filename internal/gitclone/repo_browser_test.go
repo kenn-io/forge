@@ -126,7 +126,7 @@ func TestRepoBrowserListRefsCapsLargeRefSets(t *testing.T) {
 		refs[i] = RepoBrowserRef{Type: RepoBrowserRefBranch, Name: fmt.Sprintf("branch-%04d", i), SHA: fmt.Sprintf("%040d", i)}
 	}
 
-	capped, truncated := capRepoBrowserRefs(refs, limit)
+	capped, truncated := mergeRepoBrowserRefs(refs, nil, limit)
 
 	assert.True(truncated)
 	require.Len(capped, limit)
@@ -729,12 +729,14 @@ func TestEnsureRepoBrowserCloneUnshallowsShallowMainClone(t *testing.T) {
 	require.NoError(mgr.EnsureRepoBrowserClone(t.Context(), repo))
 	assert.NoFileExists(filepath.Join(clonePath, "shallow"))
 
-	history, err := mgr.RepoBrowserFileHistory(
+	history, hasMore, err := mgr.RepoBrowserFileHistory(
 		t.Context(), repo,
 		RepoBrowserRef{Type: RepoBrowserRefBranch, Name: "main"},
 		"README.md",
+		0,
 	)
 	require.NoError(err)
+	assert.False(hasMore)
 	assert.Len(history, 4)
 
 	callsAfterUnshallow := routes.calls.Load()
@@ -1429,13 +1431,15 @@ func TestRepoBrowserFileHistoryIsBoundedAtSelectedSHA(t *testing.T) {
 	commitTestRun(t, work, "git", "push", "origin", "main")
 	require.NoError(mgr.RefreshRepoBrowserClone(t.Context(), repo))
 
-	history, err := mgr.RepoBrowserFileHistory(
+	history, hasMore, err := mgr.RepoBrowserFileHistory(
 		t.Context(),
 		repo,
 		RepoBrowserRef{Type: RepoBrowserRefCommit, SHA: selectedSHA},
 		"README.md",
+		0,
 	)
 	require.NoError(err)
+	assert.False(hasMore)
 	require.NotEmpty(history)
 	assert.Equal(selectedSHA, history[0].SHA)
 	assert.Equal("readme two", history[0].Subject)
@@ -1455,7 +1459,7 @@ func TestRepoBrowserFileHistoryRequiresSelectedTreePath(t *testing.T) {
 	require.NoError(mgr.RefreshRepoBrowserClone(t.Context(), repo))
 	ref := RepoBrowserRef{Type: RepoBrowserRefCommit, SHA: gitSHA(t, work, "HEAD~1")}
 
-	_, err := mgr.RepoBrowserFileHistory(t.Context(), repo, ref, "later.md")
+	_, _, err := mgr.RepoBrowserFileHistory(t.Context(), repo, ref, "later.md", 0)
 	require.ErrorIs(err, ErrNotFound)
 }
 
@@ -1494,8 +1498,9 @@ func TestRepoBrowserHistoryIgnoresLogFollow(t *testing.T) {
 	commitTestRun(t, clonePath, "git", "config", "log.follow", "true")
 	ref := repoBrowserMainRef(t, mgr, repo)
 
-	history, err := mgr.RepoBrowserFileHistory(t.Context(), repo, ref, "manual.md")
+	history, hasMore, err := mgr.RepoBrowserFileHistory(t.Context(), repo, ref, "manual.md", 0)
 	require.NoError(err)
+	assert.False(hasMore)
 	var listed []string
 	for _, entry := range history {
 		listed = append(listed, entry.SHA)
@@ -1624,8 +1629,9 @@ func TestRepoBrowserHistoryTreatsPathspecMagicAsLiteral(t *testing.T) {
 	require.NoError(err)
 	assert.Equal(literalSHA, changed[magicPath].SHA)
 
-	history, err := mgr.RepoBrowserFileHistory(t.Context(), repo, ref, magicPath)
+	history, hasMore, err := mgr.RepoBrowserFileHistory(t.Context(), repo, ref, magicPath, 0)
 	require.NoError(err)
+	assert.False(hasMore)
 	require.NotEmpty(history)
 	assert.Equal(literalSHA, history[0].SHA)
 	for _, commit := range history {
@@ -1666,6 +1672,256 @@ func TestRepoBrowserMarkdownAssetRejectsUnsafeAndOversizedPaths(t *testing.T) {
 
 	_, err = mgr.ReadRepoBrowserAsset(t.Context(), repo, ref, "huge.png")
 	assert.True(errors.Is(err, ErrTooLarge) || errors.Is(err, ErrTooLargeAsset))
+}
+
+func TestListRepoBrowserRefsReservesTagSlotsWhenBranchesExceedLimit(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	mgr, repo, work := setupRepoBrowserTestRepo(t)
+	mainSHA := gitSHA(t, work, "main")
+
+	clonePath, err := mgr.repoBrowserClonePath(repo)
+	require.NoError(err)
+
+	const refLimit = 6
+	mgr.SetRepoBrowserRefLimitForTesting(refLimit)
+
+	var stdin strings.Builder
+	for i := range refLimit + 4 {
+		fmt.Fprintf(&stdin, "update refs/remotes/origin/branch-%02d\x00%s\x00\x00", i, mainSHA)
+	}
+	fmt.Fprintf(&stdin, "update %sv1.0.0\x00%s\x00\x00", repoBrowserTagRefPrefix, mainSHA)
+	fmt.Fprintf(&stdin, "update %sv2.0.0\x00%s\x00\x00", repoBrowserTagRefPrefix, mainSHA)
+	_, err = mgr.gitWithInput(t.Context(), clonePath, []byte(stdin.String()), "update-ref", "-z", "--stdin")
+	require.NoError(err)
+
+	refs, _, truncated, err := mgr.ListRepoBrowserRefs(t.Context(), repo, "main")
+	require.NoError(err)
+	assert.True(truncated)
+	assert.Len(refs, refLimit)
+	assert.Contains(refs, RepoBrowserRef{Type: RepoBrowserRefTag, Name: "v1.0.0", SHA: mainSHA})
+	assert.Contains(refs, RepoBrowserRef{Type: RepoBrowserRefTag, Name: "v2.0.0", SHA: mainSHA})
+
+	var branchCount, tagCount int
+	for _, ref := range refs {
+		switch ref.Type {
+		case RepoBrowserRefBranch:
+			branchCount++
+		case RepoBrowserRefTag:
+			tagCount++
+		case RepoBrowserRefCommit:
+			require.Failf("unexpected commit ref", "ref=%+v", ref)
+		}
+	}
+	assert.Equal(refLimit-2, branchCount)
+	assert.Equal(2, tagCount)
+	assert.Contains(refs, RepoBrowserRef{Type: RepoBrowserRefBranch, Name: "main", SHA: mainSHA})
+
+	// When both branches and tags exceed half the cap, each kind keeps half,
+	// and the resolved default branch remains selectable even when it sorts past the branch quota.
+	var moreTags strings.Builder
+	for i := range refLimit {
+		fmt.Fprintf(&moreTags, "update %sv3.%02d.0\x00%s\x00\x00", repoBrowserTagRefPrefix, i, mainSHA)
+	}
+	_, err = mgr.gitWithInput(t.Context(), clonePath, []byte(moreTags.String()), "update-ref", "-z", "--stdin")
+	require.NoError(err)
+
+	refs, defaultRef, truncated, err := mgr.ListRepoBrowserRefs(t.Context(), repo, "main")
+	require.NoError(err)
+	assert.True(truncated)
+	assert.Len(refs, refLimit)
+	assert.Equal(RepoBrowserRef{Type: RepoBrowserRefBranch, Name: "main", SHA: mainSHA}, defaultRef)
+	assert.Contains(refs, defaultRef)
+	branchCount, tagCount = 0, 0
+	for _, ref := range refs {
+		switch ref.Type {
+		case RepoBrowserRefBranch:
+			branchCount++
+		case RepoBrowserRefTag:
+			tagCount++
+		case RepoBrowserRefCommit:
+			require.Failf("unexpected commit ref", "ref=%+v", ref)
+		}
+	}
+	assert.Equal(refLimit/2, branchCount)
+	assert.Equal(refLimit/2, tagCount)
+}
+
+func TestHasRepoBrowserOriginRefsIgnoresOriginHeadWithoutExclude(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	mgr, repo, work := setupRepoBrowserTestRepo(t)
+	mainSHA := gitSHA(t, work, "main")
+	clonePath, err := mgr.repoBrowserClonePath(repo)
+	require.NoError(err)
+
+	// Remove all refs under refs/remotes/origin except a symbolic HEAD.
+	out, err := mgr.git(t.Context(), clonePath, "for-each-ref", "--format=%(refname)", "refs/remotes/origin")
+	require.NoError(err)
+	for ref := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+		if ref == "" || ref == "refs/remotes/origin/HEAD" {
+			continue
+		}
+		_, err = mgr.git(t.Context(), clonePath, "update-ref", "-d", ref)
+		require.NoError(err)
+	}
+	_, err = mgr.git(t.Context(), clonePath, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+	require.NoError(err)
+
+	hasOrigin, err := mgr.hasRepoBrowserOriginRefs(t.Context(), clonePath)
+	require.NoError(err)
+	assert.False(hasOrigin)
+
+	_, err = mgr.git(t.Context(), clonePath, "update-ref", "refs/remotes/origin/main", mainSHA)
+	require.NoError(err)
+
+	hasOrigin, err = mgr.hasRepoBrowserOriginRefs(t.Context(), clonePath)
+	require.NoError(err)
+	assert.True(hasOrigin)
+}
+
+func TestRepoBrowserLastChangedIgnoresUnkeptSideBranchEditAcrossMerge(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	mgr, repo, work := setupRepoBrowserTestRepo(t)
+	run := func(at string, args ...string) {
+		runner := gitsafe.Runner()
+		_, stderr, err := runner.
+			WithEnv(append(runner.Env, "GIT_COMMITTER_DATE="+at, "GIT_AUTHOR_DATE="+at)).
+			Run(t.Context(), work, nil, args...)
+		require.NoError(err, string(stderr))
+	}
+	write := func(name, body string) {
+		require.NoError(os.WriteFile(filepath.Join(work, name), []byte(body), 0o644))
+	}
+
+	write("VERSION", "1.0.0\n")
+	write("fix.go", "package main\n")
+	run("2026-01-01T00:00:00Z", "add", "--all")
+	run("2026-01-01T00:00:00Z", "commit", "-m", "init")
+
+	run("2026-01-02T00:00:00Z", "checkout", "-b", "v1")
+	write("VERSION", "1.0.1\n")
+	write("fix.go", "package main // fix\n")
+	run("2026-01-03T00:00:00Z", "commit", "--all", "-m", "Release 1.0.1")
+	releaseSHA := gitSHA(t, work, "HEAD")
+
+	run("2026-01-02T00:00:00Z", "checkout", "main")
+	write("VERSION", "2.0-dev\n")
+	run("2026-01-02T00:00:00Z", "commit", "--all", "-m", "Start 2.0")
+	start20SHA := gitSHA(t, work, "HEAD")
+
+	// Merge v1 into main, taking v1's fix.go while keeping main's VERSION.
+	runner := gitsafe.Runner()
+	_, _, _ = runner.Run(t.Context(), work, nil, "merge", "--no-ff", "--no-commit", "v1")
+	write("VERSION", "2.0-dev\n")
+	write("fix.go", "package main // fix\n")
+	run("2026-01-04T00:00:00Z", "add", "--all")
+	run("2026-01-04T00:00:00Z", "commit", "-m", "Merge v1")
+	commitTestRun(t, work, "git", "push", "origin", "main")
+	require.NoError(mgr.RefreshRepoBrowserClone(t.Context(), repo))
+
+	changed, err := mgr.RepoBrowserLastChanged(
+		t.Context(), repo, repoBrowserMainRef(t, mgr, repo), []string{"VERSION", "fix.go"},
+	)
+	require.NoError(err)
+	assert.Equal(start20SHA, changed["VERSION"].SHA)
+	assert.Equal(releaseSHA, changed["fix.go"].SHA)
+	assert.Equal(start20SHA, strings.TrimSpace(string(gitfixture.Run(t, work, "log", "-1", "--format=%H", "main", "--", "VERSION"))))
+	assert.Equal(releaseSHA, strings.TrimSpace(string(gitfixture.Run(t, work, "log", "-1", "--format=%H", "main", "--", "fix.go"))))
+}
+
+func TestRepoBrowserReadBlobDecodesNonUTF8TextFiles(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	mgr, repo, work := setupRepoBrowserTestRepo(t)
+
+	// "Grüße aus Köln\n" encoded in Latin-1 / Windows-1252.
+	latin1 := []byte{0x47, 0x72, 0xfc, 0xdf, 0x65, 0x20, 0x61, 0x75, 0x73, 0x20, 0x4b, 0xf6, 0x6c, 0x6e, 0x0a}
+	// UTF-16LE with BOM for "Hi\n".
+	utf16LE := []byte{0xff, 0xfe, 'H', 0x00, 'i', 0x00, '\n', 0x00}
+	require.NoError(os.WriteFile(filepath.Join(work, "latin1.txt"), latin1, 0o644))
+	require.NoError(os.WriteFile(filepath.Join(work, "utf16.txt"), utf16LE, 0o644))
+	require.NoError(os.WriteFile(filepath.Join(work, "binary.bin"), []byte{0x00, 0x01, 0x02, 0xff}, 0o644))
+	commitTestRun(t, work, "git", "add", ".")
+	commitTestRun(t, work, "git", "commit", "-m", "non-utf8 text files")
+	commitTestRun(t, work, "git", "push", "origin", "main")
+	require.NoError(mgr.RefreshRepoBrowserClone(t.Context(), repo))
+	ref := repoBrowserMainRef(t, mgr, repo)
+
+	latinBlob, err := mgr.ReadRepoBrowserBlob(t.Context(), repo, ref, "latin1.txt")
+	require.NoError(err)
+	assert.False(latinBlob.Binary)
+	assert.Equal("windows-1252", latinBlob.Encoding)
+	assert.Equal("Grüße aus Köln\n", latinBlob.Content)
+
+	utf16Blob, err := mgr.ReadRepoBrowserBlob(t.Context(), repo, ref, "utf16.txt")
+	require.NoError(err)
+	assert.False(utf16Blob.Binary)
+	assert.Equal("utf-16", utf16Blob.Encoding)
+	assert.Equal("Hi\n", utf16Blob.Content)
+
+	binBlob, err := mgr.ReadRepoBrowserBlob(t.Context(), repo, ref, "binary.bin")
+	require.NoError(err)
+	assert.True(binBlob.Binary)
+	assert.Empty(binBlob.Content)
+}
+
+func TestRepoBrowserDetectsGitLFSPointerInBlobAndAsset(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	mgr, repo, work := setupRepoBrowserTestRepo(t)
+
+	pointer := "version https://git-lfs.github.com/spec/v1\n" +
+		"oid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\n" +
+		"size 12345\n"
+	require.NoError(os.WriteFile(filepath.Join(work, "screen.png"), []byte(pointer), 0o644))
+	commitTestRun(t, work, "git", "add", ".")
+	commitTestRun(t, work, "git", "commit", "-m", "lfs pointer")
+	commitTestRun(t, work, "git", "push", "origin", "main")
+	require.NoError(mgr.RefreshRepoBrowserClone(t.Context(), repo))
+	ref := repoBrowserMainRef(t, mgr, repo)
+
+	blob, err := mgr.ReadRepoBrowserBlob(t.Context(), repo, ref, "screen.png")
+	require.NoError(err)
+	assert.True(blob.GitLFS)
+	assert.False(blob.Binary)
+	assert.Equal("text/plain; charset=utf-8", blob.MediaType)
+
+	_, err = mgr.ReadRepoBrowserAsset(t.Context(), repo, ref, "screen.png")
+	require.ErrorIs(err, ErrGitLFSAsset)
+}
+
+func TestRepoBrowserFileHistoryPaginatesAndReportsHasMore(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	mgr, repo, work := setupRepoBrowserTestRepo(t)
+
+	const totalCommits = RepoBrowserHistoryLimit + 5
+	gitfixture.AppendFileCommits(t, work, "main", "changelog.txt", totalCommits)
+	commitTestRun(t, work, "git", "push", "origin", "main")
+	require.NoError(mgr.RefreshRepoBrowserClone(t.Context(), repo))
+	ref := repoBrowserMainRef(t, mgr, repo)
+
+	firstPage, hasMore, err := mgr.RepoBrowserFileHistory(t.Context(), repo, ref, "changelog.txt", 0)
+	require.NoError(err)
+	assert.True(hasMore)
+	require.Len(firstPage, RepoBrowserHistoryLimit)
+
+	secondPage, hasMore, err := mgr.RepoBrowserFileHistory(t.Context(), repo, ref, "changelog.txt", RepoBrowserHistoryLimit)
+	require.NoError(err)
+	assert.False(hasMore)
+	require.Len(secondPage, 5)
+
+	seen := make(map[string]bool, totalCommits)
+	for _, commit := range append(firstPage, secondPage...) {
+		assert.False(seen[commit.SHA], "duplicate commit %s", commit.SHA)
+		seen[commit.SHA] = true
+	}
+	assert.Len(seen, totalCommits)
+
+	_, _, err = mgr.RepoBrowserFileHistory(t.Context(), repo, ref, "changelog.txt", -1)
+	require.ErrorIs(err, ErrInvalidHistoryOffset)
 }
 
 func setupRepoBrowserTestRepo(t *testing.T) (*Manager, RepoBrowserRepoRef, string) {

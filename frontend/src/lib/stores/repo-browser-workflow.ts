@@ -12,7 +12,12 @@ export interface RepoBrowserWorkflowService {
     request: Effect.Effect<void, E, GeneratedApi>,
   ) => Effect.Effect<void>;
   readonly path: <A, E>(owner: RepoBrowserOwner, request: Effect.Effect<A, E, GeneratedApi>) => Effect.Effect<A, E>;
+  readonly historyMore: <A, E>(
+    owner: RepoBrowserOwner,
+    request: Effect.Effect<A, E, GeneratedApi>,
+  ) => Effect.Effect<A, E>;
   readonly commit: <A, E>(owner: RepoBrowserOwner, request: Effect.Effect<A, E, GeneratedApi>) => Effect.Effect<A, E>;
+  readonly probe: <A, E>(request: Effect.Effect<A, E, GeneratedApi>) => Effect.Effect<A, E>;
   readonly startMetadata: <E>(
     owner: RepoBrowserOwner,
     request: Effect.Effect<void, E, GeneratedApi>,
@@ -31,6 +36,7 @@ export const RepoBrowserWorkflowLive = Layer.effect(RepoBrowserWorkflow)(
     const refsFibers = yield* FiberMap.make<RepoBrowserOwner, unknown, unknown>();
     const treeFibers = yield* FiberMap.make<RepoBrowserOwner, unknown, unknown>();
     const pathFibers = yield* FiberMap.make<RepoBrowserOwner, unknown, unknown>();
+    const historyMoreFibers = yield* FiberMap.make<RepoBrowserOwner, unknown, unknown>();
     const commitFibers = yield* FiberMap.make<RepoBrowserOwner, unknown, unknown>();
     const metadataFibers = yield* FiberMap.make<RepoBrowserOwner, void, unknown>();
 
@@ -48,15 +54,21 @@ export const RepoBrowserWorkflowLive = Layer.effect(RepoBrowserWorkflow)(
         [
           FiberMap.remove(treeFibers, owner),
           FiberMap.remove(pathFibers, owner),
+          FiberMap.remove(historyMoreFibers, owner),
           FiberMap.remove(commitFibers, owner),
           FiberMap.remove(metadataFibers, owner),
         ],
         { discard: true },
       );
     const clearPathWork = (owner: RepoBrowserOwner) =>
-      Effect.all([FiberMap.remove(pathFibers, owner), FiberMap.remove(commitFibers, owner)], {
-        discard: true,
-      });
+      Effect.all(
+        [
+          FiberMap.remove(pathFibers, owner),
+          FiberMap.remove(historyMoreFibers, owner),
+          FiberMap.remove(commitFibers, owner),
+        ],
+        { discard: true },
+      );
 
     return {
       repo: (owner, request) =>
@@ -76,8 +88,12 @@ export const RepoBrowserWorkflowLive = Layer.effect(RepoBrowserWorkflow)(
           Effect.asVoid,
         ),
       path: (owner, request) =>
-        FiberMap.remove(commitFibers, owner).pipe(Effect.andThen(run(pathFibers, owner, request))),
+        Effect.all([FiberMap.remove(historyMoreFibers, owner), FiberMap.remove(commitFibers, owner)], {
+          discard: true,
+        }).pipe(Effect.andThen(run(pathFibers, owner, request))),
+      historyMore: (owner, request) => run(historyMoreFibers, owner, request),
       commit: (owner, request) => run(commitFibers, owner, request),
+      probe: (request) => request.pipe(Effect.provideService(GeneratedApi, api)),
       startMetadata: (owner, request) =>
         FiberMap.run(metadataFibers, owner, request.pipe(Effect.provideService(GeneratedApi, api), Effect.ignore)).pipe(
           Effect.asVoid,
@@ -89,6 +105,7 @@ export const RepoBrowserWorkflowLive = Layer.effect(RepoBrowserWorkflow)(
             FiberMap.remove(refsFibers, owner),
             FiberMap.remove(treeFibers, owner),
             FiberMap.remove(pathFibers, owner),
+            FiberMap.remove(historyMoreFibers, owner),
             FiberMap.remove(commitFibers, owner),
             FiberMap.remove(metadataFibers, owner),
           ],

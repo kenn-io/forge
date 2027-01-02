@@ -8,4 +8,6 @@ export type GetRepoBrowserHistoryOnHostParams = {
   ref_name?: string;
   ref_sha?: string;
   path?: string;
+  /** @minimum 0 */
+  offset?: number;
 };

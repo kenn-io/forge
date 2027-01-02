@@ -43,8 +43,24 @@ type TestClientOptions = {
   sourceFile?: {
     path: string;
     content: string;
+    encoding?: string;
+    gitLFS?: boolean;
   };
   refs?: Array<{ type: "branch" | "tag"; name: string; sha: string; stale: boolean }>;
+  refsTruncated?: boolean;
+  treeTruncated?: boolean;
+  historyPages?: Array<{
+    commits: Array<{
+      sha: string;
+      subject: string;
+      body: string;
+      author_name: string;
+      author_email: string;
+      authored_at: string;
+    }>;
+    has_more: boolean;
+  }>;
+  lfsAssets?: string[];
 };
 
 function mockPointerCapture(element: HTMLElement): void {
@@ -1168,6 +1184,108 @@ describe("RepoBrowserFeature", () => {
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
     expect(await screen.findByText("# Commit snapshot")).toBeTruthy();
   });
+
+  it("shows tree and ref truncation notices, encoding badge, Git LFS notices, and paginated history", async () => {
+    const client = testClient({
+      treeTruncated: true,
+      refsTruncated: true,
+      sourceFile: {
+        path: "notes.txt",
+        content: "Grüße aus Köln\n",
+        encoding: "windows-1252",
+      },
+      historyPages: [
+        {
+          commits: [
+            {
+              sha: "c1",
+              subject: "newest commit",
+              body: "",
+              author_name: "Alice",
+              author_email: "alice@example.com",
+              authored_at: "2026-06-02T00:00:00Z",
+            },
+            {
+              sha: "c2",
+              subject: "older commit",
+              body: "",
+              author_name: "Alice",
+              author_email: "alice@example.com",
+              authored_at: "2026-06-01T00:00:00Z",
+            },
+          ],
+          has_more: true,
+        },
+        {
+          commits: [
+            {
+              sha: "c3",
+              subject: "initial commit",
+              body: "",
+              author_name: "Alice",
+              author_email: "alice@example.com",
+              authored_at: "2026-05-01T00:00:00Z",
+            },
+          ],
+          has_more: false,
+        },
+      ],
+    });
+    render(RepoBrowserFeature, {
+      props: {
+        client,
+        route: { ...route, path: "notes.txt", mode: "source" },
+        onRouteChange: vi.fn(),
+      },
+    });
+
+    expect(await screen.findByText(/Showing first 3 files — later folders are omitted\./)).toBeTruthy();
+    expect(await screen.findByText("windows-1252")).toBeTruthy();
+    const historyRail = screen.getByLabelText("File history");
+    expect(within(historyRail).getByText("2+")).toBeTruthy();
+
+    await fireEvent.click(within(historyRail).getByRole("button", { name: "Load more" }));
+    expect(await within(historyRail).findByText("initial commit")).toBeTruthy();
+    expect(within(historyRail).getByText("3")).toBeTruthy();
+    expect(within(historyRail).queryByRole("button", { name: "Load more" })).toBeNull();
+
+    await fireEvent.click(screen.getByRole("button", { name: /Select repository ref:/ }));
+    expect(await screen.findByText(/List truncated at 2 refs/)).toBeTruthy();
+  });
+
+  it("shows a Git LFS notice with a forge link for LFS files and broken README LFS images", async () => {
+    const client = testClient({
+      readme: "# Demo\n\n![App screenshot](images/screen.png)\n",
+      lfsAssets: ["images/screen.png"],
+      sourceFile: {
+        path: "images/screen.png",
+        content: "version https://git-lfs.github.com/spec/v1\noid sha256:0000\nsize 123\n",
+        gitLFS: true,
+      },
+    });
+    const { container } = render(RepoBrowserFeature, {
+      props: {
+        client,
+        route: { ...route, path: "README.md", mode: "preview" },
+        onRouteChange: vi.fn(),
+      },
+    });
+
+    const img = await waitFor(() => {
+      const found = container.querySelector<HTMLImageElement>(".doc-markdown img");
+      expect(found).toBeTruthy();
+      return found!;
+    });
+    await fireEvent.error(img);
+
+    expect(await screen.findByText(/App screenshot — stored in Git LFS/)).toBeTruthy();
+    const markdown = container.querySelector<HTMLElement>(".doc-markdown")!;
+    const inlineLink = within(markdown).getByRole("link", { name: "Open on forge" });
+    expect(inlineLink.getAttribute("href")).toBe("https://github.com/acme/widgets/blob/main/images/screen.png");
+
+    await fireEvent.click(screen.getByText("images/screen.png"));
+    expect(await screen.findByText(/Stored in Git LFS — file content is not in this clone\./)).toBeTruthy();
+  });
 });
 
 function scrolledHeadingIDs(scrollIntoView: ReturnType<typeof vi.fn>): string[] {
@@ -1199,6 +1317,7 @@ function testClient(clientOptions: TestClientOptions = {}): TestClient {
             repo,
             refs,
             default_ref: { type: "branch", name: "main", sha: "main-sha", stale: false },
+            truncated: Boolean(clientOptions.refsTruncated),
           },
           response: new Response(null, { status: 200 }),
         };
@@ -1213,7 +1332,7 @@ function testClient(clientOptions: TestClientOptions = {}): TestClient {
             web_url: "https://github.com/acme/widgets",
             ref: { type: "branch", name: "main", sha: "main-sha", stale: false },
             entries: treeEntries,
-            truncated: false,
+            truncated: Boolean(clientOptions.treeTruncated),
           },
           response: new Response(null, { status: 200 }),
         };
@@ -1345,10 +1464,48 @@ function testClient(clientOptions: TestClientOptions = {}): TestClient {
       }
       if (clientOptions.sourceFile && url === sourceEndpointURL("blob", "main-sha", clientOptions.sourceFile.path)) {
         const file = clientOptions.sourceFile;
-        return blobResponse(file.path, file.content);
+        const response = blobResponse(file.path, file.content);
+        if (file.encoding) response.data.blob.encoding = file.encoding;
+        if (file.gitLFS) response.data.blob.git_lfs = true;
+        return response;
       }
       if (clientOptions.sourceFile && url === sourceEndpointURL("history", "main-sha", clientOptions.sourceFile.path)) {
+        if (clientOptions.historyPages?.[0]) {
+          return {
+            data: {
+              repo,
+              ref: { type: "branch", name: "main", sha: "main-sha", stale: false },
+              path: clientOptions.sourceFile.path,
+              ...clientOptions.historyPages[0],
+            },
+            response: new Response(null, { status: 200 }),
+          };
+        }
         return historyResponse(clientOptions.sourceFile.path);
+      }
+      if (
+        clientOptions.sourceFile &&
+        clientOptions.historyPages?.[1] &&
+        url === `${sourceEndpointURL("history", "main-sha", clientOptions.sourceFile.path)}&offset=2`
+      ) {
+        return {
+          data: {
+            repo,
+            ref: { type: "branch", name: "main", sha: "main-sha", stale: false },
+            path: clientOptions.sourceFile.path,
+            ...clientOptions.historyPages[1],
+          },
+          response: new Response(null, { status: 200 }),
+        };
+      }
+      if (clientOptions.lfsAssets) {
+        for (const lfsPath of clientOptions.lfsAssets) {
+          if (url === sourceEndpointURL("blob", "main-sha", lfsPath)) {
+            const response = blobResponse(lfsPath, "version https://git-lfs.github.com/spec/v1\n");
+            response.data.blob.git_lfs = true;
+            return response;
+          }
+        }
       }
       return {
         error: { detail: `unexpected ${url}` },
@@ -1408,6 +1565,7 @@ function blobResponse(path: string, content: string) {
         content,
         binary: false,
         too_large: false,
+        git_lfs: false,
       },
     },
     response: new Response(null, { status: 200 }),

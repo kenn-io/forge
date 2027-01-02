@@ -7,7 +7,9 @@ export interface FilePreviewResponse {
   readonly $schema?: string;
   content: string;
   encoding: string;
+  git_lfs?: boolean;
   media_type: string;
   path: string;
+  ref?: string;
   size: number;
 }

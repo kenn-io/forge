@@ -1825,12 +1825,14 @@ func (s *Handler) getWorkspaceFilePreview(
 	if content == nil {
 		return nil, httpapi.Upstream("failed to read workspace file preview", "", "")
 	}
+	gitLFS := gitclone.IsGitLFSPointer(content.Data)
 	return &getWorkspaceFilePreviewOutput{Body: filePreviewResponse{
 		Path:      content.Path,
 		MediaType: previewMediaType(content.Path, content.Data),
 		Encoding:  "base64",
 		Content:   base64.StdEncoding.EncodeToString(content.Data),
 		Size:      content.Size,
+		GitLFS:    gitLFS,
 	}}, nil
 }
 

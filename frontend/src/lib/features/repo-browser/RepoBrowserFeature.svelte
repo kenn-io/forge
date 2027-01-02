@@ -104,10 +104,15 @@
   const selectedBlob = $derived(store.getBlob());
   const selectedCommitDetail = $derived(store.getSelectedCommit());
   const selectedFile = $derived(findSelectedFile(store.getFileEntries(), selectedPath));
+  const selectedFileSize = $derived(selectedFile?.size ?? selectedBlob?.size ?? null);
   const selectedIsMarkdown = $derived(isRepoBrowserMarkdownPath(selectedPath));
   const viewMode = $derived(store.getViewMode());
   const canPreview = $derived(
-    selectedIsMarkdown && selectedBlob !== null && !selectedBlob.binary && !selectedBlob.too_large,
+    selectedIsMarkdown &&
+      selectedBlob !== null &&
+      !selectedBlob.binary &&
+      !selectedBlob.too_large &&
+      !selectedBlob.git_lfs,
   );
   const shownFiles = $derived.by(() => {
     const query = foldText(pathFilter.trim());
@@ -439,6 +444,65 @@
     });
   }
 
+  function loadMoreHistory(): void {
+    runtime.runCommand(mounted.loadMoreHistory(), {
+      operation: "load more repository file history",
+      safeContext: {},
+      onFailure: () => {},
+    });
+  }
+
+  function handleMarkdownImageError(img: HTMLImageElement): void {
+    if (img.dataset.lfsChecked === "1") return;
+    img.dataset.lfsChecked = "1";
+    const assetPath = assetPathFromImageSrc(img.getAttribute("src"));
+    if (!assetPath) return;
+    const targetRef = selectedRef;
+    const targetWebURL = store.getWebURL();
+    runtime.runCommand(
+      mounted.isPathGitLFS(assetPath).pipe(
+        Effect.tap((isLFS) =>
+          Effect.sync(() => {
+            if (!isLFS || !img.isConnected) return;
+            img.hidden = true;
+            const notice = document.createElement("span");
+            notice.className = "repo-browser__lfs-inline";
+            const label = document.createElement("span");
+            const alt = img.alt.trim();
+            label.textContent = alt ? `${alt} — stored in Git LFS` : "Image stored in Git LFS";
+            notice.append(label);
+            const href = buildForgeHref(route, targetWebURL, targetRef, assetPath);
+            if (href) {
+              const link = document.createElement("a");
+              link.href = href;
+              link.target = "_blank";
+              link.rel = "noreferrer";
+              link.textContent = "Open on forge";
+              notice.append(" · ", link);
+            }
+            img.insertAdjacentElement("afterend", notice);
+          }),
+        ),
+      ),
+      {
+        operation: "check markdown image git lfs status",
+        safeContext: { path: assetPath },
+        onFailure: () => {},
+      },
+    );
+  }
+
+  function assetPathFromImageSrc(src: string | null): string | null {
+    if (!src) return null;
+    try {
+      const parsed = new URL(src, typeof window !== "undefined" ? window.location.origin : "http://localhost");
+      if (!parsed.pathname.endsWith("/browser/asset")) return null;
+      return parsed.searchParams.get("path");
+    } catch {
+      return null;
+    }
+  }
+
   function updateSplitMeasurements(): void {
     const nextContentWidth = contentEl?.clientWidth ?? 0;
     historyRailVisible =
@@ -701,6 +765,9 @@
     ariaLabel="Repository ref types"
     onchange={(id) => setRefPickerType(id === "tag" ? "tag" : "branch")}
   />
+  {#if store.isRefsTruncated()}
+    <div class="repo-browser__ref-more">List truncated at {store.getRefs().length.toLocaleString()} refs</div>
+  {/if}
   {#if refPickerTruncated}
     <div class="repo-browser__ref-more">Showing first {refPickerOptions.length} of {refPickerFilteredRefs.length}</div>
   {/if}
@@ -767,6 +834,11 @@
           </button>
         {/each}
       </div>
+      {#if store.isTreeTruncated()}
+        <div class="repo-browser__tree-notice" role="status">
+          Showing first {store.getTree().length.toLocaleString()} files — later folders are omitted.
+        </div>
+      {/if}
       <div class="repo-browser__tree">
         <PierreFileTree
           files={null}
@@ -803,8 +875,17 @@
           {/if}
         </div>
         <div class="repo-browser__filemeta">
-          {#if selectedFile}
-            <span>{formatRepoBrowserFileSize(selectedFile.size)}</span>
+          {#if selectedFileSize !== null}
+            <span>{formatRepoBrowserFileSize(selectedFileSize)}</span>
+          {/if}
+          {#if
+            selectedBlob &&
+            !selectedBlob.binary &&
+            !selectedBlob.git_lfs &&
+            selectedBlob.encoding &&
+            selectedBlob.encoding !== "utf-8"
+          }
+            <span class="repo-browser__encoding">{selectedBlob.encoding}</span>
           {/if}
           {#if selectedIsMarkdown}
             <div class="repo-browser__segmented" aria-label="View mode">
@@ -839,6 +920,13 @@
         <div class="repo-browser__state">Select a file</div>
       {:else if selectedBlob.too_large}
         <div class="repo-browser__state">File is too large to display</div>
+      {:else if selectedBlob.git_lfs}
+        <div class="repo-browser__state repo-browser__state--stack">
+          <span>Stored in Git LFS — file content is not in this clone.</span>
+          {#if forgeHref}
+            <a class="repo-browser__state-link" href={forgeHref} target="_blank" rel="noreferrer">Open on forge</a>
+          {/if}
+        </div>
       {:else if selectedBlob.binary}
         <div class="repo-browser__state">Binary file cannot be previewed</div>
       {:else if viewMode === "preview" && selectedIsMarkdown}
@@ -847,6 +935,7 @@
             source={selectedBlob.content}
             options={markdownOptions(selectedBlob.path)}
             onSelectDoc={(path, anchor) => openMarkdownDoc(path, anchor)}
+            onImageError={handleMarkdownImageError}
             scrollToAnchor={pendingMarkdownAnchor}
             onAnchorConsumed={() => (pendingMarkdownAnchor = null)}
           />
@@ -871,7 +960,7 @@
     <aside class="repo-browser__history" aria-label="File history" style:width={`${Math.round(historyWidth)}px`}>
       <header class="repo-browser__history-header">
         <span>History</span>
-        <span>{store.getFileHistory().length}</span>
+        <span>{store.getFileHistory().length}{store.hasMoreFileHistory() ? "+" : ""}</span>
       </header>
       <div class="repo-browser__history-list" {@attach overlayScrollbars({ axis: "both" })}>
         {#each store.getFileHistory() as commit (commit.sha)}
@@ -884,6 +973,19 @@
             <span>{commit.author_name} · {formatRepoBrowserCommitDate(commit.authored_at)}</span>
           </button>
         {/each}
+        {#if store.getFileHistoryError()}
+          <div class="repo-browser__history-error" role="alert">{store.getFileHistoryError()}</div>
+        {/if}
+        {#if store.hasMoreFileHistory()}
+          <button
+            type="button"
+            class="repo-browser__history-more"
+            disabled={store.isFileHistoryLoadingMore()}
+            onclick={loadMoreHistory}
+          >
+            {store.isFileHistoryLoadingMore() ? "Loading…" : "Load more"}
+          </button>
+        {/if}
       </div>
       {#if selectedCommitDetail}
         <section
@@ -1055,6 +1157,17 @@
       0 0 0 1px color-mix(in srgb, var(--accent-blue) 18%, transparent);
   }
 
+  .repo-browser__tree-notice {
+    margin: 0 10px 8px;
+    padding: 6px 8px;
+    border: thin solid var(--border-default);
+    border-radius: var(--radius-sm);
+    color: var(--text-secondary);
+    background: var(--bg-inset);
+    font-size: var(--font-size-xs);
+    line-height: 1.4;
+  }
+
   .repo-browser__tree {
     display: flex;
     flex: 1 1 auto;
@@ -1167,6 +1280,43 @@
     font-size: var(--font-size-sm);
   }
 
+  .repo-browser__state--stack {
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .repo-browser__state-link {
+    color: var(--accent-blue);
+    text-decoration: underline;
+  }
+
+  .repo-browser__markdown :global(.repo-browser__lfs-inline) {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+    border: thin solid var(--border-default);
+    border-radius: var(--radius-sm);
+    color: var(--text-secondary);
+    background: var(--bg-surface);
+    font-size: var(--font-size-xs);
+  }
+
+  .repo-browser__markdown :global(.repo-browser__lfs-inline a) {
+    color: var(--accent-blue);
+    text-decoration: underline;
+  }
+
+  .repo-browser__encoding {
+    padding: 1px 6px;
+    border: thin solid var(--border-default);
+    border-radius: var(--radius-sm);
+    color: var(--text-secondary);
+    background: var(--bg-inset);
+    font-family: var(--font-mono);
+    font-size: var(--font-size-2xs);
+  }
+
   .repo-browser__state--error {
     color: var(--accent-red);
   }
@@ -1216,6 +1366,27 @@
   .repo-browser__history-list button span:last-child,
   .repo-browser__commit-detail p {
     color: var(--text-secondary);
+    font-size: var(--font-size-xs);
+  }
+
+  .repo-browser__history-list button.repo-browser__history-more {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 8px 12px;
+    color: var(--accent-blue);
+    font-size: var(--font-size-xs);
+    font-weight: 600;
+    text-align: center;
+  }
+
+  .repo-browser__history-list button.repo-browser__history-more:disabled {
+    color: var(--text-muted);
+  }
+
+  .repo-browser__history-error {
+    padding: 6px 12px;
+    color: var(--accent-red);
     font-size: var(--font-size-xs);
   }
 

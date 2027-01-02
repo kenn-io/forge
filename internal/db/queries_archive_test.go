@@ -1699,6 +1699,55 @@ func TestArchiveDeriveProgressStatusAndOrderedPhases(t *testing.T) {
 	}
 }
 
+func TestArchiveProgressBudgetWaitReason(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
+	retryAt := now.Add(time.Minute)
+	code := string(ArchiveErrorCodeBudgetExhausted)
+
+	for _, tc := range []struct {
+		name   string
+		detail string
+		want   ArchiveBudgetWaitReason
+	}{
+		{name: "provider quota unknown", detail: "provider quota unknown", want: ArchiveBudgetWaitProviderQuotaUnknown},
+		{name: "provider rate reserve", detail: "provider rate reserve reached", want: ArchiveBudgetWaitProviderRateReserve},
+		{name: "archive surplus budget", detail: "archive surplus budget unavailable", want: ArchiveBudgetWaitArchiveBudgetUnavailable},
+		{name: "arbitrary raw error detail omitted", detail: "/private/path?token=secret", want: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			detail := tc.detail
+			state := ArchiveRepoState{
+				RepoID:          1,
+				CollectionMode:  ArchiveCollectionModeFull,
+				OperatorState:   ArchiveOperatorStateActive,
+				LastErrorCode:   &code,
+				LastErrorDetail: &detail,
+				NextRetryAt:     &retryAt,
+				IssueInventory:  ArchiveScanState{Status: ArchiveScanPending},
+			}
+			got := deriveArchiveProgress(state, ArchiveProgressCounts{}, now)
+			assert.Equal(t, ArchiveStatusWaitingForBudget, got.Status)
+			assert.Equal(t, tc.want, got.BudgetWaitReason)
+		})
+	}
+
+	t.Run("in-memory pause sets rate limit pause reason", func(t *testing.T) {
+		t.Parallel()
+		state := ArchiveRepoState{
+			RepoID:         1,
+			CollectionMode: ArchiveCollectionModeFull,
+			OperatorState:  ArchiveOperatorStateActive,
+			IssueInventory: ArchiveScanState{Status: ArchiveScanPending},
+		}
+		base := deriveArchiveProgress(state, ArchiveProgressCounts{}, now)
+		paused := ArchiveProgressDuringPause(state, base, retryAt, now)
+		assert.Equal(t, ArchiveStatusWaitingForBudget, paused.Status)
+		assert.Equal(t, ArchiveBudgetWaitProviderRateLimitPause, paused.BudgetWaitReason)
+	})
+}
+
 func TestArchiveProgressRecordsFinishedItem(t *testing.T) {
 	t.Parallel()
 	for _, outcome := range []ArchiveLookupOutcome{ArchiveLookupPresent, ArchiveLookupRemoved} {

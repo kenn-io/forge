@@ -1473,6 +1473,14 @@ components:
               - prompt_maintenance
             type: string
           type: array
+        budget_wait_reason:
+          description: "Why archive work is waiting for capacity: provider_quota_unknown, provider_rate_reserve, provider_rate_limit_pause, or archive_budget_unavailable."
+          enum:
+            - provider_quota_unknown
+            - provider_rate_reserve
+            - provider_rate_limit_pause
+            - archive_budget_unavailable
+          type: string
         budget_wait_until:
           format: date-time
           type: string

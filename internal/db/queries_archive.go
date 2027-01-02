@@ -1262,6 +1262,7 @@ func deriveArchiveProgress(
 	progress := ArchiveRepoProgress{RepoID: state.RepoID, Counts: counts}
 	if archiveRepoHasError(state, ArchiveErrorCodeBudgetExhausted) {
 		progress.BudgetWaitUntil = state.NextRetryAt
+		progress.BudgetWaitReason = deriveArchiveBudgetWaitReason(state.LastErrorDetail)
 	}
 	if state.OperatorState == ArchiveOperatorStatePaused {
 		progress.Status = ArchiveStatusPaused
@@ -1335,12 +1336,31 @@ func ArchiveProgressDuringPause(
 		return progress
 	}
 	code := string(ArchiveErrorCodeBudgetExhausted)
-	state.LastErrorCode, state.NextRetryAt = &code, &until
+	reason := string(ArchiveBudgetWaitProviderRateLimitPause)
+	state.LastErrorCode, state.LastErrorDetail, state.NextRetryAt = &code, &reason, &until
 	paused := deriveArchiveProgress(state, progress.Counts, now)
 	if paused.Status != ArchiveStatusWaitingForBudget {
 		return progress
 	}
 	return paused
+}
+
+func deriveArchiveBudgetWaitReason(detail *string) ArchiveBudgetWaitReason {
+	if detail == nil {
+		return ""
+	}
+	switch strings.TrimSpace(*detail) {
+	case "provider quota unknown":
+		return ArchiveBudgetWaitProviderQuotaUnknown
+	case "provider rate reserve reached":
+		return ArchiveBudgetWaitProviderRateReserve
+	case "archive surplus budget unavailable":
+		return ArchiveBudgetWaitArchiveBudgetUnavailable
+	case string(ArchiveBudgetWaitProviderRateLimitPause):
+		return ArchiveBudgetWaitProviderRateLimitPause
+	default:
+		return ""
+	}
 }
 
 func archiveBudgetDeferred(state ArchiveRepoState, now time.Time) bool {

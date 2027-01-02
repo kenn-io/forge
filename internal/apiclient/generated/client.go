@@ -61757,6 +61757,16 @@ const (
 	ArchiveSnapshotPullRequestScopeRecentlyClosed ArchiveSnapshotPullRequestScope = "recently_closed"
 )
 
+// ArchiveStatusResponseBudgetWaitReason Why archive work is waiting for capacity: provider_quota_unknown, provider_rate_reserve, provider_rate_limit_pause, or archive_budget_unavailable.
+type ArchiveStatusResponseBudgetWaitReason string
+
+const (
+	ArchiveStatusResponseBudgetWaitReasonArchiveBudgetUnavailable ArchiveStatusResponseBudgetWaitReason = "archive_budget_unavailable"
+	ArchiveStatusResponseBudgetWaitReasonProviderQuotaUnknown     ArchiveStatusResponseBudgetWaitReason = "provider_quota_unknown"
+	ArchiveStatusResponseBudgetWaitReasonProviderRateLimitPause   ArchiveStatusResponseBudgetWaitReason = "provider_rate_limit_pause"
+	ArchiveStatusResponseBudgetWaitReasonProviderRateReserve      ArchiveStatusResponseBudgetWaitReason = "provider_rate_reserve"
+)
+
 type ArchiveStatusResponseCollectionMode string
 
 const (
@@ -72410,14 +72420,17 @@ type ArchiveSnapshot struct {
 }
 
 type ArchiveStatusResponse struct {
-	ActivePhases       []ArchiveStatusResponseActivePhases `json:"active_phases"`
-	BudgetWaitUntil    *time.Time                          `json:"budget_wait_until,omitempty"`
-	CollectionMode     ArchiveStatusResponseCollectionMode `json:"collection_mode"`
-	Counts             ArchiveProgressCountsResponse       `json:"counts"`
-	Coverage           ArchiveCoverageResponse             `json:"coverage"`
-	Failure            *ArchiveFailureResponse             `json:"failure,omitempty"`
-	InitialCompletedAt *time.Time                          `json:"initial_completed_at,omitempty"`
-	InitialStartedAt   *time.Time                          `json:"initial_started_at,omitempty"`
+	ActivePhases []ArchiveStatusResponseActivePhases `json:"active_phases"`
+
+	// BudgetWaitReason Why archive work is waiting for capacity: provider_quota_unknown, provider_rate_reserve, provider_rate_limit_pause, or archive_budget_unavailable.
+	BudgetWaitReason   *ArchiveStatusResponseBudgetWaitReason `json:"budget_wait_reason,omitempty"`
+	BudgetWaitUntil    *time.Time                             `json:"budget_wait_until,omitempty"`
+	CollectionMode     ArchiveStatusResponseCollectionMode    `json:"collection_mode"`
+	Counts             ArchiveProgressCountsResponse          `json:"counts"`
+	Coverage           ArchiveCoverageResponse                `json:"coverage"`
+	Failure            *ArchiveFailureResponse                `json:"failure,omitempty"`
+	InitialCompletedAt *time.Time                             `json:"initial_completed_at,omitempty"`
+	InitialStartedAt   *time.Time                             `json:"initial_started_at,omitempty"`
 
 	// LastProgressAt Last committed inventory page or completed item lookup, including terminal lookups
 	LastProgressAt         *time.Time                         `json:"last_progress_at,omitempty"`

@@ -1740,6 +1740,76 @@ func TestGitealikeArchiveAdmissionDoesNotTruncateAdmittedMergeRequest(t *testing
 	assert.False(denied.Allowed)
 }
 
+func TestArchiveAdmissionUsesLocalBudgetForGitLabWithoutRateLimitHeaders(t *testing.T) {
+	assert := assert.New(t)
+	require := require.New(t)
+	database := dbtest.Open(t)
+	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+
+	// Self-hosted GitLab servers leave rate-limit headers off by default, so
+	// the tracker has no reset time. Archive admission must draw from the
+	// local sync budget above the GitLab live floor (26).
+	budget := NewSyncBudget(50)
+	budget.windowStart = now
+	budget.now = func() time.Time { return now }
+	gitlabKey := RateBucketKey("gitlab", "gitlab.selfhosted.test", "host")
+	gitlabTracker := NewPlatformRateTracker(database, "gitlab", "gitlab.selfhosted.test", "host", "rest")
+	gitlabTracker.RecordRequest()
+	syncer := NewSyncerWithRegistry(
+		nil, database, nil, nil, time.Hour,
+		map[string]*RateTracker{gitlabKey: gitlabTracker},
+		map[string]*SyncBudget{gitlabKey: budget},
+	)
+	syncer.now = func() time.Time { return now }
+	gitlabRef := platform.RepoRef{
+		Platform: platform.KindGitLab, Host: "gitlab.selfhosted.test", Owner: "acme", Name: "widget",
+	}
+
+	admitted, err := syncer.Admit(t.Context(), gitlabRef, db.ArchiveItemTypeIssue, 4)
+	require.NoError(err)
+	require.True(admitted.Allowed, admitted.Detail)
+	admitted.Complete(nil, true)
+
+	// Spending down to the GitLab live floor (26) denies further archive work
+	// with the structured budget-unavailable detail.
+	budget.SpendArchive(24)
+	denied, err := syncer.Admit(t.Context(), gitlabRef, db.ArchiveItemTypeIssue, 1)
+	require.NoError(err)
+	assert.False(denied.Allowed)
+	assert.Equal("archive surplus budget unavailable", denied.Detail)
+
+	// When a GitLab host DOES report rate-limit headers, archive admission
+	// still honors the provider reset window and rate reserve buffer.
+	rateLimitedKey := RateBucketKey("gitlab", "gitlab.limited.test", "host")
+	rateLimitedTracker := NewPlatformRateTracker(database, "gitlab", "gitlab.limited.test", "host", "rest")
+	reset := now.Add(time.Minute)
+	rateLimitedTracker.UpdateFromRate(Rate{
+		Limit: 2000, Remaining: RateReserveBuffer, Reset: reset,
+	})
+	syncer.hosts().rateTrackers[rateLimitedKey] = rateLimitedTracker
+	syncer.hosts().budgets[rateLimitedKey] = NewSyncBudget(500)
+	rateLimitedRef := platform.RepoRef{
+		Platform: platform.KindGitLab, Host: "gitlab.limited.test", Owner: "acme", Name: "widget",
+	}
+	reserveDenied, err := syncer.Admit(t.Context(), rateLimitedRef, db.ArchiveItemTypeIssue, 1)
+	require.NoError(err)
+	assert.False(reserveDenied.Allowed)
+	assert.Equal("provider rate reserve reached", reserveDenied.Detail)
+	require.NotNil(reserveDenied.RetryAt)
+	assert.Equal(reset, *reserveDenied.RetryAt)
+
+	// Even with healthy remaining quota, a GitLab host that reports a reset
+	// window still uses the provider surplus window rather than the local cap.
+	windowReset := now.Add(time.Hour)
+	rateLimitedTracker.UpdateFromRate(Rate{
+		Limit: 2000, Remaining: 2000, Reset: windowReset,
+	})
+	surplusDenied, err := syncer.Admit(t.Context(), rateLimitedRef, db.ArchiveItemTypeIssue, 1)
+	require.NoError(err)
+	assert.False(surplusDenied.Allowed)
+	assert.Equal("archive surplus budget unavailable", surplusDenied.Detail)
+}
+
 func TestArchiveAdmissionPreservesProviderReserveForDeclaredCost(t *testing.T) {
 	assert := assert.New(t)
 	require := require.New(t)

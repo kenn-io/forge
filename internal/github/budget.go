@@ -326,6 +326,7 @@ func (b *SyncBudget) ArchiveSpendAvailable(now time.Time, resetAt *time.Time, li
 func (b *SyncBudget) LocalArchiveSpendAvailable(liveFloor int) int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.rollLocked()
 	return max(b.optionalLimitLocked()-max(liveFloor, 0)-b.spent, 0)
 }
 

@@ -5615,7 +5615,7 @@ func (m *Manager) newTmuxSession(
 		return err
 	}
 	created = true
-	windowRemainOffArgs, deadPaneKillArgs := localruntime.TmuxPostCreatePaneCleanupArgs(out, dedicatedServer)
+	windowRemainOffArgs, deadPaneKillArgs := localruntime.TmuxPostCreatePaneCleanupArgs(session, out)
 	if len(windowRemainOffArgs) > 0 {
 		if err := runBuiltCmd(ctx, m.tmuxExec(ctx, windowRemainOffArgs...)); err != nil &&
 			!localruntime.IsTmuxTargetGone(err) {
@@ -5697,7 +5697,7 @@ func (m *Manager) configureTmuxSession(
 	if !graphics && !dedicatedServer {
 		return nil
 	}
-	return m.setTmuxPassthrough(ctx, session, graphics)
+	return m.setTmuxPassthrough(ctx, localruntime.TmuxSessionTarget(session), graphics)
 }
 
 func (m *Manager) applyTmuxServerGraphics(ctx context.Context, enabled bool) error {
@@ -5773,7 +5773,7 @@ func (m *Manager) listTmuxPanes(
 ) ([]string, error) {
 	cmd := m.tmuxExec(
 		ctx,
-		"list-panes", "-s", "-t", "="+session, "-F", tmuxPaneListFormat,
+		"list-panes", "-s", "-t", localruntime.TmuxSessionTarget(session), "-F", tmuxPaneListFormat,
 	)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -5933,7 +5933,7 @@ func (m *Manager) applyTmuxSessionLifecycleOptions(
 	if err != nil {
 		return false, err
 	}
-	windowArgs, deadPaneKillArgs := localruntime.TmuxPostCreatePaneCleanupArgs(listOut, dedicatedServer)
+	windowArgs, deadPaneKillArgs := localruntime.TmuxPostCreatePaneCleanupArgs(session, listOut)
 	if len(windowArgs) > 0 {
 		if err := runBuiltCmd(ctx, m.tmuxExec(ctx, windowArgs...)); err != nil &&
 			!localruntime.IsTmuxTargetGone(err) {

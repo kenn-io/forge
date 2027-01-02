@@ -1291,6 +1291,14 @@ func TestTmuxLauncherProtectsSessionsFromUserTmuxConfig(t *testing.T) {
 		return !strings.Contains(runDedicated("list-windows", "-t", "=forge-dedicated:", "-F", "#{window_name}"), "extra-win")
 	}, 5*time.Second, 20*time.Millisecond, "additional windows on Forge's dedicated server must close on exit without dead panes")
 
+	// Local window remain-on-exit overrides on a dedicated server must also be
+	// repaired when preparing an existing owned session.
+	runDedicated("set-option", "-q", "-w", "-t", "=forge-dedicated:", "remain-on-exit", "on")
+	_, err = launcherDedicated.prepare(ctx)
+	require.NoError(err)
+	require.Equal("off", runDedicated("display-message", "-p", "-t", "=forge-dedicated:", "#{remain-on-exit}"),
+		"dedicated server lifecycle repair must clear local window remain-on-exit overrides")
+
 	// Also verify a fresh dedicated server whose ~/.tmux.conf installs both
 	// remain-on-exit on and a blocking after-new-session hook closes a
 	// fast-exiting pane without leaving pane_dead=1 behind.

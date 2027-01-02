@@ -59,14 +59,19 @@ func TestAgentPaste(t *testing.T) {
 		}
 	}
 	waitFor("paste:ready")
-	var paste []byte
-	for i := range 3200 {
-		paste = fmt.Appendf(paste, "%063d\n", i)
-	}
+	paste := numberedPaste(3200)
 	require.NoError(conn.Write(ctx, websocket.MessageBinary, paste))
 	require.NoError(conn.Write(ctx, websocket.MessageBinary, []byte{4}))
 	waitFor("paste:done")
 	got, err := os.ReadFile(filepath.Join(dir, "paste"))
 	require.NoError(err)
 	require.Equal(paste, got)
+}
+
+func numberedPaste(lines int) []byte {
+	var paste []byte
+	for i := range lines {
+		paste = fmt.Appendf(paste, "%063d\n", i)
+	}
+	return paste
 }

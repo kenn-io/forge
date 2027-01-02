@@ -175,21 +175,45 @@
     return worktreeBaseDrafts[key] ?? repo.worktree_base_path ?? "";
   }
 
+  function parseDirectRepoInput(raw: string): { provider: string; host?: string; owner: string; name: string } | null {
+    const parts = raw.split("/");
+    if (parts.length < 3 || parts.some((part) => !part)) return null;
+    const provider = parts[0]!;
+    if (provider.toLowerCase() === "gitlab") {
+      return {
+        provider,
+        owner: parts.slice(1, -1).join("/"),
+        name: parts[parts.length - 1]!,
+      };
+    }
+    if (parts.length === 3) {
+      return { provider, owner: parts[1]!, name: parts[2]! };
+    }
+    const candidateHost = parts[1]!;
+    if (
+      parts.length === 4 &&
+      (candidateHost.includes(".") || candidateHost.includes(":") || candidateHost.toLowerCase() === "localhost")
+    ) {
+      return { provider, host: candidateHost, owner: parts[2]!, name: parts[3]! };
+    }
+    return null;
+  }
+
   function handleAdd(): void {
     const trimmed = inputValue.trim();
     if (!trimmed) return;
-    const parts = trimmed.split("/");
-    const [provider, owner, name] = parts;
-    if (parts.length !== 3 || !provider || !owner || !name) {
-      addError = "Format: provider/owner/name";
+    const parsed = parseDirectRepoInput(trimmed);
+    if (!parsed) {
+      addError = 'Format: provider/owner/name (or use "Add repositories…" for custom hosts)';
       return;
     }
+    const { provider, host, owner, name } = parsed;
     adding = true;
     addError = null;
     runtime.runCommand(
       Effect.gen(function* () {
         const workflow = yield* SettingsWorkflow;
-        return yield* workflow.addRepo(owner, name, { provider });
+        return yield* workflow.addRepo(owner, name, host ? { provider, host } : { provider });
       }).pipe(
         Effect.matchEffect({
           onFailure: (failure) => Effect.sync(() => showFlash(settingsErrorMessage(failure), { tone: "danger" })),
@@ -206,7 +230,11 @@
           }),
         ),
       ),
-      { operation: "add configured repository", safeContext: { provider }, onFailure: () => {} },
+      {
+        operation: "add configured repository",
+        safeContext: { provider, ...(host ? { host } : {}) },
+        onFailure: () => {},
+      },
     );
   }
 

@@ -1047,6 +1047,48 @@ func TestPreviewNamespacePagesReturnEachProjectOnce(t *testing.T) {
 	}
 }
 
+func TestListRepositoriesReadsAllPagesBeyondPreviewLimit(t *testing.T) {
+	all := make([]string, 0, 230)
+	for id := 1; id <= 230; id++ {
+		all = append(all, gitLabProjectJSON(id, "team"))
+	}
+	for _, user := range []bool{false, true} {
+		t.Run(fmt.Sprintf("user=%t", user), func(t *testing.T) {
+			server := serveGitLabProjects(t, user, 100, func(int) []string { return all })
+			client := newTestClient(t, server.URL)
+
+			repos, err := client.ListRepositories(t.Context(), "team", platform.RepositoryListOptions{})
+			require.NoError(t, err)
+			require.Len(t, repos, 230)
+			assert.Equal(t, "team/p1", repos[0].Ref.RepoPath)
+			assert.Equal(t, "team/p230", repos[229].Ref.RepoPath)
+		})
+	}
+}
+
+func TestListRepositoriesAndPreviewExcludeMarkedForDeletion(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, `[
+			{"id": 1, "path": "live", "path_with_namespace": "team/live", "archived": false},
+			{"id": 2, "path": "doomed-deletion_scheduled-18", "path_with_namespace": "team/doomed-deletion_scheduled-18", "archived": false, "marked_for_deletion_on": "2026-12-01"},
+			{"id": 3, "path": "old", "path_with_namespace": "team/old", "archived": true}
+		]`)
+	}))
+	defer server.Close()
+
+	client := newTestClient(t, server.URL)
+
+	repos, err := client.ListRepositories(t.Context(), "team", platform.RepositoryListOptions{IncludeArchived: true})
+	require.NoError(t, err)
+	require.Len(t, repos, 2)
+	assert.Equal(t, []string{"team/live", "team/old"}, []string{repos[0].Ref.RepoPath, repos[1].Ref.RepoPath})
+
+	preview, err := client.PreviewNamespace(t.Context(), "team", PreviewOptions{})
+	require.NoError(t, err)
+	require.Len(t, preview.Repositories, 1)
+	assert.Equal(t, "team/live", preview.Repositories[0].Ref.RepoPath)
+}
+
 func TestListRepositoriesReportsLaterPageFailure(t *testing.T) {
 	for _, user := range []bool{false, true} {
 		t.Run(fmt.Sprintf("user=%t", user), func(t *testing.T) {

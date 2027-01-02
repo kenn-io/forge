@@ -727,14 +727,20 @@ func (s *Server) addConfiguredRepo(
 	if err != nil {
 		return nil, httpapi.Validation("body.provider", err.Error())
 	}
+	if !platform.AllowsNestedOwner(platform.Kind(provider)) && strings.Contains(input.Body.Owner, "/") {
+		return nil, httpapi.Validation("body.owner", "owner must not contain /")
+	}
 	newRepo := config.Repo{
 		Platform:     provider,
 		PlatformHost: repoapi.ImportRequestHost(input.Body.Host, input.Body.PlatformHost),
 		Owner:        input.Body.Owner,
 		Name:         input.Body.Name,
 	}
+	if platform.AllowsNestedOwner(platform.Kind(provider)) && strings.Contains(input.Body.Owner, "/") {
+		newRepo.RepoPath = input.Body.Owner + "/" + input.Body.Name
+	}
 
-	// Pre-check (racy but gives a fast 400 before the GitHub call).
+	// Pre-check (racy but gives a fast 400 before the provider call).
 	s.cfgMu.Lock()
 	for _, rp := range s.cfg.Repos {
 		if settingsapi.SameConfiguredRepo(rp, newRepo) {
@@ -744,12 +750,9 @@ func (s *Server) addConfiguredRepo(
 					" is already configured", nil)
 		}
 	}
-	allRepos := append(slices.Clone(s.cfg.Repos), newRepo)
 	s.cfgMu.Unlock()
 
-	_, expanded, err := ghclient.ResolveConfiguredRepo(
-		ctx, s.settingsapi.ConfiguredClients(allRepos), newRepo,
-	)
+	_, expanded, err := s.syncer.ResolveConfiguredRepo(ctx, newRepo)
 	if err != nil {
 		return nil, settingsapi.ClassifyResolveProblem(err)
 	}

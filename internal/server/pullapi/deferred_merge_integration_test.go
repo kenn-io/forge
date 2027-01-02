@@ -1146,6 +1146,7 @@ func TestDeferMergeEndpointBroadcastsFailureWhenCIRefreshWarns(t *testing.T) {
 	srv, _, _, client := newDeferredMergeRouteServer(t, provider, ref, now, []db.CICheck{{
 		App: "GitLab", Name: "pipeline", Status: "in_progress",
 	}})
+	srv.handler.deferredMergePollInterval = time.Millisecond
 	events, _ := srv.Hub().Subscribe(ctx, false)
 
 	expectedHeadSHA := "head-sha"

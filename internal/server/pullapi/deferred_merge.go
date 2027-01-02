@@ -27,6 +27,7 @@ const (
 	deferredMergePollInterval         = time.Minute
 	defaultDeferredMergeMaxWait       = 24 * time.Hour
 	deferredMergeMaxRulesRetries      = 10
+	deferredMergeMaxReadFailures      = 5
 	deferredMergeMaxMissingCheckPolls = 5
 )
 
@@ -572,6 +573,10 @@ func mergeQueuedConflict(err error) error {
 	)
 }
 
+// A failed provider read invalidates the whole poll. Retry from the target
+// before using any of the stack or merge state.
+type deferredMergeReadError struct{ error }
+
 func (s *Handler) runDeferredMerge(
 	ctx context.Context,
 	repo db.Repo,
@@ -595,21 +600,10 @@ func (s *Handler) runDeferredMerge(
 	defer ticker.Stop()
 	timeout := time.NewTimer(maxWait)
 	defer timeout.Stop()
-	waitingOnRules := false
-	rulesRetries := 0
-	missingCheckPolls := 0
-	for {
+	poll := func() (deferredMergeStep, bool, error) {
 		ci, missingCapturedOnly, err := s.refreshDeferredMergeCI(ctx, repo, number, pendingKeys, queuedTarget)
 		if err != nil {
-			if ctx.Err() != nil {
-				return
-			}
-			if errors.Is(err, errDeferredMergeTargetMerged) {
-				s.deletePersistedDeferredMerge(context.WithoutCancel(ctx), handle)
-				return
-			}
-			s.broadcastDeferredMergeFailure(repo, number, deferredMergeHeadSHA(body, queuedTarget.HeadSHA), err.Error(), handle)
-			return
+			return 0, false, err
 		}
 		if targetNoCI && ci == "unknown" {
 			ci = "passed"
@@ -620,11 +614,7 @@ func (s *Handler) runDeferredMerge(
 			// wait as one on the target does.
 			stackCI, stackMissingOnly, err := s.nativeStackMembersCI(ctx, repo, below)
 			if err != nil {
-				if ctx.Err() != nil {
-					return
-				}
-				s.broadcastDeferredMergeFailure(repo, number, deferredMergeHeadSHA(body, queuedTarget.HeadSHA), err.Error(), handle)
-				return
+				return 0, false, err
 			}
 			if ci == "passed" {
 				ci = stackCI
@@ -639,23 +629,39 @@ func (s *Handler) runDeferredMerge(
 		if ci == "passed" {
 			current, err := s.ensureDeferredMergeTargetUnchanged(ctx, repo, number, queuedTarget)
 			if err != nil {
-				if ctx.Err() != nil {
-					return
-				}
-				if errors.Is(err, errDeferredMergeTargetMerged) {
-					s.deletePersistedDeferredMerge(context.WithoutCancel(ctx), handle)
-					return
-				}
-				s.broadcastDeferredMergeFailure(repo, number, deferredMergeHeadSHA(body, queuedTarget.HeadSHA), err.Error(), handle)
-				return
+				return 0, false, err
 			}
 			rules, queue = s.deferredMergeRules(ctx, repo, current)
-			if ctx.Err() != nil {
-				return
-			}
+		}
+		return deferredMergeNextStep(ci, rules, queue, body.BypassRules), missingCapturedOnly, nil
+	}
+
+	waitingOnRules := false
+	rulesRetries := 0
+	missingCheckPolls := 0
+	readFailures := 0
+	for {
+		step, missingCapturedOnly, err := poll()
+		if ctx.Err() != nil {
+			return
 		}
 		failure := ""
-		switch deferredMergeNextStep(ci, rules, queue, body.BypassRules) {
+		if err != nil {
+			if errors.Is(err, errDeferredMergeTargetMerged) {
+				s.deletePersistedDeferredMerge(context.WithoutCancel(ctx), handle)
+				return
+			}
+			if _, ok := errors.AsType[deferredMergeReadError](err); ok {
+				readFailures++
+				if readFailures < deferredMergeMaxReadFailures {
+					goto wait
+				}
+			}
+			s.broadcastDeferredMergeFailure(repo, number, deferredMergeHeadSHA(body, queuedTarget.HeadSHA), err.Error(), handle)
+			return
+		}
+		readFailures = 0
+		switch step {
 		case deferredMergeMerge:
 			s.completeDeferredMerge(ctx, repo, number, body, queuedTarget, needsQueue, handle)
 			return
@@ -687,6 +693,7 @@ func (s *Handler) runDeferredMerge(
 			s.broadcastDeferredMergeFailure(repo, number, deferredMergeHeadSHA(body, queuedTarget.HeadSHA), failure, handle)
 			return
 		}
+	wait:
 		select {
 		case <-ctx.Done():
 			return
@@ -822,13 +829,13 @@ func (s *Handler) nativeStackMembersCI(ctx context.Context, repo db.Repo, below 
 			ctx, mergeRequestRepoRef(repo), repo.ID, number, mr.PlatformHeadSHA,
 		)
 		if err != nil {
-			return "", false, deferredMergeProblem(repo, fmt.Errorf("refreshing CI on #%d: %w", number, err))
+			return "", false, deferredMergeReadError{deferredMergeProblem(repo, fmt.Errorf("refreshing CI on #%d: %w", number, err))}
 		}
 		if len(warnings) > 0 {
-			return "", false, fmt.Errorf(
+			return "", false, deferredMergeReadError{fmt.Errorf(
 				"could not refresh CI checks on #%d; merge was not performed: %s",
 				number, strings.Join(warnings, "; "),
-			)
+			)}
 		}
 		if mr, err = s.visibleMergeRequest(ctx, repo.ID, number); err != nil {
 			return "", false, err
@@ -905,10 +912,10 @@ func (s *Handler) refreshDeferredMergeCI(
 		queuedTarget.HeadSHA,
 	)
 	if err != nil {
-		return "", false, deferredMergeProblem(repo, err)
+		return "", false, deferredMergeReadError{deferredMergeProblem(repo, err)}
 	}
 	if len(warnings) > 0 {
-		return "", false, errors.New("could not refresh CI checks; deferred merge was not performed: " + strings.Join(warnings, "; "))
+		return "", false, deferredMergeReadError{errors.New("could not refresh CI checks; deferred merge was not performed: " + strings.Join(warnings, "; "))}
 	}
 	refreshed, err := s.visibleMergeRequest(ctx, repo.ID, number)
 	if err != nil {
@@ -1183,11 +1190,11 @@ func (s *Handler) ensureDeferredMergeTargetUnchanged(
 	}
 	reader, err := s.syncer.SyncRegistry().MergeRequestReader(repoProviderKind(repo), repoProviderHost(repo))
 	if err != nil {
-		return platform.MergeRequest{}, deferredMergeProblem(repo, err)
+		return platform.MergeRequest{}, deferredMergeReadError{deferredMergeProblem(repo, err)}
 	}
 	current, err := reader.GetMergeRequest(ctx, platformRepoRefFromDB(repo), number)
 	if err != nil {
-		return platform.MergeRequest{}, deferredMergeProblem(repo, err)
+		return platform.MergeRequest{}, deferredMergeReadError{deferredMergeProblem(repo, err)}
 	}
 	if err := deferredMergeTargetMatchesProvider(current, queuedTarget); err != nil {
 		return platform.MergeRequest{}, err

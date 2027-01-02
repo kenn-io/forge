@@ -1,8 +1,12 @@
 package pullapi
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"log/slog"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -85,6 +89,11 @@ func (f *persistenceFixture) newHandler(
 	t.Helper()
 	registry, err := platform.NewRegistry(f.provider)
 	require.NoError(t, err)
+	return f.newHandlerWithRegistry(t, now, pollInterval, maxWait, registry)
+}
+
+func (f *persistenceFixture) newHandlerWithRegistry(t *testing.T, now func() time.Time, pollInterval, maxWait time.Duration, registry *platform.Registry) (*Handler, chan Event) {
+	t.Helper()
 	syncer := ghclient.NewSyncerWithRegistry(
 		registry, f.database, nil,
 		[]ghclient.RepoRef{{
@@ -134,8 +143,19 @@ func waitForDeferredMergeEvent(t *testing.T, events <-chan Event) DeferredMergeC
 	}
 }
 
+type providerStartupLog chan struct{}
+
+func (log providerStartupLog) Write(data []byte) (int, error) {
+	if bytes.Contains(data, []byte(platform.ErrCodeProviderNotConfigured)) {
+		select {
+		case log <- struct{}{}:
+		default:
+		}
+	}
+	return len(data), nil
+}
+
 func TestDeferredMergeSurvivesRestartAndMergesWhenCIPasses(t *testing.T) {
-	t.Parallel()
 	assert := assert.New(t)
 	require := require.New(t)
 	ctx := t.Context()
@@ -173,8 +193,22 @@ func TestDeferredMergeSurvivesRestartAndMergesWhenCIPasses(t *testing.T) {
 	currentTime = f.now.Add(5 * time.Minute)
 	clockMu.Unlock()
 
-	restarted, restartedEvents := f.newHandler(t, clock, 20*time.Millisecond, time.Hour)
+	// Restore before the provider is registered. Wait for the failed read
+	// so registration cannot accidentally race ahead of the first poll.
+	missing := make(providerStartupLog, 1)
+	previous := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(missing, nil)))
+	registry, err := platform.NewRegistry()
+	require.NoError(err)
+	restarted, restartedEvents := f.newHandlerWithRegistry(t, clock, 100*time.Millisecond, time.Hour, registry)
 	restarted.RestoreDeferredMerges(ctx)
+	select {
+	case <-missing:
+		require.NoError(registry.Register(f.provider))
+	case <-time.After(5 * time.Second):
+		require.FailNow("restored worker did not attempt a provider read")
+	}
 
 	repo, err := f.database.GetRepoByID(ctx, f.repoID)
 	require.NoError(err)
@@ -287,4 +321,72 @@ func TestCancelDeferredMergeDeletesPersistedRow(t *testing.T) {
 	persisted, err := f.database.ListDeferredMerges(ctx)
 	require.NoError(err)
 	assert.Empty(persisted)
+}
+
+type retryMergeProvider struct {
+	*deferredMergeTestProvider
+	targetReads                      atomic.Int32
+	failTarget, failBelow, failFinal int32
+	pendingAt                        int32
+}
+
+func (p *retryMergeProvider) ListMergeRequestCIChecks(_ context.Context, _ platform.RepoRef, number int, _ string) ([]platform.CICheck, error) {
+	if number == 7 {
+		read := p.targetReads.Add(1)
+		if read == p.pendingAt {
+			return []platform.CICheck{{App: "GitLab CI", Name: "build", Status: "in_progress"}}, nil
+		}
+		if read <= p.failTarget {
+			return nil, errors.New("target CI unavailable")
+		}
+	} else if p.targetReads.Load() <= p.failBelow {
+		return nil, errors.New("stack CI unavailable")
+	}
+	return []platform.CICheck{{App: "GitLab CI", Name: "build", Status: "completed", Conclusion: "success"}}, nil
+}
+
+func (p *retryMergeProvider) GetMergeRequest(ctx context.Context, ref platform.RepoRef, number int) (platform.MergeRequest, error) {
+	if p.targetReads.Load() <= p.failFinal {
+		return platform.MergeRequest{}, errors.New("pull request unavailable")
+	}
+	return p.deferredMergeTestProvider.GetMergeRequest(ctx, ref, number)
+}
+
+func TestDeferredMergeRetriesProviderReads(t *testing.T) {
+	for _, tc := range []struct {
+		name                            string
+		target, below, final, pendingAt int32
+		wantReads                       int32
+		wantStatus                      string
+	}{
+		{name: "target", target: 1, wantReads: 2, wantStatus: "merged"},
+		{name: "stack member", below: 1, wantReads: 2, wantStatus: "merged"},
+		{name: "final target read", final: 1, wantReads: 2, wantStatus: "merged"},
+		{name: "pending poll resets failures", target: 6, pendingAt: 4, wantReads: 7, wantStatus: "merged"},
+		{name: "five consecutive failures across reads", target: 2, final: 5, wantReads: 5, wantStatus: "failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newPersistenceFixture(t, 301, true)
+			p := &retryMergeProvider{deferredMergeTestProvider: f.provider, failTarget: tc.target, failBelow: tc.below, failFinal: tc.final, pendingAt: tc.pendingAt}
+			registry, err := platform.NewRegistry(p)
+			require.NoError(t, err)
+			row := db.DeferredMerge{
+				RepoID: f.repoID, Number: 7, ID: "waiting", Method: "squash",
+				HeadSHA: "head-sha", BaseBranch: "main", BaseSHA: "base-sha",
+				QueuedAt: f.now, ExpiresAt: f.now.Add(time.Hour),
+			}
+			if tc.below > 0 {
+				f.seedPR(t, 6, db.MergeRequestStateOpen)
+				row.BelowJSON = `[{"number":6}]`
+			}
+			require.NoError(t, f.database.SaveDeferredMerge(t.Context(), row))
+			handler, events := f.newHandlerWithRegistry(t, func() time.Time { return f.now }, time.Millisecond, time.Hour, registry)
+			handler.RestoreDeferredMerges(t.Context())
+			completed := waitForDeferredMergeEvent(t, events)
+			assert.Equal(t, tc.wantStatus, completed.Status, completed.Error)
+			assert.Equal(t, tc.wantReads, p.targetReads.Load())
+			assert.Equal(t, tc.wantStatus == "merged", len(p.mergeCh) == 1)
+		})
+	}
 }

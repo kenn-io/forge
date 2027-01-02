@@ -8375,7 +8375,7 @@ case "$cmd" in
     [ -n "$session" ] && rm -f "$state_dir/$session.owner"
     [ -n "$session" ] && rm -f "$state_dir/$session.launch"
     ;;
-  capture-pane|list-clients|list-windows|refresh-client|set-hook|show-hooks|wait-for|if-shell)
+  capture-pane|list-clients|list-windows|refresh-client|wait-for|if-shell)
     ;;
   *)
     printf 'unsupported fake tmux command: %s\n' "$cmd" >&2

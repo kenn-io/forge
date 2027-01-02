@@ -5592,18 +5592,35 @@ func (m *Manager) newTmuxSession(
 			cleanupHandoff()
 		}
 	}()
+	dedicatedServer := config.IsDefaultTmuxCommand(m.tmuxCmd)
 	args := append([]string{
 		"new-session", "-d",
 		"-s", session,
+		"-P", "-F", "#{window_id}",
 		"-c", cwd,
 		paneCommand,
 		";",
-	}, localruntime.TmuxNewSessionLifecycleOptionArgs(session)...)
-	cmd := m.tmuxExec(ctx, args...)
-	if err := runBuiltCmd(ctx, cmd); err != nil {
+	}, localruntime.TmuxNewSessionLifecycleOptionArgs(session, dedicatedServer)...)
+	out, err := m.tmuxOutput(ctx, "tmux new-session", args...)
+	if err != nil {
 		return err
 	}
 	created = true
+	if !dedicatedServer {
+		if windowID := localruntime.TmuxCreatedWindowID(out); windowID != "" {
+			if err := runBuiltCmd(ctx, m.tmuxExec(ctx, localruntime.TmuxWindowRemainOnExitOffArgs(windowID)...)); err != nil &&
+				!isTmuxKillSessionGone(err) {
+				if killErr := m.killTmuxSession(ctx, session); killErr != nil &&
+					!isTmuxKillSessionGone(killErr) {
+					return fmt.Errorf(
+						"configure tmux initial window lifecycle: %w; cleanup new tmux session: %w",
+						err, killErr,
+					)
+				}
+				return fmt.Errorf("configure tmux initial window lifecycle: %w", err)
+			}
+		}
+	}
 	if err := m.setTmuxOwnerMarker(ctx, session); err != nil {
 		if killErr := m.killTmuxSession(ctx, session); killErr != nil &&
 			!isTmuxKillSessionGone(killErr) {
@@ -5613,16 +5630,6 @@ func (m *Manager) newTmuxSession(
 			)
 		}
 		return fmt.Errorf("set tmux owner marker: %w", err)
-	}
-	if err := m.applyTmuxSessionNewWindowHook(ctx, session); err != nil {
-		if killErr := m.killTmuxSession(ctx, session); killErr != nil &&
-			!isTmuxKillSessionGone(killErr) {
-			return fmt.Errorf(
-				"configure tmux new-window hook: %w; cleanup new tmux session: %w",
-				err, killErr,
-			)
-		}
-		return fmt.Errorf("configure tmux new-window hook: %w", err)
 	}
 	if err := m.configureTmuxSession(ctx, session); err != nil {
 		if killErr := m.killTmuxSession(ctx, session); killErr != nil &&
@@ -5888,61 +5895,15 @@ func (m *Manager) tmuxOutput(
 	return stdout.Bytes(), nil
 }
 
-func (m *Manager) applyTmuxSessionNewWindowHook(
-	ctx context.Context, session string,
-) error {
-	sessionOut, err := m.tmuxOutput(
-		ctx, "list tmux session hooks",
-		localruntime.TmuxSessionHookListArgs(session)...,
-	)
-	if err != nil {
-		if isTmuxKillSessionGone(err) {
-			return nil
-		}
-		return err
-	}
-	sessionHooks := localruntime.TmuxParseAfterNewWindowHooks(sessionOut)
-	if localruntime.TmuxHasSessionNewWindowHook(sessionHooks) {
-		return nil
-	}
-	var globalHooks []string
-	if len(sessionHooks) == 0 {
-		globalOut, err := m.tmuxOutput(
-			ctx, "list global tmux hooks",
-			localruntime.TmuxGlobalHookListArgs()...,
-		)
-		if err != nil {
-			if isTmuxKillSessionGone(err) {
-				return nil
-			}
-			return err
-		}
-		globalHooks = localruntime.TmuxParseAfterNewWindowHooks(globalOut)
-	}
-	hookArgs := localruntime.TmuxSessionNewWindowHookArgs(session, sessionHooks, globalHooks)
-	if len(hookArgs) == 0 {
-		return nil
-	}
-	if err := runBuiltCmd(ctx, m.tmuxExec(ctx, hookArgs...)); err != nil {
-		if isTmuxKillSessionGone(err) {
-			return nil
-		}
-		return fmt.Errorf("configure tmux session new-window hook: %w", err)
-	}
-	return nil
-}
-
 func (m *Manager) applyTmuxSessionLifecycleOptions(
 	ctx context.Context, session string,
 ) error {
+	dedicatedServer := config.IsDefaultTmuxCommand(m.tmuxCmd)
 	if err := runBuiltCmd(
 		ctx,
-		m.tmuxExec(ctx, localruntime.TmuxSessionLifecycleOptionArgs(session)...),
+		m.tmuxExec(ctx, localruntime.TmuxSessionLifecycleOptionArgs(session, dedicatedServer)...),
 	); err != nil {
 		return fmt.Errorf("configure tmux session lifecycle: %w", err)
-	}
-	if err := m.applyTmuxSessionNewWindowHook(ctx, session); err != nil {
-		return err
 	}
 	listOut, err := m.tmuxOutput(
 		ctx, "list tmux session windows",

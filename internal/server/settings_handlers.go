@@ -723,20 +723,26 @@ func (s *Server) addConfiguredRepo(
 		return nil, httpapi.Validation("body", "owner and name are required")
 	}
 
-	provider, err := settingsapi.NormalizeRouteProvider(input.Body.Provider)
+	rawHost := repoapi.ImportRequestHost(input.Body.Host, input.Body.PlatformHost)
+	providerKind, normalizedHost, err := httpapi.NormalizeImportPlatform(input.Body.Provider, rawHost)
 	if err != nil {
 		return nil, httpapi.Validation("body.provider", err.Error())
 	}
-	if !platform.AllowsNestedOwner(platform.Kind(provider)) && strings.Contains(input.Body.Owner, "/") {
+	provider := string(providerKind)
+	if !platform.AllowsNestedOwner(providerKind) && strings.Contains(input.Body.Owner, "/") {
 		return nil, httpapi.Validation("body.owner", "owner must not contain /")
+	}
+	host := normalizedHost
+	if rawHost == "" {
+		host = ""
 	}
 	newRepo := config.Repo{
 		Platform:     provider,
-		PlatformHost: repoapi.ImportRequestHost(input.Body.Host, input.Body.PlatformHost),
+		PlatformHost: host,
 		Owner:        input.Body.Owner,
 		Name:         input.Body.Name,
 	}
-	if platform.AllowsNestedOwner(platform.Kind(provider)) && strings.Contains(input.Body.Owner, "/") {
+	if platform.AllowsNestedOwner(providerKind) && strings.Contains(input.Body.Owner, "/") {
 		newRepo.RepoPath = input.Body.Owner + "/" + input.Body.Name
 	}
 
@@ -755,6 +761,13 @@ func (s *Server) addConfiguredRepo(
 	_, expanded, err := s.syncer.ResolveConfiguredRepo(ctx, newRepo)
 	if err != nil {
 		return nil, settingsapi.ClassifyResolveProblem(err)
+	}
+	if len(expanded) == 1 && expanded[0].MarkedForDeletion {
+		return nil, httpapi.BadRequest(
+			httpapi.CodeBadRequest,
+			input.Body.Owner+"/"+input.Body.Name+" is scheduled for deletion",
+			nil,
+		)
 	}
 
 	// Re-acquire lock and apply the addition to current state

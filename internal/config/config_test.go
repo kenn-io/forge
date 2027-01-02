@@ -2412,6 +2412,14 @@ repo_path = "demo/sub/lib?x"
 		assert.Equal("demo/sub/lib?x", c.Repos[0].RepoPath)
 		assert.True(c.Repos[0].HasNameGlob())
 	}
+
+	path := writeConfig(t, `
+[[repos]]
+repo_path = "team?/widget"
+`)
+	_, err := Load(path)
+	require.Error(t, err)
+	assert.Contains(err.Error(), "glob syntax in owner is not supported")
 }
 
 func TestLoadPreservesExplicitGitLabOwnerNameCase(t *testing.T) {

@@ -14,6 +14,7 @@
     isComposingKey,
   } from "@kenn-io/kit-ui";
   import { executeGeneratedApiRequest } from "../../api/generated-api.js";
+  import { canonicalProvider } from "../../api/provider-routes.js";
   import type { UntrackedRepoOpen } from "../../api/generated/index.js";
   import { getStores } from "../../context.js";
   import type { ConfigRepo } from "../../api/types.js";
@@ -179,7 +180,7 @@
     const parts = raw.split("/");
     if (parts.length < 3 || parts.some((part) => !part)) return null;
     const provider = parts[0]!;
-    if (provider.toLowerCase() === "gitlab") {
+    if (canonicalProvider(provider) === "gitlab") {
       return {
         provider,
         owner: parts.slice(1, -1).join("/"),

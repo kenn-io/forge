@@ -2008,13 +2008,13 @@ func (c *Config) validate() error {
 	}
 
 	for i := range c.Repos {
+		if err := c.Repos[i].normalize(c.DefaultPlatformHost); err != nil {
+			return fmt.Errorf("config: repos[%d]: %w", i, err)
+		}
 		if c.Repos[i].ownerHasGlob() {
 			return fmt.Errorf(
 				"config: repos[%d]: glob syntax in owner is not supported", i,
 			)
-		}
-		if err := c.Repos[i].normalize(c.DefaultPlatformHost); err != nil {
-			return fmt.Errorf("config: repos[%d]: %w", i, err)
 		}
 		c.Repos[i].TokenEnv = strings.TrimSpace(c.Repos[i].TokenEnv)
 		c.Repos[i].TokenFile = strings.TrimSpace(c.Repos[i].TokenFile)

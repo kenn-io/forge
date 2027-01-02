@@ -385,6 +385,7 @@ func repoRefFromRepository(
 		CloneURL:           repo.CloneURL,
 		DefaultBranch:      repo.DefaultBranch,
 		Archived:           repo.Archived,
+		MarkedForDeletion:  repo.MarkedForDeletion,
 		ConfiguredRepoPath: exactConfiguredRepoPath(raw),
 	}
 	if ref.WebURL == "" {

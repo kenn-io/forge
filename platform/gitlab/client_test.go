@@ -1055,7 +1055,7 @@ func TestListRepositoriesReadsAllPagesBeyondPreviewLimit(t *testing.T) {
 	for _, user := range []bool{false, true} {
 		t.Run(fmt.Sprintf("user=%t", user), func(t *testing.T) {
 			server := serveGitLabProjects(t, user, 100, func(int) []string { return all })
-			client := newTestClient(t, server.URL)
+			client := newTestClient(t, server.URL, WithForegroundTimeoutForTesting(time.Nanosecond)) //nolint:kennlint // deadlinetest: foreground preview budget must expire immediately; repository listing must ignore it
 
 			repos, err := client.ListRepositories(t.Context(), "team", platform.RepositoryListOptions{})
 			require.NoError(t, err)
@@ -1068,6 +1068,10 @@ func TestListRepositoriesReadsAllPagesBeyondPreviewLimit(t *testing.T) {
 
 func TestListRepositoriesAndPreviewExcludeMarkedForDeletion(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/projects/") {
+			writeJSON(w, `{"id": 2, "path": "doomed-deletion_scheduled-18", "path_with_namespace": "team/doomed-deletion_scheduled-18", "archived": false, "marked_for_deletion_on": "2026-12-01"}`)
+			return
+		}
 		writeJSON(w, `[
 			{"id": 1, "path": "live", "path_with_namespace": "team/live", "archived": false},
 			{"id": 2, "path": "doomed-deletion_scheduled-18", "path_with_namespace": "team/doomed-deletion_scheduled-18", "archived": false, "marked_for_deletion_on": "2026-12-01"},
@@ -1087,6 +1091,17 @@ func TestListRepositoriesAndPreviewExcludeMarkedForDeletion(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, preview.Repositories, 1)
 	assert.Equal(t, "team/live", preview.Repositories[0].Ref.RepoPath)
+
+	// Direct reads for already-tracked projects still succeed and surface MarkedForDeletion.
+	exact, err := client.GetRepository(t.Context(), platform.RepoRef{
+		Platform: platform.KindGitLab,
+		Host:     "gitlab.example.com",
+		Owner:    "team",
+		Name:     "doomed-deletion_scheduled-18",
+		RepoPath: "team/doomed-deletion_scheduled-18",
+	})
+	require.NoError(t, err)
+	assert.True(t, exact.MarkedForDeletion)
 }
 
 func TestListRepositoriesReportsLaterPageFailure(t *testing.T) {

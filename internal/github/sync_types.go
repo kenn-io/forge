@@ -174,6 +174,11 @@ type RepoRef struct {
 	// Archived marks a provider-archived repository: configured for archive
 	// collection only, skipped by live sync.
 	Archived bool
+	// MarkedForDeletion marks a repository scheduled for delayed deletion on
+	// the provider (for example GitLab marked_for_deletion_on); exact import
+	// previews and new repo additions exclude it while existing tracked repos
+	// remain readable.
+	MarkedForDeletion bool
 	// ConfiguredRepoPath is the config-entry path this ref was resolved
 	// from. It correlates a tracked repository with its config entry after
 	// a provider-side rename, so a transient resolve failure falls back to

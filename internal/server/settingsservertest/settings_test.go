@@ -777,6 +777,17 @@ func TestHandleAddRepoSupportsNonGitHubProvidersAndSubgroups(t *testing.T) {
 						RepoPath: "acme/sub/nested",
 					},
 				},
+				{
+					Ref: platform.RepoRef{
+						Platform: platform.KindGitLab,
+						Host:     "gitlab.com",
+						Key:      platform.RepositoryIDKey(44),
+						Owner:    "acme",
+						Name:     "doomed",
+						RepoPath: "acme/doomed",
+					},
+					MarkedForDeletion: true,
+				},
 			},
 		},
 		repoImportTestProvider{
@@ -791,6 +802,22 @@ func TestHandleAddRepoSupportsNonGitHubProvidersAndSubgroups(t *testing.T) {
 						Owner:    "team",
 						Name:     "tool",
 						RepoPath: "team/tool",
+					},
+				},
+			},
+		},
+		repoImportTestProvider{
+			kind: platform.KindForgejo,
+			host: "git.example.com",
+			repos: []platform.Repository{
+				{
+					Ref: platform.RepoRef{
+						Platform: platform.KindForgejo,
+						Host:     "git.example.com",
+						Key:      platform.RepositoryIDKey(8),
+						Owner:    "team",
+						Name:     "custom",
+						RepoPath: "team/custom",
 					},
 				},
 			},
@@ -840,12 +867,21 @@ port = 8091
 		{"provider": "gitlab", "owner": "acme", "name": "widget"},
 		{"provider": "gitlab", "owner": "acme/sub", "name": "nested"},
 		{"provider": "forgejo", "owner": "team", "name": "tool"},
+		{"provider": "forgejo", "host": "Git.Example.com", "owner": "team", "name": "custom"},
 		{"provider": "gitea", "owner": "ops", "name": "cli"},
 		{"provider": "bitbucket", "owner": "ws", "name": "app"},
 	} {
 		rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos", body)
 		require.Equal(http.StatusCreated, rr.Code, "body=%v resp=%s", body, rr.Body.String())
 	}
+
+	dup := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos", map[string]string{
+		"provider": "forgejo",
+		"host":     "git.example.com",
+		"owner":    "team",
+		"name":     "custom",
+	})
+	assert.Equal(http.StatusBadRequest, dup.Code)
 
 	bad := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos", map[string]string{
 		"provider": "forgejo",
@@ -854,14 +890,39 @@ port = 8091
 	})
 	assert.Equal(http.StatusBadRequest, bad.Code)
 
+	// Projects scheduled for deletion are excluded from exact preview, bulk add, and direct add.
+	previewDoomed := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos/preview", map[string]string{
+		"provider": "gitlab",
+		"owner":    "acme",
+		"pattern":  "doomed",
+	})
+	require.Equal(http.StatusOK, previewDoomed.Code, previewDoomed.Body.String())
+	assert.Contains(previewDoomed.Body.String(), `"repos":[]`)
+
+	bulkDoomed := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos/bulk", map[string]any{
+		"repos": []map[string]string{
+			{"provider": "gitlab", "owner": "acme", "name": "doomed"},
+		},
+	})
+	assert.Equal(http.StatusNotFound, bulkDoomed.Code, bulkDoomed.Body.String())
+
+	directDoomed := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos", map[string]string{
+		"provider": "gitlab",
+		"owner":    "acme",
+		"name":     "doomed",
+	})
+	assert.Equal(http.StatusBadRequest, directDoomed.Code, directDoomed.Body.String())
+
 	cfg2, err := config.Load(cfgPath)
 	require.NoError(err)
-	require.Len(cfg2.Repos, 5)
+	require.Len(cfg2.Repos, 6)
 	assert.Equal("gitlab", cfg2.Repos[0].Platform)
 	assert.Equal("acme/sub/nested", cfg2.Repos[1].RepoPath)
 	assert.Equal("forgejo", cfg2.Repos[2].Platform)
-	assert.Equal("gitea", cfg2.Repos[3].Platform)
-	assert.Equal("bitbucket", cfg2.Repos[4].Platform)
+	assert.Equal("forgejo", cfg2.Repos[3].Platform)
+	assert.Equal("git.example.com", cfg2.Repos[3].PlatformHost)
+	assert.Equal("gitea", cfg2.Repos[4].Platform)
+	assert.Equal("bitbucket", cfg2.Repos[5].Platform)
 }
 
 func TestHandleAddRepoAcceptsArchivedRepo(t *testing.T) {

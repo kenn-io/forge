@@ -2,6 +2,7 @@ package gitstatustest
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -161,11 +162,12 @@ func TestDeleteIgnoresWorktreeLinkedFromTheWorkspace(t *testing.T) {
 
 func TestDeleteKeepsNestedWorkMadeDuringShutdown(t *testing.T) {
 	for name, tt := range map[string]struct {
-		late func(t *testing.T, inner string)
-		want string
+		late              func(t *testing.T, inner string)
+		want              string
+		expectLocalCommit bool
 	}{
 		"saved file":      {late: writeNote, want: agentWorktrees + "/inner/note.txt"},
-		"detached commit": {late: func(t *testing.T, inner string) { t.Helper(); commitFiles(t, inner, "late") }, want: "HEAD of " + agentWorktrees + "/inner moved to "},
+		"detached commit": {late: func(t *testing.T, inner string) { t.Helper(); commitFiles(t, inner, "late") }, expectLocalCommit: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			require := require.New(t)
@@ -178,6 +180,15 @@ func TestDeleteKeepsNestedWorkMadeDuringShutdown(t *testing.T) {
 				return nil
 			})
 
+			if tt.expectLocalCommit {
+				localErr, ok := errors.AsType[*workspace.LocalOnlyCommitsError](err)
+				require.True(ok, "want *LocalOnlyCommitsError, got %T (%v)", err, err)
+				require.Equal(1, localErr.Count)
+				require.NotEmpty(localErr.DiscardToken)
+				require.Empty(blockers)
+				require.DirExists(inner)
+				return
+			}
 			require.NoError(err)
 			require.Len(blockers, 1)
 			require.Contains(blockers[0], tt.want)

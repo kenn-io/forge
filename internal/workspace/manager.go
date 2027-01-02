@@ -4171,6 +4171,7 @@ func (m *Manager) cleanupWorkspaceArtifactsForDeleteLocked(
 		branches[i].ExpectedOID = before["refs/heads/"+branches[i].Name]
 	}
 	var inspectedNested []string
+	var movedRefBlocker string
 	if state.Live && before != nil {
 		var files []string
 		files, inspectedNested = m.unforcedDeleteBlockers(ctx, ws)
@@ -4182,7 +4183,7 @@ func (m *Manager) cleanupWorkspaceArtifactsForDeleteLocked(
 			// A renamed or deleted branch puts nothing at risk by itself.
 			vanished := after[ref] == "" && ref != "HEAD"
 			if after[ref] != before[ref] && !vanished {
-				files = append(files, fmt.Sprintf("(%s moved to %.7s while sessions were stopping; deleting may lose new commits)", ref, after[ref]))
+				movedRefBlocker = fmt.Sprintf("(%s moved to %.7s while sessions were stopping; deleting may lose new commits)", ref, after[ref])
 				break
 			}
 		}
@@ -4198,9 +4199,7 @@ func (m *Manager) cleanupWorkspaceArtifactsForDeleteLocked(
 			}
 			return &dirtyWorktreeError{files: []string{fmt.Sprintf("(ref check failed: %v)", err)}}
 		}
-		if moved != "" {
-			return &dirtyWorktreeError{files: []string{moved}}
-		}
+		movedRefBlocker = moved
 	}
 	if checkLocalCommits {
 		if err := m.checkWorkspaceLocalOnlyCommits(ctx, gitDir, ws, discardToken); err != nil {
@@ -4212,6 +4211,9 @@ func (m *Manager) cleanupWorkspaceArtifactsForDeleteLocked(
 			}
 			return &dirtyWorktreeError{files: []string{fmt.Sprintf("(commit check failed: %v)", err)}}
 		}
+	}
+	if movedRefBlocker != "" {
+		return &dirtyWorktreeError{files: []string{movedRefBlocker}}
 	}
 	if m.beforeLockedWorktreeRemove != nil {
 		m.beforeLockedWorktreeRemove()

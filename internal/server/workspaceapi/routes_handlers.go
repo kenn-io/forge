@@ -3610,6 +3610,9 @@ func (s *Handler) DeleteWorkspace(
 		if !stopOnDisconnect() {
 			return ctx.Err()
 		}
+		if s.beforeDeleteAdmit != nil {
+			s.beforeDeleteAdmit(input.ID)
+		}
 		started, err := s.db.BeginWorkspaceDeletion(admitCtx, input.ID)
 		if err != nil {
 			return err

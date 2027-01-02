@@ -463,18 +463,22 @@ func lateDeleteFixture(t *testing.T) (*Manager, *Workspace, string) {
 }
 
 // An agent can commit as it shuts down. The checkout is clean afterwards, but
-// deleting its branch would leave no ref to the commit.
+// deleting its branch would leave no ref to the commit. Clean late commits
+// return a fresh LocalOnlyCommitsError so the caller confirms the new commits
+// instead of escalating to a force delete; moved refs that are no longer on
+// HEAD still refuse with a dirty-ref blocker.
 func TestDeleteKeepsCommitsMadeDuringShutdown(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
-		name          string
-		after         []string
-		force         bool
-		reason        string
-		detachedStart bool
+		name              string
+		after             []string
+		force             bool
+		reason            string
+		expectLocalCommit bool
+		detachedStart     bool
 	}{
-		{name: "on the branch", reason: "HEAD moved to "},
-		{name: "on a detached HEAD", detachedStart: true, reason: "HEAD moved to "},
+		{name: "on the branch", expectLocalCommit: true},
+		{name: "on a detached HEAD", detachedStart: true, expectLocalCommit: true},
 		{name: "with HEAD moved back", after: []string{"checkout", "--detach", "HEAD~1"}, reason: "refs/heads/kenn-forge/issue-7 moved to "},
 		{name: "forced", force: true},
 	} {
@@ -497,12 +501,34 @@ func TestDeleteKeepsCommitsMadeDuringShutdown(t *testing.T) {
 
 			dirty, err := manager.Delete(t.Context(), ws.ID, tt.force, commitLate)
 
-			require.NoError(err)
 			if tt.force {
+				require.NoError(err)
 				require.Empty(dirty)
 				require.NoDirExists(ws.WorktreePath)
 				return
 			}
+			if tt.expectLocalCommit {
+				localErr, ok := errors.AsType[*LocalOnlyCommitsError](err)
+				require.True(ok, "want *LocalOnlyCommitsError, got %T (%v)", err, err)
+				require.Equal(1, localErr.Count)
+				require.NotEmpty(localErr.DiscardToken)
+				require.Empty(dirty)
+				require.DirExists(ws.WorktreePath)
+				stored, getErr := manager.Get(t.Context(), ws.ID)
+				require.NoError(getErr)
+				require.NotNil(stored)
+
+				dirty, err = manager.DeleteWithOptions(t.Context(), ws.ID, DeleteOptions{
+					DiscardCommits: true,
+					DiscardToken:   localErr.DiscardToken,
+				}, nil)
+				require.NoError(err)
+				require.Empty(dirty)
+				require.NoDirExists(ws.WorktreePath)
+				return
+			}
+
+			require.NoError(err)
 			require.Len(dirty, 1)
 			require.Contains(dirty[0], tt.reason+commit[:7])
 			require.DirExists(ws.WorktreePath)
@@ -510,16 +536,6 @@ func TestDeleteKeepsCommitsMadeDuringShutdown(t *testing.T) {
 			require.NoError(err)
 			require.NotNil(stored)
 
-			// The commit now predates the delete, so an unconfirmed retry refuses
-			// when it would discard the commit, and a confirmed retry goes ahead.
-			if tt.after == nil {
-				dirty, err = manager.Delete(t.Context(), ws.ID, false, nil)
-				localErr, ok := errors.AsType[*LocalOnlyCommitsError](err)
-				require.True(ok, "want *LocalOnlyCommitsError, got %T (%v)", err, err)
-				require.Equal(1, localErr.Count)
-				require.Empty(dirty)
-				require.DirExists(ws.WorktreePath)
-			}
 			dirty, err = manager.DeleteWithOptions(t.Context(), ws.ID, DeleteOptions{DiscardCommits: true}, nil)
 			require.NoError(err)
 			require.Empty(dirty)

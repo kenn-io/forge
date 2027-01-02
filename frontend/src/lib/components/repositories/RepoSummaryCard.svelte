@@ -14,6 +14,7 @@
     localDateTimeLabel,
     repoKey,
     repoStateKey,
+    repoWebURL,
     securityHasData,
     securityStatusLabel,
     shouldShowPlatformHost,
@@ -57,7 +58,7 @@
 
   const key = $derived(repoKey(summary));
   const stateKey = $derived(repoStateKey(summary));
-  const repoURL = $derived(`https://${summary.platform_host}/${summary.owner}/${summary.name}`);
+  const repoURL = $derived(repoWebURL(summary));
   const showPlatformHost = $derived(shouldShowPlatformHost(summary));
   const syncTime = $derived(summary.last_sync_completed_at || summary.last_sync_started_at);
   const release = $derived(summary.latest_release);

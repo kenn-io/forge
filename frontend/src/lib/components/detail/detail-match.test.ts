@@ -45,4 +45,27 @@ describe("repoIdentityMatches", () => {
   it("accepts a route-only selection before the repository key is known", () => {
     expect(repoIdentityMatches(cloudDetail(cloudUUID), { ...cloudRef, repositoryKey: undefined })).toBe(true);
   });
+
+  it("matches repository owner, name, path, and host regardless of letter case", () => {
+    const githubDetail = {
+      repo_owner: "acme",
+      repo_name: "widget",
+      repo: {
+        provider: "github",
+        platform_host: "github.com",
+        platform_repo_id: 9,
+        repo_path: "acme/widget",
+      },
+    };
+    const mixedCaseRef: DetailRefLike = {
+      provider: "github",
+      platformHost: "GitHub.com",
+      owner: "Acme",
+      name: "Widget",
+      repoPath: "Acme/Widget",
+      number: 1,
+    };
+
+    expect(repoIdentityMatches(githubDetail, mixedCaseRef)).toBe(true);
+  });
 });

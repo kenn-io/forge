@@ -11,4 +11,5 @@ export interface WorkspaceRepositorySummary {
   private?: boolean;
   provider: string;
   repo_path: string;
+  web_url?: string;
 }

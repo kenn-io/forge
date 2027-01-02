@@ -224,6 +224,9 @@ type resolveItemResponse struct {
 	ItemType    string `json:"item_type" doc:"'pr' or 'issue'"`
 	Number      int    `json:"number"`
 	RepoTracked bool   `json:"repo_tracked"`
+	Owner       string `json:"owner,omitempty" doc:"Canonical repository owner for the tracked repository."`
+	Name        string `json:"name,omitempty" doc:"Canonical repository name for the tracked repository."`
+	RepoPath    string `json:"repo_path,omitempty" doc:"Canonical repository path for the tracked repository."`
 }
 
 type DiffResponse = httpapi.DiffResponse

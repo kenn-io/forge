@@ -78,6 +78,9 @@ func EnrichProviderState(
 		if repository.Repository.Private != nil {
 			workspace.RepoPrivate = repository.Repository.Private
 		}
+		if webURL := strings.TrimSpace(repository.Repository.WebURL); webURL != "" {
+			workspace.RepoWebURL = webURL
+		}
 		itemType := strings.ToLower(strings.TrimSpace(workspace.ItemType))
 		itemNumber := workspace.ItemNumber
 		if itemType == db.WorkspaceItemTypeAdHoc && workspace.AssociatedPRNumber != nil {

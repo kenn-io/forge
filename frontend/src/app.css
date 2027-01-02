@@ -659,6 +659,9 @@ a:hover {
   height: auto;
   border-radius: var(--radius-sm);
 }
+.markdown-body img[height]:not([width]) {
+  height: revert;
+}
 /* GitHub's (Primer) table layout model: shrink-wrap to content, cap at
    the container, scroll on overflow. Auto table layout then gives compact
    columns their content width and wraps or scrolls wide ones, so text

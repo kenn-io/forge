@@ -40,6 +40,7 @@
     revealWhenNear,
     targetBudgetForScroll,
   } from "../../utils/render-budget.js";
+  import { singleProviderDisplayLabel } from "../../api/provider-labels.js";
   import { buildPullRequestFilesRoute, buildPullRequestRoute, type PullRequestRouteRef } from "../../routes.js";
 
   const { pulls, sync, grouping, collapsedRepos, settings, detail } = getStores();
@@ -49,6 +50,9 @@
   const { toggleSidebar } = getSidebar();
 
   const activeWorktreeKey = $derived(hostState.getActiveWorktreeKey?.());
+  const syncProviderLabel = $derived(
+    singleProviderDisplayLabel((settings.getConfiguredRepos?.() ?? []).map((repo) => repo.provider)),
+  );
   const groupingMode = $derived(grouping.getGroupingMode());
   // Playwright-measured with the local PR filter icon and sidebar toggle:
   // the full PR filter row needs 423px, so collapse with a small buffer.
@@ -586,8 +590,13 @@
       </p>
     {:else if visiblePulls.length === 0 && sync.getSyncState()?.running && pulls.getPulls().length === 0}
       <div class="state-message sync-message">
-        <StatusDot status="working" label="Syncing pull requests from GitHub" size={6} animated />
-        <span aria-hidden="true">Syncing from GitHub…</span>
+        <StatusDot
+          status="working"
+          label={syncProviderLabel ? `Syncing pull requests from ${syncProviderLabel}` : "Syncing pull requests"}
+          size={6}
+          animated
+        />
+        <span aria-hidden="true">{syncProviderLabel ? `Syncing from ${syncProviderLabel}…` : "Syncing…"}</span>
       </div>
     {:else if visiblePulls.length === 0 && !sync.getSyncState()?.last_run_at && pulls.getPulls().length === 0}
       <p class="state-message">Waiting for first sync…</p>

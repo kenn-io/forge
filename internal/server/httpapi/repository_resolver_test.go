@@ -161,4 +161,29 @@ func TestRepositoryResolverRefFromPartsAppliesCanonicalDefaults(t *testing.T) {
 	assert.Equal(t, string(platform.KindGitHub), ref.Provider)
 	assert.Equal(t, platform.DefaultGitHubHost, ref.PlatformHost)
 	assert.Equal(t, "acme/widget", ref.RepoPath)
+	assert.Empty(t, ref.WebURL)
+}
+
+func TestRepositoryResolverRefCarriesNormalizedWebURL(t *testing.T) {
+	resolver := NewRepositoryResolver(RepositoryResolverDeps{})
+
+	giteaRef := resolver.Ref(db.Repo{
+		Platform:     string(platform.KindGitea),
+		PlatformHost: "gitea.example.test:3000",
+		Owner:        "acme",
+		Name:         "widget",
+		RepoPath:     "acme/widget",
+		WebURL:       "http://gitea.example.test:3000/acme/widget",
+	})
+	assert.Equal(t, "http://gitea.example.test:3000/acme/widget", giteaRef.WebURL)
+
+	bbRef := resolver.Ref(db.Repo{
+		Platform:     string(platform.KindBitbucket),
+		PlatformHost: "bitbucket.example.com",
+		Owner:        "ACME",
+		Name:         "widget",
+		RepoPath:     "ACME/widget",
+		WebURL:       "https://bitbucket.example.com/projects/ACME/repos/widget/browse",
+	})
+	assert.Equal(t, "https://bitbucket.example.com/projects/ACME/repos/widget", bbRef.WebURL)
 }

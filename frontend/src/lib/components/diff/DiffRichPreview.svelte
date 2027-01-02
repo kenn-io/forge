@@ -30,6 +30,8 @@
     provider: string;
     platformHost?: string | undefined;
     itemURL?: string | undefined;
+    webURL?: string | undefined;
+    defaultBranch?: string | undefined;
     owner: string;
     name: string;
     repoPath: string;
@@ -55,6 +57,8 @@
     provider,
     platformHost,
     itemURL,
+    webURL,
+    defaultBranch,
     owner,
     name,
     repoPath,
@@ -70,7 +74,7 @@
     textDiff,
     loadFileContext,
   }: Props = $props();
-  const repoContext = $derived({ provider, platformHost, itemURL, owner, name, repoPath });
+  const repoContext = $derived({ provider, platformHost, itemURL, webURL, defaultBranch, owner, name, repoPath });
   const { diff: diffStore } = getStores();
 
   type ReviewThreadPlacement = {

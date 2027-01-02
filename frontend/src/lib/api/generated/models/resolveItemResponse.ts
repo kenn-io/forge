@@ -7,6 +7,12 @@ export interface ResolveItemResponse {
   readonly $schema?: string;
   /** 'pr' or 'issue' */
   item_type: string;
+  /** Canonical repository name for the tracked repository. */
+  name?: string;
   number: number;
+  /** Canonical repository owner for the tracked repository. */
+  owner?: string;
+  /** Canonical repository path for the tracked repository. */
+  repo_path?: string;
   repo_tracked: boolean;
 }

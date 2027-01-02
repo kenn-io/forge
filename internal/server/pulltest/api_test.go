@@ -2458,6 +2458,19 @@ func TestResolveItem_PR(t *testing.T) {
 	require.Equal("pr", resp.JSON200.ItemType)
 	require.EqualValues(42, resp.JSON200.Number)
 	require.True(resp.JSON200.RepoTracked)
+	require.Equal(new("acme"), resp.JSON200.Owner)
+	require.Equal(new("widget"), resp.JSON200.Name)
+	require.Equal(new("acme/widget"), resp.JSON200.RepoPath)
+
+	mixedResp, err := client.HTTP.ResolveRepoItemWithResponse(t.Context(), &generated.ResolveRepoItemRequestOptions{PathParams: &generated.ResolveRepoItemPath{Provider: "gh", Owner: "Acme", Name: "Widget", Number: int64(42)}})
+	require.NoError(err)
+	require.Equal(http.StatusOK, mixedResp.StatusCode)
+	require.NotNil(mixedResp.JSON200)
+	require.Equal("pr", mixedResp.JSON200.ItemType)
+	require.True(mixedResp.JSON200.RepoTracked)
+	require.Equal(new("acme"), mixedResp.JSON200.Owner)
+	require.Equal(new("widget"), mixedResp.JSON200.Name)
+	require.Equal(new("acme/widget"), mixedResp.JSON200.RepoPath)
 }
 
 func TestProviderPullRouteResolvesEscapedGitLabRepoPath(t *testing.T) {

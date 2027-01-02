@@ -673,6 +673,10 @@ func (s *Handlers) ResolveItem(
 	}
 	providerKind := httpapi.ProviderKind(repo.Repo)
 	providerHost := httpapi.ProviderHost(repo.Repo)
+	canonicalRepoPath := strings.TrimSpace(repo.RepoPath)
+	if canonicalRepoPath == "" {
+		canonicalRepoPath = repo.Owner + "/" + repo.Name
+	}
 	// GitLab and Bitbucket number issues and pull requests separately, so
 	// only their hints select between two items sharing a number.
 	itemTypeHint := requestedItemType
@@ -708,6 +712,9 @@ func (s *Handlers) ResolveItem(
 				ItemType:    itemType,
 				Number:      number,
 				RepoTracked: true,
+				Owner:       repo.Owner,
+				Name:        repo.Name,
+				RepoPath:    canonicalRepoPath,
 			},
 		}, nil
 	}
@@ -777,6 +784,9 @@ func (s *Handlers) ResolveItem(
 				ItemType:    itemType,
 				Number:      number,
 				RepoTracked: true,
+				Owner:       repo.Owner,
+				Name:        repo.Name,
+				RepoPath:    canonicalRepoPath,
 			},
 		}, nil
 	}
@@ -887,6 +897,9 @@ func (s *Handlers) ResolveItem(
 			ItemType:    resolvedType,
 			Number:      number,
 			RepoTracked: true,
+			Owner:       repo.Owner,
+			Name:        repo.Name,
+			RepoPath:    canonicalRepoPath,
 		},
 	}, nil
 }

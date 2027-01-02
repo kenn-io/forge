@@ -2141,4 +2141,25 @@ describe("IssueDetail task body saves", () => {
       base,
     );
   });
+
+  it("uses the active provider name for issue external links and sync status", () => {
+    const detail = issueDetail();
+    detail.repo.provider = "gitlab";
+    detail.repo.platform_host = "gitlab.com";
+    detail.platform_host = "gitlab.com";
+
+    renderIssueDetail(detail, undefined, {
+      detailSyncing: true,
+    });
+
+    expect(screen.getByTitle("Open on GitLab")).toBeTruthy();
+    expect(screen.getByTitle("Syncing from GitLab")).toBeTruthy();
+  });
+
+  it("keeps issue refresh enabled when the route differs only by letter case", async () => {
+    const view = renderIssueDetail(issueDetail());
+    await view.rerender({ owner: "Acme", name: "Widget", repoPath: "Acme/Widget" });
+
+    expect((screen.getByRole("button", { name: "Refresh detail" }) as HTMLButtonElement).disabled).toBe(false);
+  });
 });

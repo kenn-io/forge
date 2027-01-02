@@ -1383,6 +1383,27 @@ describe("PullDetail activity refresh", () => {
     expect(screen.getByRole("status", { name: "Syncing from GitHub" })).toBeTruthy();
   });
 
+  it("uses the active provider name for pull-request external links and sync status", () => {
+    const detail = pullDetail();
+    detail.repo.provider = "gitlab";
+    detail.repo.platform_host = "gitlab.com";
+    detail.platform_host = "gitlab.com";
+
+    renderPullDetail(detail, undefined, undefined, {
+      detailSyncing: true,
+    });
+
+    expect(screen.getByRole("status", { name: "Syncing from GitLab" })).toBeTruthy();
+    expect(screen.getByTitle("Open on GitLab")).toBeTruthy();
+  });
+
+  it("keeps pull-request refresh enabled when the route differs only by letter case", async () => {
+    const view = renderPullDetail(pullDetail());
+    await view.rerender({ owner: "Acme", name: "Widget", repoPath: "Acme/Widget" });
+
+    expect((screen.getByRole("button", { name: "Refresh detail" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it("blocks manual refresh while pull-request detail navigation is loading or stale", async () => {
     const loading = renderPullDetail(pullDetail(), undefined, undefined, { detailLoading: true });
     const loadingButton = screen.getByRole("button", { name: "Refresh detail" });

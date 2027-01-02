@@ -36,6 +36,7 @@
     revealWhenNear,
     targetBudgetForScroll,
   } from "../../utils/render-budget.js";
+  import { singleProviderDisplayLabel } from "../../api/provider-labels.js";
   import { buildIssueRoute, type IssueRouteRef } from "../../routes.js";
 
   const { issues, sync, grouping, collapsedRepos, settings } = getStores();
@@ -61,6 +62,9 @@
     issues.setIssueSearchQuery,
   );
   const listError = $derived(issues.getIssuesError());
+  const syncProviderLabel = $derived(
+    singleProviderDisplayLabel((settings.getConfiguredRepos?.() ?? []).map((repo) => repo.provider)),
+  );
   const effectiveSearch = $derived(issues.getEffectiveIssueSearchQuery?.() ?? issues.getIssueSearchQuery() ?? "");
   const includedSearchTeams = $derived(parseSearchQuery(effectiveSearch).includeTeams);
   $effect(() => syncSearchTeamMembers(runtime, includedSearchTeams, { refreshTrigger: issues.getRefreshRevision() }));
@@ -431,8 +435,13 @@
       </p>
     {:else if issues.getIssues().length === 0 && sync.getSyncState()?.running}
       <div class="state-message sync-message">
-        <StatusDot status="working" label="Syncing issues from GitHub" size={6} animated />
-        <span aria-hidden="true">Syncing from GitHub…</span>
+        <StatusDot
+          status="working"
+          label={syncProviderLabel ? `Syncing issues from ${syncProviderLabel}` : "Syncing issues"}
+          size={6}
+          animated
+        />
+        <span aria-hidden="true">{syncProviderLabel ? `Syncing from ${syncProviderLabel}…` : "Syncing…"}</span>
       </div>
     {:else if issues.getIssues().length === 0 && !sync.getSyncState()?.last_run_at}
       <p class="state-message">Waiting for first sync…</p>

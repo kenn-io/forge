@@ -36,11 +36,24 @@ export function initMarkdownVideoPlayers(
     const frame = video.parentElement!;
     // Set when the source has a file name (markdown.ts::normalizePlayer).
     const fileName = video.dataset["fileName"];
-    // The author's poster, muted, and loop settings carry over. VideoPlayer
-    // has no props for muted and loop, so they go on its own <video>.
+    // The author's poster, muted, loop, and dimension settings carry over.
+    // VideoPlayer has no props for muted, loop, or dimensions, so they go on
+    // the frame and its own <video>.
     const muted = video.hasAttribute("muted");
     const loop = video.loop;
     const poster = video.getAttribute("poster");
+    const widthAttr = video.getAttribute("width")?.trim() || null;
+    const heightAttr = video.getAttribute("height")?.trim() || null;
+    const numericWidth = widthAttr && /^\d+(?:\.\d+)?(?:px)?$/i.test(widthAttr) ? parseFloat(widthAttr) : null;
+    const numericHeight = heightAttr && /^\d+(?:\.\d+)?(?:px)?$/i.test(heightAttr) ? parseFloat(heightAttr) : null;
+    if (widthAttr) {
+      if (/^\d+(?:\.\d+)?%$/.test(widthAttr)) {
+        frame.style.width = widthAttr;
+        frame.style.maxWidth = "100%";
+      } else if (numericWidth !== null && numericWidth > 0) {
+        frame.style.maxWidth = `${numericWidth}px`;
+      }
+    }
     let duration = $state<number | undefined>();
     const instance = mount(VideoPlayer, {
       target: frame,
@@ -59,6 +72,14 @@ export function initMarkdownVideoPlayers(
         videoAttachment: (player: HTMLVideoElement) => {
           player.defaultMuted = player.muted = muted;
           player.loop = loop;
+          if (widthAttr) player.setAttribute("width", widthAttr);
+          if (heightAttr) player.setAttribute("height", heightAttr);
+          if (numericWidth !== null && numericWidth > 0 && numericHeight !== null && numericHeight > 0) {
+            player.style.aspectRatio = `${numericWidth} / ${numericHeight}`;
+          }
+          if (numericHeight !== null && numericHeight > 0) {
+            player.style.maxHeight = `${numericHeight}px`;
+          }
         },
         class: "markdown-video-player",
       },

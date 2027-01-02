@@ -36,7 +36,7 @@ import {
   settledMarkdownMediaOutcomes,
   type MarkdownMediaCandidate,
 } from "./markdown-media.js";
-import type { ItemReferenceType } from "./item-reference.js";
+import type { ItemReferenceType, ResolvableItemReference } from "./item-reference.js";
 
 export interface RepoContext {
   provider: string;
@@ -45,6 +45,8 @@ export interface RepoContext {
   name: string;
   repoPath: string;
   itemURL?: string | undefined;
+  webURL?: string | undefined;
+  defaultBranch?: string | undefined;
 }
 
 export class MarkdownRenderError extends Schema.TaggedError<MarkdownRenderError>()("MarkdownRenderError", {
@@ -59,6 +61,7 @@ type ItemRefToken = Tokens.Generic & {
   owner: string;
   name: string;
   repoPath: string;
+  webURL?: string | undefined;
   number: number;
   itemType?: ItemReferenceType | undefined;
   text: string;
@@ -73,12 +76,98 @@ function assertItemRefToken(token: Tokens.Generic): asserts token is ItemRefToke
     typeof token.owner !== "string" ||
     typeof token.name !== "string" ||
     typeof token.repoPath !== "string" ||
+    (token.webURL !== undefined && typeof token.webURL !== "string") ||
     typeof token.number !== "number" ||
     (token.itemType !== undefined && token.itemType !== "pr" && token.itemType !== "issue") ||
     typeof token.text !== "string"
   ) {
     throw new Error("Unexpected itemRef token shape");
   }
+}
+
+function encodeRepoPathSegments(repoPath: string): string {
+  return repoPath
+    .split("/")
+    .filter(Boolean)
+    .map((part) => encodeURIComponent(part))
+    .join("/");
+}
+
+function repoOrigin(repo: RepoContext): string | null {
+  const host = resolvedPlatformHost(repo.provider, repo.platformHost).toLowerCase();
+  for (const candidate of [repo.webURL, repo.itemURL]) {
+    if (!candidate) continue;
+    try {
+      const parsed = new URL(candidate);
+      if ((parsed.protocol === "http:" || parsed.protocol === "https:") && parsed.host.toLowerCase() === host) {
+        return parsed.origin;
+      }
+    } catch {
+      // Ignore malformed URLs and fall back to the next candidate.
+    }
+  }
+  return null;
+}
+
+function repoWebBaseURL(repo: RepoContext): string {
+  const host = resolvedPlatformHost(repo.provider, repo.platformHost);
+  const trimmed = repo.webURL?.trim();
+  if (trimmed) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        let base = trimmed.replace(/\/+$/, "");
+        if (
+          canonicalProvider(repo.provider) === "bitbucket" &&
+          host.toLowerCase() !== "bitbucket.org" &&
+          base.endsWith("/browse")
+        ) {
+          base = base.slice(0, -"/browse".length);
+        }
+        return base;
+      }
+    } catch {
+      // Fall through to origin + repoPath.
+    }
+  }
+  const origin = repoOrigin(repo) ?? `https://${host}`;
+  if (canonicalProvider(repo.provider) === "bitbucket" && host.toLowerCase() !== "bitbucket.org") {
+    return `${origin}/projects/${encodeURIComponent(repo.owner)}/repos/${encodeURIComponent(repo.name)}`;
+  }
+  return `${origin}/${encodeRepoPathSegments(repo.repoPath)}`;
+}
+
+function sameRepoWebURL(repo: RepoContext): string | undefined {
+  if (repo.webURL?.trim()) return repoWebBaseURL(repo);
+  const origin = repoOrigin(repo);
+  return origin ? repoWebBaseURL(repo) : undefined;
+}
+
+function crossRepoWebURL(repo: RepoContext, owner: string, name: string, repoPath: string): string | undefined {
+  const origin = repoOrigin(repo);
+  if (!origin) return undefined;
+  const host = resolvedPlatformHost(repo.provider, repo.platformHost);
+  if (canonicalProvider(repo.provider) === "bitbucket" && host.toLowerCase() !== "bitbucket.org") {
+    return `${origin}/projects/${encodeURIComponent(owner)}/repos/${encodeURIComponent(name)}`;
+  }
+  return `${origin}/${encodeRepoPathSegments(repoPath)}`;
+}
+
+function parseGitLabShortItemHref(href: string, repo: RepoContext): ResolvableItemReference | null {
+  if (canonicalProvider(repo.provider) !== "gitlab") return null;
+  const match = href.match(/^([#!])(\d+)$/);
+  if (!match) return null;
+  const webURL = sameRepoWebURL(repo);
+  return {
+    provider: repo.provider,
+    platformHost: repo.platformHost,
+    owner: repo.owner,
+    name: repo.name,
+    repoPath: repo.repoPath,
+    ...(webURL ? { webURL } : {}),
+    number: parseInt(match[2]!, 10),
+    itemType: match[1] === "!" ? "pr" : "issue",
+  };
 }
 
 function renderItemRefToken(token: Tokens.Generic): string {
@@ -88,15 +177,17 @@ function renderItemRefToken(token: Tokens.Generic): string {
 
 export function providerItemRefExtension(repo?: RepoContext): TokenizerAndRendererExtension {
   const supportsBangMR = canonicalProvider(repo?.provider ?? "") === "gitlab";
+  const crossStartRe = new RegExp(`(^|[^\\w./&-])[\\w.-]+(?:/[\\w.-]+)+${supportsBangMR ? "[#!]" : "#"}\\d`);
   return {
     name: "itemRef",
     level: "inline",
     start(src: string): number | undefined {
-      const marker = supportsBangMR ? "[#!]" : "#";
-      const crossIdx = src.search(new RegExp(`[\\w.-]+/[\\w./-]+${marker}\\d`));
-      // Bare: look for # preceded by start or non-word
-      const bareIdx = src.search(/(^|[^\w])#\d/);
-      const mrBareIdx = supportsBangMR ? src.search(/(^|[^\w])!\d/) : -1;
+      const crossMatch = crossStartRe.exec(src);
+      const crossIdx = crossMatch ? crossMatch.index + crossMatch[1]!.length : -1;
+      // Bare: look for # or ! preceded by start or non-word, excluding `&` so
+      // HTML numeric character entities (`&#39;`, `&#35;17`) stay intact.
+      const bareIdx = src.search(/(^|[^\w&])#\d/);
+      const mrBareIdx = supportsBangMR ? src.search(/(^|[^\w&])!\d/) : -1;
       const adjusted = bareIdx >= 0 && src[bareIdx] !== "#" ? bareIdx + 1 : bareIdx;
       const adjustedMR = mrBareIdx >= 0 && src[mrBareIdx] !== "!" ? mrBareIdx + 1 : mrBareIdx;
       return [crossIdx, adjusted, adjustedMR].filter((idx) => idx >= 0).sort((a, b) => a - b)[0];
@@ -104,35 +195,44 @@ export function providerItemRefExtension(repo?: RepoContext): TokenizerAndRender
     tokenizer(
       this: { lexer?: { state?: { inLink?: boolean; inRawBlock?: boolean } } },
       src: string,
+      tokens: Tokens.Generic[],
     ): ItemRefToken | undefined {
       const state = this.lexer?.state;
       if (state?.inLink || state?.inRawBlock || !repo) return undefined;
+      const prevChar = tokens.length > 0 ? (tokens[tokens.length - 1]?.raw.slice(-1) ?? "") : "";
 
-      const crossMatch = src.match(/^([\w.-]+(?:\/[\w.-]+)+)([#!])(\d+)(?!\w)/);
-      if (crossMatch) {
-        const repoPath = crossMatch[1]!;
-        const marker = crossMatch[2]!;
-        if (marker === "!" && !supportsBangMR) return undefined;
-        const parts = repoPath.split("/");
-        const name = parts.pop()!;
-        const owner = parts.join("/");
-        return {
-          type: "itemRef",
-          raw: crossMatch[0],
-          provider: repo.provider,
-          platformHost: repo.platformHost,
-          owner,
-          name,
-          repoPath,
-          number: parseInt(crossMatch[3]!, 10),
-          itemType: marker === "!" ? "pr" : supportsBangMR ? "issue" : undefined,
-          text: crossMatch[0],
-        };
+      if (prevChar === "" || !/[\w./&-]/.test(prevChar)) {
+        const crossMatch = src.match(/^([\w.-]+(?:\/[\w.-]+)+)([#!])(\d+)(?!\w)/);
+        if (crossMatch) {
+          const repoPath = crossMatch[1]!;
+          const marker = crossMatch[2]!;
+          if (marker === "!" && !supportsBangMR) return undefined;
+          const parts = repoPath.split("/");
+          const name = parts.pop()!;
+          const owner = parts.join("/");
+          const webURL = crossRepoWebURL(repo, owner, name, repoPath);
+          return {
+            type: "itemRef",
+            raw: crossMatch[0],
+            provider: repo.provider,
+            platformHost: repo.platformHost,
+            owner,
+            name,
+            repoPath,
+            ...(webURL ? { webURL } : {}),
+            number: parseInt(crossMatch[3]!, 10),
+            itemType: marker === "!" ? "pr" : supportsBangMR ? "issue" : undefined,
+            text: crossMatch[0],
+          };
+        }
       }
+
+      if (prevChar !== "" && /[\w&]/.test(prevChar)) return undefined;
 
       if (supportsBangMR) {
         const mrBareMatch = src.match(/^!(\d+)(?!\w)/);
         if (mrBareMatch) {
+          const webURL = sameRepoWebURL(repo);
           return {
             type: "itemRef",
             raw: mrBareMatch[0],
@@ -141,6 +241,7 @@ export function providerItemRefExtension(repo?: RepoContext): TokenizerAndRender
             owner: repo.owner,
             name: repo.name,
             repoPath: repo.repoPath,
+            ...(webURL ? { webURL } : {}),
             number: parseInt(mrBareMatch[1]!, 10),
             itemType: "pr",
             text: mrBareMatch[0],
@@ -150,6 +251,7 @@ export function providerItemRefExtension(repo?: RepoContext): TokenizerAndRender
 
       const bareMatch = src.match(/^#(\d+)(?!\w)/);
       if (bareMatch) {
+        const webURL = sameRepoWebURL(repo);
         return {
           type: "itemRef",
           raw: bareMatch[0],
@@ -158,6 +260,7 @@ export function providerItemRefExtension(repo?: RepoContext): TokenizerAndRender
           owner: repo.owner,
           name: repo.name,
           repoPath: repo.repoPath,
+          ...(webURL ? { webURL } : {}),
           number: parseInt(bareMatch[1]!, 10),
           itemType: supportsBangMR ? "issue" : undefined,
           text: bareMatch[0],
@@ -245,8 +348,8 @@ function forgeRender(
   // tasks inside one, alerts included, take no index. Otherwise indices would
   // drift from the source and clicks would mutate the wrong line.
   let blockquoteDepth = 0;
-  const generatedPlayer = (source: string): string =>
-    `<video ${MEDIA_GENERATED_ATTR}="${mediaNonce}" src="${escapeHtml(source)}"></video>\n`;
+  const generatedPlayer = (source: string, inline = false): string =>
+    `<video ${MEDIA_GENERATED_ATTR}="${mediaNonce}" src="${escapeHtml(source)}"></video>${inline ? "" : "\n"}`;
 
   const renderer: RendererObject = {
     // A pasted provider URL for a pull request or issue on the rendering
@@ -254,7 +357,8 @@ function forgeRender(
     // bare autolinked URLs and [text](url) links through this same hook, so
     // both forms stay inside kenn-forge instead of opening the provider site.
     link(token) {
-      const ref = repo ? parseProviderItemURL(token.href, repo) : null;
+      if (!repo) return false;
+      const ref = parseProviderItemURL(token.href, repo) ?? parseGitLabShortItemHref(token.href, repo);
       if (!ref) return false;
       const text = this.parser.parseInline(token.tokens);
       return `<a ${itemReferenceAnchorAttributes(ref)}>${text}</a>`;
@@ -272,7 +376,7 @@ function forgeRender(
       if (!repo || canonicalProvider(repo.provider) !== "gitlab") return false;
       const path = token.href.split(/[?#]/, 1)[0] ?? "";
       if (!GITLAB_VIDEO_EXTENSION.test(path)) return false;
-      return generatedPlayer(gitLabUploadURL(token.href, repo)?.toString() ?? token.href);
+      return generatedPlayer(gitLabUploadURL(token.href, repo)?.toString() ?? token.href, true);
     },
     // kit-ui shows unknown and unmatched tags as text, which also reveals tasks
     // in an unclosed comment that task-list.ts does not count. The source is
@@ -323,8 +427,67 @@ function forgeRender(
 function finishDocument(root: HTMLElement, repo: RepoContext | undefined, mediaNonce: string): void {
   unlinkKennAddresses(root);
   if (repo) rewriteRepositoryURLs(root, repo);
+  if (repo && canonicalProvider(repo.provider) === "gitlab") applyGitLabMediaAttributes(root);
   nameTaskCheckboxes(root);
   normalizeMarkdownVideos(root, repo, mediaNonce);
+}
+
+function parseGitLabMediaDimension(raw: string): string | null {
+  const match = raw.trim().match(/^(\d+(?:\.\d+)?)(px|%)?$/i);
+  if (!match) return null;
+  const value = Number(match[1]);
+  if (!Number.isFinite(value) || value <= 0) return null;
+  const unit = match[2]?.toLowerCase() ?? "";
+  return unit === "%" ? `${match[1]}%` : match[1]!;
+}
+
+function parseGitLabMediaAttributeList(inner: string): { width?: string; height?: string } | null {
+  const trimmed = inner.trim();
+  if (!trimmed) return null;
+  let width: string | undefined;
+  let height: string | undefined;
+  let index = 0;
+  const tokenRe = /([a-zA-Z][\w-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s,]+))/y;
+  while (index < trimmed.length) {
+    while (index < trimmed.length && /[\s,]/.test(trimmed[index]!)) index++;
+    if (index >= trimmed.length) break;
+    tokenRe.lastIndex = index;
+    const match = tokenRe.exec(trimmed);
+    if (!match) return null;
+    const key = match[1]!.toLowerCase();
+    const rawValue = match[2] ?? match[3] ?? match[4] ?? "";
+    if (key === "width") {
+      const parsed = parseGitLabMediaDimension(rawValue);
+      if (!parsed) return null;
+      width = parsed;
+    } else if (key === "height") {
+      const parsed = parseGitLabMediaDimension(rawValue);
+      if (!parsed) return null;
+      height = parsed;
+    } else {
+      return null;
+    }
+    index = tokenRe.lastIndex;
+  }
+  if (!width && !height) return null;
+  return { ...(width ? { width } : {}), ...(height ? { height } : {}) };
+}
+
+function applyGitLabMediaAttributes(root: HTMLElement): void {
+  for (const media of root.querySelectorAll<HTMLElement>("img, video")) {
+    const next = media.nextSibling;
+    if (!next || next.nodeType !== Node.TEXT_NODE) continue;
+    const text = next.textContent ?? "";
+    const match = text.match(/^\{([^{}\r\n]+)\}/);
+    if (!match) continue;
+    const attrs = parseGitLabMediaAttributeList(match[1]!);
+    if (!attrs) continue;
+    if (attrs.width) media.setAttribute("width", attrs.width);
+    if (attrs.height) media.setAttribute("height", attrs.height);
+    const remainder = text.slice(match[0].length);
+    if (remainder.length === 0) next.remove();
+    else next.textContent = remainder;
+  }
 }
 
 // kit-ui keeps kenn:// links, typed as Markdown or as HTML; here they stay text.
@@ -487,15 +650,7 @@ function attachmentURL(source: string, repo: RepoContext): string | null {
   if (provider !== "gitea" && provider !== "forgejo") return null;
   if (!source.startsWith("/attachments/") && !source.startsWith("attachments/")) return null;
   const host = resolvedPlatformHost(provider, repo.platformHost);
-  let origin = `https://${host}`;
-  if (repo.itemURL) {
-    try {
-      const item = new URL(repo.itemURL);
-      if (item.protocol === "http:" || item.protocol === "https:") origin = item.origin;
-    } catch {
-      // Keep the platform host when the item URL is malformed.
-    }
-  }
+  const origin = repoOrigin(repo) ?? `https://${host}`;
   return source.startsWith("/") ? origin + source : `${origin}/${repo.repoPath}/${source}`;
 }
 
@@ -569,11 +724,54 @@ function markdownVideoHeader(doc: Document, fileName: string | null): HTMLButton
   return header;
 }
 
+function gitLabRelativeRepoFileURL(href: string, repo: RepoContext): string | null {
+  const trimmed = href.trim();
+  if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("/") || trimmed.startsWith("?")) return null;
+  if (/^[a-zA-Z][a-zA-Z\d+.-]*:/.test(trimmed)) return null;
+  const match = trimmed.match(/^([^?#]+)(\?[^#]*)?(#.*)?$/);
+  if (!match) return null;
+  const rawPath = match[1]!;
+  const query = match[2] ?? "";
+  const fragment = match[3] ?? "";
+  const isDir = rawPath.endsWith("/");
+  const stack: string[] = [];
+  for (const part of rawPath.split("/")) {
+    if (part === "" || part === ".") continue;
+    if (part === "..") {
+      if (stack.length === 0) return null;
+      stack.pop();
+      continue;
+    }
+    stack.push(part);
+  }
+  if (stack.length === 0) return null;
+  const normalizedPath = new URL(stack.join("/"), "https://markdown.invalid/").pathname.slice(1);
+  const branch = (repo.defaultBranch?.trim() || "HEAD")
+    .split("/")
+    .filter(Boolean)
+    .map((part) => encodeURIComponent(part))
+    .join("/");
+  const kind = isDir ? "tree" : "blob";
+  return `${repoWebBaseURL(repo)}/-/${kind}/${branch}/${normalizedPath}${query}${fragment}`;
+}
+
 function rewriteRepositoryURLs(root: HTMLElement, repo: RepoContext): void {
   const provider = canonicalProvider(repo.provider);
   for (const link of root.querySelectorAll("a[href]")) {
-    const source = attachmentURL(link.getAttribute("href")!, repo);
-    if (source) link.setAttribute("href", source);
+    const href = link.getAttribute("href")!;
+    const source = attachmentURL(href, repo);
+    if (source) {
+      link.setAttribute("href", source);
+      continue;
+    }
+    if (provider === "gitlab" && !link.classList.contains("item-ref")) {
+      const relativeFileURL = gitLabRelativeRepoFileURL(href, repo);
+      if (relativeFileURL) {
+        link.setAttribute("href", relativeFileURL);
+        link.setAttribute("target", "_blank");
+        link.setAttribute("rel", "noopener noreferrer");
+      }
+    }
   }
   for (const image of root.querySelectorAll("img[src]")) {
     const src = image.getAttribute("src")!;
@@ -699,7 +897,9 @@ export function renderMarkdown(raw: string, repo?: RepoContext, opts: RenderMark
   if (!raw) return Promise.resolve("");
   const interactiveTasks = !!opts.interactiveTasks;
   const collapse = !!opts.collapseSingleLineBreaks;
-  const repoKey = repo ? `${repo.provider}/${repo.platformHost ?? ""}/${repo.repoPath}\0${repo.itemURL ?? ""}` : "";
+  const repoKey = repo
+    ? `${repo.provider}/${repo.platformHost ?? ""}/${repo.repoPath}\0${repo.itemURL ?? ""}\0${repo.webURL ?? ""}\0${repo.defaultBranch ?? ""}`
+    : "";
   // A link rendered while a probe failed must not be reused after a later
   // probe confirms the video.
   const mediaKey = [...(opts.mediaOutcomes ?? [])]

@@ -11,6 +11,7 @@ import {
   portfolioSecurityTooltip,
   providerRepoStateKey,
   repoKey,
+  repoWebURL,
   shouldShowPlatformHost,
   summarizePortfolioSecurity,
   type RepoSummaryCard,
@@ -79,6 +80,64 @@ describe("repo summary labels", () => {
 
     expect(shouldShowPlatformHost(summary)).toBe(true);
     expect(repoKey(summary)).toBe("ghe.example.com/acme/widgets");
+  });
+
+  it("uses stored repository web URLs for Bitbucket Data Center and plain-HTTP Gitea", () => {
+    expect(
+      repoWebURL({
+        platform_host: "bitbucket.example.com",
+        owner: "ACME",
+        name: "widgets",
+        web_url: "https://bitbucket.example.com/projects/ACME/repos/widgets/browse",
+        repo: {
+          provider: "bitbucket",
+          platform_host: "bitbucket.example.com",
+          repo_path: "ACME/widgets",
+        },
+      }),
+    ).toBe("https://bitbucket.example.com/projects/ACME/repos/widgets/browse");
+
+    expect(
+      repoWebURL({
+        platform_host: "bitbucket.example.com",
+        owner: "ACME",
+        name: "widgets",
+        web_url: "",
+        repo: {
+          provider: "bitbucket",
+          platform_host: "bitbucket.example.com",
+          repo_path: "ACME/widgets",
+        },
+      }),
+    ).toBe("https://bitbucket.example.com/projects/ACME/repos/widgets/browse");
+
+    expect(
+      repoWebURL({
+        platform_host: "gitea.example.test:3000",
+        owner: "acme",
+        name: "widgets",
+        web_url: "http://gitea.example.test:3000/acme/widgets",
+        repo: {
+          provider: "gitea",
+          platform_host: "gitea.example.test:3000",
+          repo_path: "acme/widgets",
+        },
+      }),
+    ).toBe("http://gitea.example.test:3000/acme/widgets");
+
+    expect(
+      repoWebURL({
+        platform_host: "github.com",
+        owner: "acme",
+        name: "widgets",
+        web_url: "javascript:alert(1)",
+        repo: {
+          provider: "github",
+          platform_host: "github.com",
+          repo_path: "acme/widgets",
+        },
+      }),
+    ).toBe("https://github.com/acme/widgets");
   });
 
   it("defaults missing repo capabilities when provider identity is present", () => {

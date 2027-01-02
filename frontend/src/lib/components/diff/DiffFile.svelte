@@ -54,6 +54,8 @@
     platformHost?: string | undefined;
     repositoryKey?: RepositoryKey | undefined;
     itemURL?: string | undefined;
+    webURL?: string | undefined;
+    defaultBranch?: string | undefined;
     owner: string;
     name: string;
     repoPath: string;
@@ -79,6 +81,8 @@
     platformHost,
     repositoryKey,
     itemURL,
+    webURL,
+    defaultBranch,
     owner,
     name,
     repoPath,
@@ -97,7 +101,7 @@
   // Pierre annotations are mounted outside this component tree. Hand them the
   // whole component context so rendered markdown finds the app runtime.
   const annotationContext = getAllContexts();
-  const repoContext = $derived({ provider, platformHost, itemURL, owner, name, repoPath });
+  const repoContext = $derived({ provider, platformHost, itemURL, webURL, defaultBranch, owner, name, repoPath });
 
   const collapsed = $derived(diffStore.isFileCollapsed(owner, name, number, file.path));
   const richPreview = $derived(diffStore.getRichPreview());
@@ -802,6 +806,8 @@
             {provider}
             {platformHost}
             {itemURL}
+            {webURL}
+            {defaultBranch}
             {owner}
             {name}
             {repoPath}

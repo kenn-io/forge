@@ -298,6 +298,10 @@ func (r *RepositoryResolver) Ref(repo db.Repo) RepoRefResponse {
 	if repoPath == "" {
 		repoPath = repo.Owner + "/" + repo.Name
 	}
+	var webURL string
+	if strings.TrimSpace(repo.WebURL) != "" {
+		webURL = RepositoryWebURL(platform.Kind(provider), host, repo.Owner, repo.Name, repo.WebURL)
+	}
 	return RepoRefResponse{
 		Provider:      provider,
 		PlatformHost:  host,
@@ -306,6 +310,7 @@ func (r *RepositoryResolver) Ref(repo db.Repo) RepoRefResponse {
 		Owner:         repo.Owner,
 		Name:          repo.Name,
 		DefaultBranch: repo.DefaultBranch,
+		WebURL:        webURL,
 		Private:       repo.Private,
 		Capabilities:  r.Capabilities(platform.Kind(provider), host),
 	}

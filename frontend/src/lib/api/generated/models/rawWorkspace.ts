@@ -44,6 +44,7 @@ export interface RawWorkspace {
   projectID?: string;
   projectPath?: string;
   repoPrivate?: boolean;
+  repoWebURL?: string;
   repository: RepositoryIdentity;
   sessionBackend?: string;
   sourceItemVisible: boolean;

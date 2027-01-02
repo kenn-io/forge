@@ -712,7 +712,7 @@
 
 <section class="repo-page" {@attach overlayScrollbars({ axis: "y" })}>
   <div class="repo-page__header">
-    <PageHeader title="Repositories" description="Summary of your tracked GitHub repositories" />
+    <PageHeader title="Repositories" description="Summary of your tracked repositories" />
     <RepoMetricGrid metrics={overviewMetrics} strip />
   </div>
 

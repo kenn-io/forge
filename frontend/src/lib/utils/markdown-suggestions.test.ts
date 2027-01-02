@@ -154,6 +154,38 @@ describe("parseMarkdownSuggestions", () => {
       },
     ]);
   });
+
+  test.each([
+    ["suggestion:-2+2", { linesAbove: 2, linesBelow: 2 }],
+    ["suggestion:-2", { linesAbove: 2, linesBelow: 0 }],
+    ["suggestion:+3", { linesAbove: 0, linesBelow: 3 }],
+    ["suggestion:-0+0", { linesAbove: 0, linesBelow: 0 }],
+  ])("parses GitLab range offsets on %s", (info, rangeOffset) => {
+    const blocks = parseMarkdownSuggestions(["```" + info, "const next = true;", "```"].join("\n"));
+
+    expect(blocks).toEqual([
+      {
+        type: "suggestion",
+        key: "suggestion-0",
+        replacement: "const next = true;",
+        fenceLine: 1,
+        info,
+        rangeOffset,
+      },
+    ]);
+  });
+
+  test("leaves suggestion fences with invalid range syntax as plain markdown", () => {
+    const raw = "```suggestion:invalid\nconst next = true;\n```";
+
+    expect(parseMarkdownSuggestions(raw)).toEqual([
+      {
+        type: "markdown",
+        key: "markdown-0",
+        text: raw,
+      },
+    ]);
+  });
 });
 
 describe("buildSuggestionDiffFile", () => {
@@ -306,5 +338,45 @@ describe("buildSuggestionDiffFile", () => {
       { type: "add", new_num: 10, content: "replacement()" },
       { type: "context", old_num: 11, new_num: 11, content: "after()" },
     ]);
+  });
+
+  test("numbers added lines from the first target line when a GitLab range expands above the anchor", () => {
+    const { start_line: _startLine, ...baseThread } = thread;
+    const anchoredThread: ReviewThread = {
+      ...baseThread,
+      line: 10,
+      new_line: 10,
+    };
+    const expandedContext: ReviewThreadContext = {
+      path: "src/review.ts",
+      lineLabel: "src/review.ts:8-11",
+      outdated: false,
+      lines: [
+        { key: "7", type: "context", oldNum: 7, newNum: 7, content: "before()", target: false },
+        { key: "8", type: "context", oldNum: 8, newNum: 8, content: "line8()", target: true },
+        { key: "9", type: "context", oldNum: 9, newNum: 9, content: "line9()", target: true },
+        { key: "10", type: "context", oldNum: 10, newNum: 10, content: "line10()", target: true },
+        { key: "11", type: "context", oldNum: 11, newNum: 11, content: "line11()", target: true },
+        { key: "12", type: "context", oldNum: 12, newNum: 12, content: "after()", target: false },
+      ],
+    };
+
+    const file = buildSuggestionDiffFile(anchoredThread, expandedContext, "combined()");
+    expect(file.hunks[0]).toEqual({
+      old_start: 7,
+      old_count: 6,
+      new_start: 7,
+      new_count: 3,
+      section: "Suggested change",
+      lines: [
+        { type: "context", old_num: 7, new_num: 7, content: "before()" },
+        { type: "delete", old_num: 8, content: "line8()" },
+        { type: "delete", old_num: 9, content: "line9()" },
+        { type: "delete", old_num: 10, content: "line10()" },
+        { type: "delete", old_num: 11, content: "line11()" },
+        { type: "add", new_num: 8, content: "combined()" },
+        { type: "context", old_num: 12, new_num: 9, content: "after()" },
+      ],
+    });
   });
 });

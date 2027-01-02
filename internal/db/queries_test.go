@@ -7164,11 +7164,12 @@ func TestWorkspaceSummaryCarriesReportedRepositoryPrivacy(t *testing.T) {
 	assert.Nil(summary.RepoPrivate)
 
 	require.NoError(d.UpdateRepoProviderObservation(
-		ctx, repoID, RepoProviderMetadata{Private: new(true)}, nil, nil,
+		ctx, repoID, RepoProviderMetadata{Private: new(true), WebURL: "http://gitea.example.test:3000/acme/widget"}, nil, nil,
 	))
 	summary, err = d.GetWorkspaceSummary(ctx, "ws-private")
 	require.NoError(err)
 	assert.Equal(new(true), summary.RepoPrivate)
+	assert.Equal("http://gitea.example.test:3000/acme/widget", summary.RepoWebURL)
 }
 
 func TestInsertNewItems(t *testing.T) {

@@ -345,6 +345,7 @@
         owner: workspace.repo_owner,
         name: workspace.repo_name,
         repoPath: workspace.repo?.repo_path ?? `${workspace.repo_owner}/${workspace.repo_name}`,
+        webURL: workspace.repo?.web_url,
         number: linked.number,
         itemType: linked.itemType,
       }) ?? null

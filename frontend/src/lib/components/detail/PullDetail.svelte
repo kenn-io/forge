@@ -165,6 +165,7 @@
   import StackStatus from "./StackStatus.svelte";
   import MergeWarningsChip from "./MergeWarningsChip.svelte";
   import { providerDisplayLabel } from "../../api/provider-labels.js";
+  import { pullDetailMatchesRef } from "./detail-match.js";
   import DiffSummaryChip from "./DiffSummaryChip.svelte";
   import PRSizeSparkline from "../shared/PRSizeSparkline.svelte";
   import CopyItemNumber from "./CopyItemNumber.svelte";
@@ -610,19 +611,15 @@
   const detailMismatch = $derived.by(() => {
     const d = detailStore.getDetail();
     if (d == null) return false;
-    return (
-      d.repo_owner !== owner ||
-      d.repo_name !== name ||
-      (d.merge_request?.Number ?? -1) !== number ||
-      // Props may carry provider aliases (gh) or omit the default host
-      // (Activity URLs) while the payload is canonical and concrete;
-      // treating those as stale would disable every mutation action on a
-      // detail that is in fact current.
-      canonicalProvider(d.repo?.provider ?? "") !== canonicalProvider(provider) ||
-      resolvedPlatformHost(provider, d.repo?.platform_host) !== resolvedPlatformHost(provider, platformHost) ||
-      d.repo?.repo_path !== repoPath ||
-      !repositoryKeyAllows(repositoryKey, repositoryKeyFromWire(d.repo))
-    );
+    return !pullDetailMatchesRef(d, {
+      provider,
+      platformHost,
+      repositoryKey,
+      owner,
+      name,
+      repoPath,
+      number,
+    });
   });
 
   // A restored snapshot stays readable, but cannot authorize actions until revalidated.
@@ -633,6 +630,7 @@
     repositoryKey ?? (detailMismatch ? undefined : repositoryKeyFromWire(detailStore.getDetail()?.repo)),
   );
   const mutationRef = $derived({ ...routeRef, repositoryKey: mutationRepositoryKey });
+  const providerLabel = $derived(providerDisplayLabel(detailStore.getDetail()?.repo?.provider ?? provider));
 
   // Same comparison shape as PRListView's detailMatchesSelected, but
   // against the inline workspace identity rather than a route ref: the
@@ -640,16 +638,7 @@
   // a detail payload that belongs to a different PR (e.g. one still
   // in-flight from a prior route).
   function detailMatchesIdentity(detail: PullDetail, identity: WorkspaceItemIdentity): boolean {
-    return (
-      detail.repo_owner === identity.owner &&
-      detail.repo_name === identity.name &&
-      detail.merge_request.Number === identity.number &&
-      canonicalProvider(detail.repo?.provider ?? "") === canonicalProvider(identity.provider) &&
-      resolvedPlatformHost(identity.provider, detail.repo?.platform_host) ===
-        resolvedPlatformHost(identity.provider, identity.platformHost) &&
-      detail.repo?.repo_path === identity.repoPath &&
-      repositoryKeyAllows(repositoryKey, repositoryKeyFromWire(detail.repo))
-    );
+    return pullDetailMatchesRef(detail, { ...identity, repositoryKey });
   }
 
   const shouldAutoRefreshCI = $derived.by(() => {
@@ -718,9 +707,14 @@
     const loadedRepositoryKey = untrack(() => {
       const loaded = detailStore.getDetail();
       return loaded &&
-        loaded.repo_owner === requestOwner &&
-        loaded.repo_name === requestName &&
-        (loaded.merge_request?.Number ?? -1) === requestNumber
+        pullDetailMatchesRef(loaded, {
+          provider: requestProvider,
+          platformHost: requestPlatformHost,
+          owner: requestOwner,
+          name: requestName,
+          repoPath: requestRepoPath,
+          number: requestNumber,
+        })
         ? repositoryKeyFromWire(loaded.repo)
         : undefined;
     });
@@ -3089,6 +3083,8 @@
           {provider}
           {platformHost}
           itemURL={pr.URL}
+          webURL={detail.repo.web_url}
+          defaultBranch={detail.repo.default_branch}
           {owner}
           {name}
           {repoPath}
@@ -3114,8 +3110,8 @@
             >
               {#if detailStore.isDetailSyncing() && !manualRefreshPending}
                 <!-- Sits in the padding above the content's top-right corner so it never reflows the header. -->
-                <span class="sync-indicator" title="Syncing from GitHub">
-                  <Spinner size={10} label="Syncing from GitHub" />
+                <span class="sync-indicator" title={`Syncing from ${providerLabel}`}>
+                  <Spinner size={10} label={`Syncing from ${providerLabel}`} />
                 </span>
               {/if}
               {#snippet labelActionButton(iconSize = 16)}
@@ -3206,7 +3202,13 @@
                         {/if}
                       </button>
                     {/if}
-                    <a class="gh-link" href={pr.URL} target="_blank" rel="noopener noreferrer" title="Open on GitHub">
+                    <a
+                      class="gh-link"
+                      href={pr.URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={`Open on ${providerLabel}`}
+                    >
                       <svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
                         <path
                           d="M6 3H3a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-3"
@@ -4662,7 +4664,16 @@
                       >
                         <MarkdownHtml
                           raw={pr.Body}
-                          repo={{ provider, platformHost, owner, name, repoPath, itemURL: pr.URL }}
+                          repo={{
+                            provider,
+                            platformHost,
+                            owner,
+                            name,
+                            repoPath,
+                            itemURL: pr.URL,
+                            webURL: detail.repo.web_url,
+                            defaultBranch: detail.repo.default_branch,
+                          }}
                           options={{
                             interactiveTasks: capabilities.state_mutation && !contentGate.unavailable,
                             collapseSingleLineBreaks: true,
@@ -4753,6 +4764,8 @@
                       {provider}
                       {platformHost}
                       itemURL={pr.URL}
+                      webURL={detail.repo.web_url}
+                      defaultBranch={detail.repo.default_branch}
                       repositoryKey={mutationRepositoryKey}
                       repoOwner={owner}
                       repoName={name}

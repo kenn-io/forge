@@ -1,7 +1,7 @@
 import type { DiffFile, DiffLine } from "../api/types.js";
 import {
   reviewThreadStartLine,
-  reviewThreadTargetLine,
+  type ReviewSuggestionRangeOffset,
   type ReviewThread,
   type ReviewThreadContext,
   type ReviewThreadContextLine,
@@ -18,6 +18,8 @@ export type MarkdownSuggestionBlock =
       key: string;
       replacement: string;
       fenceLine: number;
+      info?: string | undefined;
+      rangeOffset?: ReviewSuggestionRangeOffset | undefined;
     };
 
 export type ApplySuggestionRequest = {
@@ -35,7 +37,24 @@ type Fence = {
   info: string;
 };
 
-const suggestionInfo = /^suggestion(?:[\s:]|$)/i;
+const plainSuggestionInfo = /^suggestion(?:\s|$)/i;
+const rangedSuggestionInfo = /^suggestion:(?:-(\d+)(?:\+(\d+))?|\+(\d+))(?:\s|$)/i;
+
+function parseSuggestionInfo(
+  info: string,
+): { valid: true; rangeOffset?: ReviewSuggestionRangeOffset } | { valid: false } {
+  if (plainSuggestionInfo.test(info)) return { valid: true };
+  const rangeMatch = info.match(rangedSuggestionInfo);
+  if (!rangeMatch) return { valid: false };
+  const linesAbove = rangeMatch[1] !== undefined ? parseInt(rangeMatch[1], 10) : 0;
+  const linesBelow =
+    rangeMatch[2] !== undefined
+      ? parseInt(rangeMatch[2], 10)
+      : rangeMatch[3] !== undefined
+        ? parseInt(rangeMatch[3], 10)
+        : 0;
+  return { valid: true, rangeOffset: { linesAbove, linesBelow } };
+}
 
 function fenceContent(line: string): string | null {
   let indent = 0;
@@ -116,7 +135,8 @@ export function parseMarkdownSuggestions(raw: string): MarkdownSuggestionBlock[]
 
     const closeIndex = closingFenceIndex(lines, lineIndex, fence);
     if (closeIndex === -1) break;
-    if (!suggestionInfo.test(fence.info)) {
+    const parsedInfo = parseSuggestionInfo(fence.info);
+    if (!parsedInfo.valid) {
       lineIndex = closeIndex + 1;
       continue;
     }
@@ -133,6 +153,7 @@ export function parseMarkdownSuggestions(raw: string): MarkdownSuggestionBlock[]
         .map((line) => trimFenceIndent(line, fence.indent))
         .join("\n"),
       fenceLine: lineIndex + 1,
+      ...(parsedInfo.rangeOffset ? { info: fence.info, rangeOffset: parsedInfo.rangeOffset } : {}),
     });
     lineIndex = closeIndex + 1;
     markdownStart = lineIndex;
@@ -198,9 +219,8 @@ export function buildSuggestionDiffFile(
     lastTargetIndex >= 0
       ? context.lines.slice(lastTargetIndex + 1).filter((line) => !line.target && line.type !== "delete")
       : [];
-  const oldStart = before[0]
-    ? (originalLineNumber(before[0]) ?? reviewThreadStartLine(thread))
-    : reviewThreadStartLine(thread);
+  const firstTargetLine = (targets[0] ? originalLineNumber(targets[0]) : undefined) ?? reviewThreadStartLine(thread);
+  const oldStart = before[0] ? (originalLineNumber(before[0]) ?? firstTargetLine) : firstTargetLine;
   const newStart = oldStart;
   const diffLines: DiffLine[] = [
     ...before.map<DiffLine>((line) => {
@@ -221,7 +241,7 @@ export function buildSuggestionDiffFile(
     }),
     ...replacementLines.map<DiffLine>((content, index) => ({
       type: "add",
-      new_num: reviewThreadStartLine(thread) + index,
+      new_num: firstTargetLine + index,
       content,
     })),
     ...after.map<DiffLine>((line) => {

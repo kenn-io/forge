@@ -13,3 +13,17 @@ const displayLabels: Record<string, string> = {
 export function providerDisplayLabel(provider: string): string {
   return displayLabels[canonicalProvider(provider)] ?? provider;
 }
+
+// singleProviderDisplayLabel returns the provider's display label when every
+// entry belongs to the same provider, or null when multiple or zero providers
+// are present.
+export function singleProviderDisplayLabel(providers: ReadonlyArray<string>): string | null {
+  let single: string | null = null;
+  for (const raw of providers) {
+    const normalized = canonicalProvider(raw);
+    if (!normalized) continue;
+    if (single === null) single = normalized;
+    else if (single !== normalized) return null;
+  }
+  return single === null ? null : providerDisplayLabel(single);
+}

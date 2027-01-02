@@ -22,6 +22,8 @@
     repositoryKey?: RepositoryKey | undefined;
     platformHost?: string | undefined;
     itemURL?: string | undefined;
+    webURL?: string | undefined;
+    defaultBranch?: string | undefined;
     owner: string;
     name: string;
     repoPath: string;
@@ -48,6 +50,8 @@
     repositoryKey,
     platformHost,
     itemURL,
+    webURL,
+    defaultBranch,
     reportErrors = false,
     owner,
     name,
@@ -203,6 +207,8 @@
         {repositoryKey}
         {platformHost}
         {itemURL}
+        {webURL}
+        {defaultBranch}
         {owner}
         {name}
         {repoPath}

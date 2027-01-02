@@ -36,12 +36,12 @@ export function repoIdentityMatches(
   ref: DetailRefLike,
 ): boolean {
   return (
-    detail.repo_owner === ref.owner &&
-    detail.repo_name === ref.name &&
+    detail.repo_owner.toLowerCase() === ref.owner.toLowerCase() &&
+    detail.repo_name.toLowerCase() === ref.name.toLowerCase() &&
     canonicalProvider(detail.repo?.provider ?? "") === canonicalProvider(ref.provider) &&
-    resolvedPlatformHost(ref.provider, detail.repo?.platform_host) ===
-      resolvedPlatformHost(ref.provider, ref.platformHost) &&
-    detail.repo?.repo_path === ref.repoPath &&
+    resolvedPlatformHost(ref.provider, detail.repo?.platform_host).toLowerCase() ===
+      resolvedPlatformHost(ref.provider, ref.platformHost).toLowerCase() &&
+    (detail.repo?.repo_path ?? "").toLowerCase() === ref.repoPath.toLowerCase() &&
     repositoryKeyAllows(ref.repositoryKey, repositoryKeyFromWire(detail.repo))
   );
 }

@@ -62,6 +62,7 @@ export type WorkspaceListItem = Pick<
       | "private"
       | "provider"
       | "repo_path"
+      | "web_url"
     >;
     readonly tmux_pane_title?: string | null;
     readonly fleet_host_key?: string;
@@ -80,6 +81,7 @@ const Repo = Schema.Struct({
   private: Schema.optionalKey(Schema.Boolean),
   provider: Schema.String,
   repo_path: Schema.String,
+  web_url: Schema.optionalKey(Schema.String),
 });
 
 const Kata = Schema.Struct({

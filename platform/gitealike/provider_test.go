@@ -691,6 +691,23 @@ func TestProviderMergePinsExpectedHeadAndClassifiesConflict(t *testing.T) {
 	var conflictErr *HTTPError
 	require.ErrorAs(err, &conflictErr)
 	assert.Equal(409, conflictErr.StatusCode)
+	assert.Equal("merge conflict detected", conflictErr.Message)
+
+	// Gitea responds 409 with malformed JSON (empty captured message) on merge
+	// conflicts. Once stale head is ruled out, surface a clear conflict reason.
+	transport.pr.Head.SHA = "reviewed-head"
+	transport.mergeErr = &HTTPError{StatusCode: 409}
+	_, err = provider.MergeMergeRequest(t.Context(), ref, 7, "t", "m", "squash", "reviewed-head", false)
+	require.NotErrorIs(err, platform.ErrStaleState)
+	require.ErrorAs(err, &conflictErr)
+	assert.Equal(409, conflictErr.StatusCode)
+	assert.Equal("pull request has merge conflicts", conflictErr.Message)
+
+	// A 409 with empty message whose head actually moved still classifies as stale.
+	transport.pr.Head.SHA = "newer-head"
+	transport.mergeErr = &HTTPError{StatusCode: 409}
+	_, err = provider.MergeMergeRequest(t.Context(), ref, 7, "t", "m", "squash", "reviewed-head", false)
+	require.ErrorIs(err, platform.ErrStaleState)
 }
 
 func TestProviderApproveSubmitsReview(t *testing.T) {

@@ -150,17 +150,21 @@ type LabelDTO struct {
 }
 
 type PullRequestDTO struct {
-	ID        int64
-	Index     int
-	HTMLURL   string
-	Title     string
-	User      UserDTO
-	State     string
-	Draft     bool
-	IsLocked  bool
-	Body      string
-	Head      BranchDTO
-	Base      BranchDTO
+	ID       int64
+	Index    int
+	HTMLURL  string
+	Title    string
+	User     UserDTO
+	State    string
+	Draft    bool
+	IsLocked bool
+	Body     string
+	Head     BranchDTO
+	Base     BranchDTO
+	// MergeBase is the pull request's merge-base commit. Unlike Base.SHA, which
+	// follows the live tip of the base branch on Gitea and Forgejo, MergeBase
+	// stays stable across unrelated pushes to the base branch.
+	MergeBase string
 	Labels    []LabelDTO
 	Comments  int
 	Mergeable *bool

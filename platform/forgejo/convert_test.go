@@ -102,12 +102,13 @@ func TestConvertForgejoSDKRecords(t *testing.T) {
 			Sha:        "abc",
 			Repository: &forgejosdk.Repository{CloneURL: "https://example/head.git"},
 		},
-		Base:    &forgejosdk.PRBranchInfo{Ref: "main", Sha: "def"},
-		Labels:  []*forgejosdk.Label{{ID: 6, Name: "feature", Color: "00ff00", Description: "desc"}},
-		Created: &created,
-		Updated: &updated,
-		Closed:  &closed,
-		Merged:  &closed,
+		Base:      &forgejosdk.PRBranchInfo{Ref: "main", Sha: "def"},
+		MergeBase: "merge-base-sha",
+		Labels:    []*forgejosdk.Label{{ID: 6, Name: "feature", Color: "00ff00", Description: "desc"}},
+		Created:   &created,
+		Updated:   &updated,
+		Closed:    &closed,
+		Merged:    &closed,
 		MergedBy: &forgejosdk.User{
 			UserName: "merge-admin",
 			FullName: "Merge Admin",
@@ -130,17 +131,31 @@ func TestConvertForgejoSDKRecords(t *testing.T) {
 	assert.Equal("feature", pr.Head.Ref)
 	assert.Equal("abc", pr.Head.SHA)
 	assert.Equal("https://example/head.git", pr.Head.RepoCloneURL)
+	assert.Equal("merge-base-sha", pr.MergeBase)
 
 	draftPR := convertPullRequest(&forgejosdk.PullRequest{
 		ID:      30,
 		Index:   31,
 		Poster:  &forgejosdk.User{UserName: "alice"},
-		Title:   "WIP: Add thing",
+		Title:   "Draft: Add thing",
 		State:   forgejosdk.StateType("open"),
+		Draft:   true,
 		Created: &created,
 		Updated: &updated,
 	}, nil, gitealike.PullRequestMetrics{})
 	assert.True(draftPR.Draft)
+
+	wipTitleNonDraftPR := convertPullRequest(&forgejosdk.PullRequest{
+		ID:      32,
+		Index:   33,
+		Poster:  &forgejosdk.User{UserName: "alice"},
+		Title:   "WIP limits for the kanban board",
+		State:   forgejosdk.StateType("open"),
+		Draft:   false,
+		Created: &created,
+		Updated: &updated,
+	}, nil, gitealike.PullRequestMetrics{})
+	assert.False(wipTitleNonDraftPR.Draft)
 	assert.Equal("main", pr.Base.Ref)
 	assert.Equal("feature", pr.Labels[0].Name)
 	assert.Equal(&closed, pr.MergedAt)

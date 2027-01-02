@@ -6,8 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	gh "github.com/google/go-github/v93/github"
@@ -23,6 +25,7 @@ import (
 	"go.kenn.io/forge/internal/testutil/workspacetest"
 	"go.kenn.io/forge/internal/workspace/prmonitor"
 	"go.kenn.io/forge/platform"
+	"go.kenn.io/forge/platform/gitealike"
 )
 
 type pushedHeadProviderClient struct {
@@ -527,4 +530,295 @@ func markPushedHeadIntegrationPRRemoved(
 		repoID, now, now,
 	)
 	require.NoError(t, err)
+}
+
+type pushedHeadGiteaTransport struct {
+	mu             sync.Mutex
+	pr             gitealike.PullRequestDTO
+	mergeableSeq   []bool
+	getPRCallCount int
+}
+
+func (t *pushedHeadGiteaTransport) GetRepository(context.Context, string, string) (gitealike.RepositoryDTO, error) {
+	return gitealike.RepositoryDTO{
+		ID: 42, Owner: gitealike.UserDTO{UserName: "acme"}, Name: "widget",
+		FullName: "acme/widget", DefaultBranch: "main",
+	}, nil
+}
+
+func (t *pushedHeadGiteaTransport) GetRepositoryByID(ctx context.Context, _ int64) (gitealike.RepositoryDTO, error) {
+	return t.GetRepository(ctx, "acme", "widget")
+}
+
+func (t *pushedHeadGiteaTransport) ListUserRepositories(context.Context, string, gitealike.PageOptions) ([]gitealike.RepositoryDTO, gitealike.Page, error) {
+	return nil, gitealike.Page{}, nil
+}
+
+func (t *pushedHeadGiteaTransport) ListOrgRepositories(context.Context, string, gitealike.PageOptions) ([]gitealike.RepositoryDTO, gitealike.Page, error) {
+	return nil, gitealike.Page{}, nil
+}
+
+func (t *pushedHeadGiteaTransport) ListOpenPullRequests(context.Context, platform.RepoRef, gitealike.PageOptions) ([]gitealike.PullRequestDTO, gitealike.Page, error) {
+	return nil, gitealike.Page{}, nil
+}
+
+func (t *pushedHeadGiteaTransport) GetPullRequest(context.Context, platform.RepoRef, int) (gitealike.PullRequestDTO, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	idx := t.getPRCallCount
+	t.getPRCallCount++
+	pr := t.pr
+	if len(t.mergeableSeq) > 0 {
+		if idx >= len(t.mergeableSeq) {
+			idx = len(t.mergeableSeq) - 1
+		}
+		v := t.mergeableSeq[idx]
+		pr.Mergeable = &v
+	}
+	return pr, nil
+}
+
+func (t *pushedHeadGiteaTransport) ListPullRequestComments(context.Context, platform.RepoRef, int, gitealike.PageOptions) ([]gitealike.CommentDTO, gitealike.Page, error) {
+	return nil, gitealike.Page{}, nil
+}
+
+func (t *pushedHeadGiteaTransport) ListPullRequestReviews(context.Context, platform.RepoRef, int, gitealike.PageOptions) ([]gitealike.ReviewDTO, gitealike.Page, error) {
+	return nil, gitealike.Page{}, nil
+}
+
+func (t *pushedHeadGiteaTransport) ListPullRequestCommits(context.Context, platform.RepoRef, int, gitealike.PageOptions) ([]gitealike.CommitDTO, gitealike.Page, error) {
+	return nil, gitealike.Page{}, nil
+}
+
+func (t *pushedHeadGiteaTransport) ListOpenIssues(context.Context, platform.RepoRef, gitealike.PageOptions) ([]gitealike.IssueDTO, gitealike.Page, error) {
+	return nil, gitealike.Page{}, nil
+}
+
+func (t *pushedHeadGiteaTransport) GetIssue(context.Context, platform.RepoRef, int) (gitealike.IssueDTO, error) {
+	return gitealike.IssueDTO{}, nil
+}
+
+func (t *pushedHeadGiteaTransport) ListIssueComments(context.Context, platform.RepoRef, int, gitealike.PageOptions) ([]gitealike.CommentDTO, gitealike.Page, error) {
+	return nil, gitealike.Page{}, nil
+}
+
+func (t *pushedHeadGiteaTransport) ListReleases(context.Context, platform.RepoRef, gitealike.PageOptions) ([]gitealike.ReleaseDTO, gitealike.Page, error) {
+	return nil, gitealike.Page{}, nil
+}
+
+func (t *pushedHeadGiteaTransport) ListTags(context.Context, platform.RepoRef, gitealike.PageOptions) ([]gitealike.TagDTO, gitealike.Page, error) {
+	return nil, gitealike.Page{}, nil
+}
+
+func (t *pushedHeadGiteaTransport) ListStatuses(context.Context, platform.RepoRef, string, gitealike.PageOptions) ([]gitealike.StatusDTO, gitealike.Page, error) {
+	return nil, gitealike.Page{}, nil
+}
+
+func TestWorkspacePushedHeadRechecksGiteaMergeableAfterPush(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name               string
+		mergeableSeq       []bool
+		wantState          string
+		wantEnqueued       int
+		wantRefreshedCount int
+	}{
+		{
+			name:               "clears transient conflict on follow-up retry",
+			mergeableSeq:       []bool{false, false, true},
+			wantState:          "clean",
+			wantEnqueued:       3,
+			wantRefreshedCount: 2,
+		},
+		{
+			name:               "stops after bounded retries when conflict persists",
+			mergeableSeq:       []bool{false, false, false, true},
+			wantState:          "dirty",
+			wantEnqueued:       3,
+			wantRefreshedCount: 1,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				require := require.New(t)
+				assert := assert.New(t)
+				now := time.Date(2026, 5, 20, 12, 0, 0, 0, time.UTC)
+				const newHead = "2222222222222222222222222222222222222222"
+
+				transport := &pushedHeadGiteaTransport{
+					pr: gitealike.PullRequestDTO{
+						ID:        701,
+						Index:     7,
+						HTMLURL:   "https://gitea.example.com/acme/widget/pulls/7",
+						Title:     "Clean after check",
+						User:      gitealike.UserDTO{UserName: "ada"},
+						State:     "open",
+						Head:      gitealike.BranchDTO{Ref: "feature", SHA: newHead},
+						Base:      gitealike.BranchDTO{Ref: "main", SHA: "base-tip"},
+						MergeBase: "merge-base-1",
+						Created:   now,
+						Updated:   now,
+					},
+					// Gitea answers mergeable=false while still checking right after a
+					// push, then mergeable=true once checking finishes without bumping updated_at.
+					mergeableSeq: tc.mergeableSeq,
+				}
+				provider := gitealike.NewProvider(platform.KindGitea, "gitea.example.com", transport)
+				registry, err := platform.NewRegistry(provider)
+				require.NoError(err)
+
+				database := dbtest.Open(t)
+				identity := db.RepoIdentity{
+					Platform:     "gitea",
+					PlatformHost: "gitea.example.com",
+					Owner:        "acme",
+					Name:         "widget",
+					RepoPath:     "acme/widget",
+					Key:          platform.RepositoryIDKey(42),
+				}
+				repoID, err := reposeed.Seed(t.Context(), database, identity)
+				require.NoError(err)
+				_, err = database.UpsertMergeRequest(t.Context(), &db.MergeRequest{
+					RepoID: repoID, PlatformID: 701, Number: 7,
+					URL: "https://gitea.example.com/acme/widget/pulls/7", Title: "Clean after check",
+					Author: "ada", State: db.MergeRequestStateOpen,
+					HeadBranch: "feature", BaseBranch: "main",
+					PlatformHeadSHA: "1111111111111111111111111111111111111111",
+					PlatformBaseSHA: "merge-base-1",
+					CreatedAt:       now, UpdatedAt: now, LastActivityAt: now,
+				})
+				require.NoError(err)
+
+				syncer := ghclient.NewSyncerWithRegistry(
+					registry,
+					database,
+					nil,
+					[]ghclient.RepoRef{{
+						Platform:     platform.KindGitea,
+						PlatformHost: "gitea.example.com",
+						Owner:        "acme",
+						Name:         "widget",
+						RepoPath:     "acme/widget",
+						Key:          platform.RepositoryIDKey(42),
+					}},
+					time.Minute,
+					nil,
+					map[string]*ghclient.SyncBudget{
+						ghclient.RateBucketKey("gitea", "gitea.example.com", "host"): ghclient.NewSyncBudget(100),
+					},
+				)
+				t.Cleanup(syncer.Stop)
+
+				var eventsMu sync.Mutex
+				var events []Event
+				var enqueued atomic.Int32
+				var jobsMu sync.Mutex
+				var jobs []func()
+				handler := New(Deps{
+					DB:     database,
+					Syncer: syncer,
+					Broadcast: func(event Event) uint64 {
+						eventsMu.Lock()
+						defer eventsMu.Unlock()
+						events = append(events, event)
+						return uint64(len(events))
+					},
+					EnqueueDetailSync: func(
+						_ string,
+						_ []any,
+						_ db.Repo, _ int,
+						run func(context.Context) error,
+						onSuccess func(context.Context),
+					) bool {
+						enqueued.Add(1)
+						jobsMu.Lock()
+						jobs = append(jobs, func() {
+							if err := run(t.Context()); err == nil && onSuccess != nil {
+								onSuccess(t.Context())
+							}
+						})
+						jobsMu.Unlock()
+						return true
+					},
+				})
+				t.Cleanup(func() {
+					shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), time.Second)
+					defer cancel()
+					require.NoError(handler.Shutdown(shutdownCtx))
+				})
+
+				drainJobs := func() {
+					for {
+						jobsMu.Lock()
+						if len(jobs) == 0 {
+							jobsMu.Unlock()
+							return
+						}
+						job := jobs[0]
+						jobs = jobs[1:]
+						jobsMu.Unlock()
+						job()
+					}
+				}
+
+				change := prmonitor.PushedHeadUpdate{
+					WorkspaceID:  "ws-7",
+					RepoID:       repoID,
+					Provider:     platform.KindGitea,
+					PlatformHost: "gitea.example.com",
+					RepoPath:     "acme/widget",
+					Owner:        "acme",
+					Name:         "widget",
+					Number:       7,
+					OldSHA:       "1111111111111111111111111111111111111111",
+					NewSHA:       newHead,
+				}
+				require.True(handler.enqueueWorkspacePushedHeadRefresh(t.Context(), change))
+
+				// Initial sync immediately after push observes dirty.
+				drainJobs()
+				stored, err := database.GetMergeRequestByRepoIDAndNumber(t.Context(), repoID, 7)
+				require.NoError(err)
+				require.NotNil(stored)
+				assert.Equal("dirty", stored.MergeableState)
+
+				// First recheck after 2s still sees dirty and schedules the second recheck.
+				time.Sleep(2 * time.Second)
+				synctest.Wait()
+				drainJobs()
+				stored, err = database.GetMergeRequestByRepoIDAndNumber(t.Context(), repoID, 7)
+				require.NoError(err)
+				assert.Equal("dirty", stored.MergeableState)
+
+				// Second recheck after 4s runs and either clears the conflict or stops.
+				time.Sleep(4 * time.Second)
+				synctest.Wait()
+				drainJobs()
+
+				// Advancing further virtual time must not enqueue more retries.
+				time.Sleep(time.Minute)
+				synctest.Wait()
+				drainJobs()
+
+				stored, err = database.GetMergeRequestByRepoIDAndNumber(t.Context(), repoID, 7)
+				require.NoError(err)
+				require.NotNil(stored)
+				assert.Equal(tc.wantState, stored.MergeableState)
+				assert.Equal(int32(tc.wantEnqueued), enqueued.Load())
+
+				eventsMu.Lock()
+				refreshedCount := 0
+				for _, ev := range events {
+					if ev.Type == "pr_detail_refreshed" {
+						refreshedCount++
+					}
+				}
+				eventsMu.Unlock()
+				assert.Equal(tc.wantRefreshedCount, refreshedCount)
+			})
+		})
+	}
 }

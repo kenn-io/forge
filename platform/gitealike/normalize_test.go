@@ -139,18 +139,25 @@ func TestNormalizeMergeRequestIssueEventsAndArtifacts(t *testing.T) {
 	})
 	assert.Empty(unmergedPR.MergedBy)
 
-	draftPR := NormalizePullRequest(repo, PullRequestDTO{
-		ID:       101,
-		Index:    8,
-		Title:    "Draft tea",
-		User:     UserDTO{UserName: "alice"},
-		State:    "open",
-		Draft:    true,
-		IsLocked: true,
-		Created:  base,
-		Updated:  base,
+	draftUnmergeablePR := NormalizePullRequest(repo, PullRequestDTO{
+		ID:        101,
+		Index:     8,
+		Title:     "Draft tea",
+		User:      UserDTO{UserName: "alice"},
+		State:     "open",
+		Draft:     true,
+		IsLocked:  true,
+		Mergeable: &unmergeable,
+		Base:      BranchDTO{Ref: "main", SHA: "moving-branch-tip"},
+		MergeBase: "stable-merge-base",
+		Created:   base,
+		Updated:   base,
 	})
-	assert.True(draftPR.IsDraft)
+	assert.True(draftUnmergeablePR.IsDraft)
+	assert.Equal("draft", draftUnmergeablePR.MergeableState,
+		"Gitea/Forgejo answer mergeable=false for drafts without conflicts")
+	assert.Equal("stable-merge-base", draftUnmergeablePR.BaseSHA,
+		"MergeBase stays stable across unrelated pushes to the base branch")
 
 	lockedPR := NormalizePullRequest(repo, PullRequestDTO{
 		ID:       102,

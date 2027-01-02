@@ -1492,6 +1492,10 @@ func deferredMergeKey(repo db.Repo, number int) string {
 	return string(repoProviderKind(repo)) + ":" + repoProviderHost(repo) + ":" + repo.RepoPath + "#" + strconv.Itoa(number)
 }
 
+func branchMergeKey(repoID int64, baseBranch string) string {
+	return strconv.FormatInt(repoID, 10) + "\x00" + baseBranch
+}
+
 func (s *Handler) markDeferredMergeInFlight(
 	key string,
 	item db.RepoItemNumber,

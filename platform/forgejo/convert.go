@@ -3,7 +3,6 @@ package forgejo
 import (
 	"errors"
 	"net/url"
-	"strings"
 	"time"
 
 	forgejosdk "codeberg.org/mvdkleijn/forgejo-sdk/forgejo/v3"
@@ -62,11 +61,12 @@ func convertPullRequest(
 		Title:          pr.Title,
 		User:           convertUser(pr.Poster),
 		State:          string(pr.State),
-		Draft:          forgejoDraftFromTitle(pr.Title),
+		Draft:          pr.Draft,
 		IsLocked:       pr.IsLocked,
 		Body:           pr.Body,
 		Head:           convertBranch(pr.Head),
 		Base:           convertBranch(pr.Base),
+		MergeBase:      pr.MergeBase,
 		Labels:         convertLabels(pr.Labels),
 		Comments:       pr.Comments,
 		Mergeable:      mergeable,
@@ -87,14 +87,6 @@ func convertPullRequest(
 		// keeps the last value until the detail sync reads the review rows.
 		Assignees: convertUsers(pr.Assignees),
 	}
-}
-
-func forgejoDraftFromTitle(title string) bool {
-	normalized := strings.TrimSpace(strings.ToLower(title))
-	return strings.HasPrefix(normalized, "wip:") ||
-		strings.HasPrefix(normalized, "wip ") ||
-		strings.HasPrefix(normalized, "[wip]") ||
-		strings.HasPrefix(normalized, "(wip)")
 }
 
 func convertIssue(issue *forgejosdk.Issue) gitealike.IssueDTO {

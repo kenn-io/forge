@@ -106,6 +106,7 @@ type Handler struct {
 	deferredMergeMu           sync.Mutex
 	deferredMergeInFlight     map[string]*deferredMergeHandle
 	mergeLocks                httpapi.KeyedLocks
+	branchMergeLocks          httpapi.KeyedLocks
 	deferredMergePollInterval time.Duration
 	deferredMergeMaxWait      time.Duration
 

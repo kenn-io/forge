@@ -90,10 +90,10 @@ func NormalizePullRequest(repo platform.RepoRef, pr PullRequestDTO) platform.Mer
 		HeadBranch:         pr.Head.Ref,
 		BaseBranch:         pr.Base.Ref,
 		HeadSHA:            pr.Head.SHA,
-		BaseSHA:            pr.Base.SHA,
+		BaseSHA:            cmp.Or(strings.TrimSpace(pr.MergeBase), pr.Base.SHA),
 		HeadRepoCloneURL:   pr.Head.RepoCloneURL,
 		CommentCount:       pr.Comments,
-		MergeableState:     normalizeMergeable(pr.Mergeable),
+		MergeableState:     normalizeMergeable(pr.Mergeable, pr.Draft),
 		Additions:          pr.Additions,
 		AdditionsKnown:     pr.AdditionsKnown,
 		Deletions:          pr.Deletions,
@@ -127,12 +127,17 @@ func userDTONames(users []UserDTO) []string {
 	return out
 }
 
-func normalizeMergeable(mergeable *bool) string {
+func normalizeMergeable(mergeable *bool, isDraft bool) string {
 	if mergeable == nil {
 		return ""
 	}
 	if *mergeable {
 		return "clean"
+	}
+	if isDraft {
+		// Gitea and Forgejo always answer mergeable=false for drafts even when
+		// there are no conflicts; report "draft" rather than a false conflict.
+		return "draft"
 	}
 	return "dirty"
 }

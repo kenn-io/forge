@@ -828,3 +828,66 @@ func TestAgentHookForeignDiagnosticControlCharacters(t *testing.T) {
 	assert.NotContains(out.String(), "\nforged-path")
 	assert.NotContains(out.String(), "\nforged-command")
 }
+
+func TestAgentHookInstallAndUninstallContinuePastConfigErrors(t *testing.T) {
+	assert := assert.New(t)
+	require := require.New(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("LOCALAPPDATA", home)
+	t.Setenv("USERPROFILE", home)
+	isolateAgentHookConfigEnvironment(t)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
+	t.Setenv("KENN_FORGE_DATA_DIR", filepath.Join(home, "data"))
+	configPath := filepath.Join(home, "forge.toml")
+	require.NoError(os.WriteFile(
+		configPath,
+		fmt.Appendf(nil, "data_dir = %q\n", filepath.Join(home, "data")),
+		0o600,
+	))
+
+	geminiSettings := filepath.Join(home, ".gemini", "settings.json")
+	require.NoError(os.MkdirAll(filepath.Dir(geminiSettings), 0o700))
+	const commented = "// user comment\n{\"hooks\":{}}\n"
+	require.NoError(os.WriteFile(geminiSettings, []byte(commented), 0o600))
+
+	var out bytes.Buffer
+	err := runAgentHookInstall("install", []string{"--config", configPath, "--binary", "/opt/kenn-forge"}, &out)
+	require.Error(err)
+	require.ErrorContains(err, "Gemini CLI")
+	assert.Contains(out.String(), "Gemini CLI:")
+
+	// Gemini's commented file was preserved untouched, and every other profile
+	// (including those alphabetically after Gemini) was installed.
+	data, readErr := os.ReadFile(geminiSettings)
+	require.NoError(readErr)
+	assert.Equal(commented, string(data))
+	for _, profile := range agenthook.Profiles() {
+		if profile.Agent == agenthook.AgentGemini {
+			continue
+		}
+		plan, planErr := agenthook.PlanUninstall(profile.Agent, agenthook.InstallOptions{Marker: agentHookMarker})
+		require.NoError(planErr, "agent %s", profile.Agent)
+		assert.True(plan.Changed, "%s hooks should still be installed despite Gemini failure", profile.Agent)
+		assert.Contains(out.String(), "Installed kenn-forge "+profile.DisplayName+" hooks")
+	}
+
+	out.Reset()
+	err = runAgentHookInstall("uninstall", []string{"--config", configPath, "--binary", "/opt/kenn-forge"}, &out)
+	require.Error(err)
+	require.ErrorContains(err, "Gemini CLI")
+	assert.Contains(out.String(), "Gemini CLI:")
+
+	data, readErr = os.ReadFile(geminiSettings)
+	require.NoError(readErr)
+	assert.Equal(commented, string(data))
+	for _, profile := range agenthook.Profiles() {
+		if profile.Agent == agenthook.AgentGemini {
+			continue
+		}
+		plan, planErr := agenthook.PlanUninstall(profile.Agent, agenthook.InstallOptions{Marker: agentHookMarker})
+		require.NoError(planErr, "agent %s", profile.Agent)
+		assert.False(plan.Changed, "%s hooks should still be uninstalled despite Gemini failure", profile.Agent)
+		assert.Contains(out.String(), "Removed kenn-forge "+profile.DisplayName+" hooks")
+	}
+}

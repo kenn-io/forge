@@ -17,6 +17,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/forge/internal/testutil/gitfixture"
 )
 
 func TestStoreTracksHookLifecycleByRuntimeSession(t *testing.T) {
@@ -940,4 +941,78 @@ func TestMalformedReportKeepsTheReportCache(t *testing.T) {
 	require.NoError(os.Remove(bad))
 	_, complete := store.ReportsByRuntime()
 	assert.True(complete)
+}
+
+func TestStoreKeepsWorkspaceWhenSessionMovesIntoSubmoduleOrWorktree(t *testing.T) {
+	t.Parallel()
+	assert := assert.New(t)
+	require := require.New(t)
+
+	repo := gitfixture.NewRepository(t, false)
+	submoduleSrc := gitfixture.NewRepository(t, false)
+	submodulePath := filepath.Join(repo.Dir, "vendor-sub")
+	gitfixture.Run(t, repo.Dir, "-c", "protocol.file.allow=always", "submodule", "add", submoduleSrc.Dir, "vendor-sub")
+	claudeWorktree := filepath.Join(repo.Dir, ".claude", "worktrees", "side-task")
+	gitfixture.Run(t, repo.Dir, "worktree", "add", "-b", "side-task", claudeWorktree)
+
+	for _, tc := range []struct {
+		name string
+		dest string
+	}{
+		{name: "submodule", dest: submodulePath},
+		{name: "claude worktree", dest: claudeWorktree},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			store := NewStore(t.TempDir())
+			require.NoError(store.HandleEvent(t.Context(), "claude", &HookEvent{
+				SessionID: "chat-1", CWD: repo.Dir, HookEventName: "SessionStart", Source: "startup",
+			}, "runtime-1"))
+			require.NoError(store.HandleEvent(t.Context(), "claude", &HookEvent{
+				SessionID: "chat-1", CWD: repo.Dir, HookEventName: "UserPromptSubmit",
+			}, "runtime-1"))
+
+			perm := HookEvent{
+				SessionID: "chat-1", CWD: tc.dest, HookEventName: "PermissionRequest",
+			}
+			require.NoError(store.HandleEvent(t.Context(), "claude", &perm, "runtime-1"))
+			assert.True(SameWorkspace(repo.Dir, perm.CWD), "hook CWD stays on starting workspace")
+
+			snapshot, ok := store.SnapshotForWorkspace(repo.Dir, []string{"runtime-1"})
+			require.True(ok, "workspace must keep agent status after moving into %s", tc.name)
+			assert.Equal(StateApproval, snapshot.State)
+			assert.Empty(store.LiveReportsForWorkspace(tc.dest, []string{"runtime-1"}))
+
+			end := HookEvent{
+				SessionID: "chat-1", CWD: tc.dest, HookEventName: "SessionEnd", Reason: "other",
+			}
+			require.NoError(store.HandleEvent(t.Context(), "claude", &end, "runtime-1"))
+			assert.True(SameWorkspace(repo.Dir, end.CWD), "SessionEnd keeps starting workspace for conversation recording")
+			_, ok = store.SnapshotForWorkspace(repo.Dir, []string{"runtime-1"})
+			assert.False(ok)
+		})
+	}
+}
+
+func TestStoreTreatsElicitationURLDialogAsInput(t *testing.T) {
+	t.Parallel()
+	assert := assert.New(t)
+	require := require.New(t)
+	store := NewStore(t.TempDir())
+	workspace := t.TempDir()
+
+	reportAgentHook(t, store, "claude", "runtime-1", map[string]any{
+		"session_id": "chat-1", "cwd": workspace,
+		"hook_event_name": "UserPromptSubmit",
+	})
+	urlNotice := HookEvent{
+		SessionID: "chat-1", CWD: workspace,
+		HookEventName: "Notification", NotificationType: "elicitation_url_dialog",
+	}
+	assert.True(AwaitsPerson(urlNotice))
+	require.NoError(store.HandleEvent(t.Context(), "claude", &urlNotice, "runtime-1"))
+
+	snapshot, ok := store.SnapshotForWorkspace(workspace, []string{"runtime-1"})
+	require.True(ok)
+	assert.Equal(StateInput, snapshot.State)
 }

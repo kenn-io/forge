@@ -481,3 +481,71 @@ func TestRecordingARuntimeImportsOnlyAnUnambiguousConversation(t *testing.T) {
 		})
 	}
 }
+
+func TestReceiveAgentHookReturnsClaudeContextFromSubfolder(t *testing.T) {
+	t.Parallel()
+	repo := gitfixture.NewRepository(t, false)
+	subfolder := filepath.Join(repo.Dir, "frontend")
+	require.NoError(t, os.Mkdir(subfolder, 0o755))
+
+	for _, runtimeKey := range []string{"runtime-1", ""} {
+		name := "launched"
+		if runtimeKey == "" {
+			name = "external"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			require := require.New(t)
+			assert := assert.New(t)
+			ctx := t.Context()
+			database := dbtest.Open(t)
+			_, err := reposeed.Seed(ctx, database, db.RepoIdentity{
+				Platform: "github", PlatformHost: "github.com",
+				Owner: "acme", Name: "widget",
+			})
+			require.NoError(err)
+			require.NoError(database.InsertWorkspace(ctx, &db.Workspace{
+				ID: "ws-sub", Platform: "github", PlatformHost: "github.com",
+				RepoOwner: "acme", RepoName: "widget", ItemType: db.WorkspaceItemTypeIssue,
+				ItemNumber: 77, GitHeadRef: "kenn-forge/issue-77",
+				WorkspaceBranch: "kenn-forge/issue-77", WorktreePath: repo.Dir,
+				TmuxSession: "kenn-forge-ws-sub", Status: "ready",
+			}))
+			require.NoError(database.PutWorkspaceLaunchSpec(
+				ctx, "ws-sub", workspaceLaunchSpecForRequest(
+					providerplane.WorkspaceLaunchRequest{
+						Repository: providerplane.RepositoryRoute{
+							Provider: "github", PlatformHost: "github.com",
+							Owner: "acme", Name: "widget",
+						},
+						ItemType: db.WorkspaceItemTypeIssue, ItemNumber: 77,
+						ItemKey: "77", GitHeadRef: "kenn-forge/issue-77",
+					},
+					time.Now().UTC(),
+				),
+			))
+			handler := New(Deps{
+				DB:            database,
+				Workspaces:    workspacetest.NewManager(t, database, t.TempDir()),
+				AgentActivity: agentactivity.NewStore(t.TempDir()),
+			})
+
+			res, err := handler.receiveAgentHook(ctx, &receiveAgentHookInput{
+				Agent: "claude", RuntimeSessionKey: runtimeKey,
+				Body: agentactivity.HookEvent{
+					SessionID: "chat-sub", CWD: subfolder,
+					HookEventName: "SessionStart", Source: "startup",
+				},
+			})
+			require.NoError(err)
+			require.NotNil(res.Body.HookOutput)
+			assert.Equal("SessionStart", res.Body.HookOutput.HookSpecificOutput.HookEventName)
+			assert.Contains(res.Body.HookOutput.HookSpecificOutput.AdditionalContext, "Workspace ID: ws-sub")
+			assert.Contains(res.Body.HookOutput.HookSpecificOutput.AdditionalContext, "Issue: #77")
+		})
+	}
+
+	assert.True(t, hookShowsPrompt(agentactivity.HookEvent{
+		HookEventName: "Notification", NotificationType: "elicitation_url_dialog",
+	}))
+}

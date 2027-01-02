@@ -273,6 +273,7 @@ func installAgentHooks(action, configPath, rawAgent, binary string, dryRun, repl
 		return err
 	}
 	foreign := false
+	var errs []error
 	if action == "uninstall" {
 		target, targetErr := resolveAgentHookTarget(configPath, binary)
 		for _, agent := range agents {
@@ -287,10 +288,14 @@ func installAgentHooks(action, configPath, rawAgent, binary string, dryRun, repl
 			}
 			result, err := operation(agent, opts)
 			refused := errors.Is(err, agenthook.ErrForeignHook)
-			if err != nil && (!refused || errors.Is(err, atomicfile.ErrPublished)) {
-				return err
-			}
 			profile, _ := agenthook.LookupProfile(agent)
+			if err != nil && (!refused || errors.Is(err, atomicfile.ErrPublished)) {
+				if _, writeErr := fmt.Fprintf(stdout, "%s: %v\n", profile.DisplayName, err); writeErr != nil {
+					return writeErr
+				}
+				errs = append(errs, fmt.Errorf("%s: %w", profile.DisplayName, err))
+				continue
+			}
 			if refused && !result.Changed {
 				foreign = true
 				if err := printForeignHooks(stdout, profile.DisplayName, "pass --replace to remove it as well", result); err != nil {
@@ -321,9 +326,9 @@ func installAgentHooks(action, configPath, rawAgent, binary string, dryRun, repl
 			}
 		}
 		if foreign {
-			return fmt.Errorf("agent hook uninstall: %w", agenthook.ErrForeignHook)
+			errs = append(errs, fmt.Errorf("agent hook uninstall: %w", agenthook.ErrForeignHook))
 		}
-		return nil
+		return errors.Join(errs...)
 	}
 
 	target, err := resolveAgentHookTarget(configPath, binary)
@@ -341,7 +346,11 @@ func installAgentHooks(action, configPath, rawAgent, binary string, dryRun, repl
 		result, err := operation(agent, opts)
 		refused := errors.Is(err, agenthook.ErrForeignHook)
 		if err != nil && !refused {
-			return err
+			if _, writeErr := fmt.Fprintf(stdout, "%s: %v\n", profile.DisplayName, err); writeErr != nil {
+				return writeErr
+			}
+			errs = append(errs, fmt.Errorf("%s: %w", profile.DisplayName, err))
+			continue
 		}
 		if refused {
 			foreign = true
@@ -375,9 +384,9 @@ func installAgentHooks(action, configPath, rawAgent, binary string, dryRun, repl
 		}
 	}
 	if foreign {
-		return fmt.Errorf("agent hook install: %w", agenthook.ErrForeignHook)
+		errs = append(errs, fmt.Errorf("agent hook install: %w", agenthook.ErrForeignHook))
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func printForeignHooks(stdout io.Writer, name, hint string, result agenthook.Result) error {

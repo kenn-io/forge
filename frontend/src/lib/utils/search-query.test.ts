@@ -57,6 +57,27 @@ describe("parseSearchQuery", () => {
         excludeTeams: [],
       },
     ],
+    [
+      "@Jane.Doe !@john.m.smith @jane.doe[bot] @. @.. @.alice @alice. @acme/.team @acme/team.",
+      {
+        include: ["@.", "@..", "@.alice", "@alice.", "@acme/.team", "@acme/team."],
+        exclude: [],
+        includeTeams: [
+          { org: "jane.doe", slug: "" },
+          { org: "jane.doe[bot]", slug: "" },
+        ],
+        excludeTeams: [{ org: "john.m.smith", slug: "" }],
+      },
+    ],
+    [
+      "ログイン\u3000修正 fix\u00a0bug",
+      {
+        include: ["ログイン", "修正", "fix", "bug"],
+        exclude: [],
+        includeTeams: [],
+        excludeTeams: [],
+      },
+    ],
   ])("parses %s", (search, want) => {
     expect(parseSearchQuery(search)).toEqual(want);
   });
@@ -85,6 +106,7 @@ describe("matchesSearchQuery", () => {
     partialorg: { members: [], incomplete: true },
     bob: { members: [] },
     outsider: { members: [] },
+    "jane.doe": { members: [] },
     "dependabot[bot]": { members: [] },
   };
   const teamMatch = (provider: string, author: string, platformHost = "github.com") => ({
@@ -126,6 +148,9 @@ describe("matchesSearchQuery", () => {
     expect(matchesSearchQuery(parseSearchQuery("@acme !@bob"), fields, teamMatch("github", "alice"))).toBe(true);
     expect(matchesSearchQuery(parseSearchQuery("@acme !@bob"), fields, teamMatch("github", "bob"))).toBe(false);
     expect(matchesSearchQuery(parseSearchQuery("@outsider"), fields, teamMatch("github", "outsider"))).toBe(true);
+    expect(matchesSearchQuery(parseSearchQuery("@jane.doe"), fields, teamMatch("gitlab", "jane.doe"))).toBe(true);
+    expect(matchesSearchQuery(parseSearchQuery("!@jane.doe"), fields, teamMatch("gitlab", "jane.doe"))).toBe(false);
+    expect(matchesSearchQuery(parseSearchQuery("!@jane.doe"), fields, teamMatch("gitlab", "alice"))).toBe(true);
     expect(
       matchesSearchQuery(parseSearchQuery("@dependabot[bot]"), fields, teamMatch("github", "dependabot[bot]")),
     ).toBe(true);

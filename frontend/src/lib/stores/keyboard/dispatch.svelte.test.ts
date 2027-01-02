@@ -381,4 +381,139 @@ describe("dispatchKeydown — a focused terminal owns the keyboard", () => {
     expect(escape).toHaveBeenCalled();
     expect(chord).toHaveBeenCalled();
   });
+
+  it("reserves Ctrl/Cmd-Shift-K from a focused terminal under a non-Latin layout", () => {
+    const palette = register("palette.open", { key: "k", ctrlOrMeta: true, shift: true });
+    const chord = register("palette.cmd", { key: "p", ctrlOrMeta: true });
+    const { textarea } = terminalTargets();
+
+    const open = event({ key: "Л", code: "KeyK", ctrlKey: true, shiftKey: true });
+    Object.defineProperty(open, "target", { value: textarea });
+    dispatchKeydown(open, () => ctx);
+    expect(open.preventDefault).toHaveBeenCalled();
+    expect(palette).toHaveBeenCalledTimes(1);
+
+    const terminalChord = event({ key: "з", code: "KeyP", ctrlKey: true });
+    Object.defineProperty(terminalChord, "target", { value: textarea });
+    dispatchKeydown(terminalChord, () => ctx);
+    expect(terminalChord.preventDefault).not.toHaveBeenCalled();
+    expect(chord).not.toHaveBeenCalled();
+  });
+});
+
+describe("dispatchKeydown — non-Latin keyboard layouts", () => {
+  beforeEach(() => {
+    resetRegistry();
+    resetModalStack();
+    document.body.replaceChildren();
+  });
+
+  afterEach(() => {
+    document.body.replaceChildren();
+  });
+
+  it("matches Ctrl/Cmd chords and single-key bindings under Russian, Greek, and Hebrew layouts", () => {
+    const palette = vi.fn();
+    const quickOpen = vi.fn();
+    const next = vi.fn();
+    const sidebar = vi.fn();
+    registerScopedActions("non-latin", [
+      {
+        id: "palette",
+        label: "Palette",
+        scope: "global",
+        binding: { key: "k", ctrlOrMeta: true },
+        priority: 0,
+        when: () => true,
+        handler: palette,
+      },
+      {
+        id: "quickOpen",
+        label: "Quick Open",
+        scope: "global",
+        binding: { key: "p", ctrlOrMeta: true },
+        priority: 0,
+        when: () => true,
+        handler: quickOpen,
+      },
+      {
+        id: "next",
+        label: "Next",
+        scope: "view-pulls",
+        binding: { key: "j" },
+        priority: 0,
+        when: () => true,
+        handler: next,
+      },
+      {
+        id: "sidebar",
+        label: "Sidebar",
+        scope: "global",
+        binding: { key: "[", ctrlOrMeta: true },
+        priority: 0,
+        when: () => true,
+        handler: sidebar,
+      },
+    ]);
+
+    for (const init of [
+      { key: "л", code: "KeyK", ctrlKey: true },
+      { key: "κ", code: "KeyK", ctrlKey: true },
+      { key: "ל", code: "KeyK", metaKey: true },
+    ]) {
+      const e = event(init);
+      dispatchKeydown(e, () => ctx);
+      expect(e.preventDefault).toHaveBeenCalled();
+    }
+    expect(palette).toHaveBeenCalledTimes(3);
+
+    const pEvent = event({ key: "з", code: "KeyP", ctrlKey: true });
+    dispatchKeydown(pEvent, () => ctx);
+    expect(quickOpen).toHaveBeenCalledTimes(1);
+
+    const jEvent = event({ key: "о", code: "KeyJ" });
+    dispatchKeydown(jEvent, () => ctx);
+    expect(next).toHaveBeenCalledTimes(1);
+
+    const bracketEvent = event({ key: "х", code: "BracketLeft", metaKey: true });
+    dispatchKeydown(bracketEvent, () => ctx);
+    expect(sidebar).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps Dvorak letter positions and blocks unmodified non-Latin keys inside inputs", () => {
+    const kHandler = vi.fn();
+    const jHandler = vi.fn();
+    registerScopedActions("dvorak-and-input", [
+      {
+        id: "k",
+        label: "K",
+        scope: "global",
+        binding: { key: "k", ctrlOrMeta: true },
+        priority: 0,
+        when: () => true,
+        handler: kHandler,
+      },
+      {
+        id: "j",
+        label: "J",
+        scope: "view-pulls",
+        binding: { key: "j" },
+        priority: 0,
+        when: () => true,
+        handler: jHandler,
+      },
+    ]);
+
+    // Dvorak "t" sits on physical KeyK and must not trigger Ctrl+K.
+    const dvorak = event({ key: "t", code: "KeyK", ctrlKey: true });
+    dispatchKeydown(dvorak, () => ctx);
+    expect(kHandler).not.toHaveBeenCalled();
+
+    const input = document.createElement("input");
+    document.body.append(input);
+    const inInput = event({ key: "о", code: "KeyJ" });
+    Object.defineProperty(inInput, "target", { value: input });
+    dispatchKeydown(inInput, () => ctx);
+    expect(jHandler).not.toHaveBeenCalled();
+  });
 });

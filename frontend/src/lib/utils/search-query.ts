@@ -56,7 +56,7 @@ interface SearchToken extends SearchQueryRange {
 }
 
 const TEAM_SEGMENT_PATTERN = /^[A-Za-z0-9_-]+$/;
-const AUTHOR_SEGMENT_PATTERN = /^[A-Za-z0-9_-]+(\[bot\])?$/i;
+const AUTHOR_SEGMENT_PATTERN = /^[A-Za-z0-9_-](?:[A-Za-z0-9._-]*[A-Za-z0-9_-])?(?:\[bot\])?$/i;
 
 export function searchTeamKey(team: SearchTeam): string {
   return team.slug === "" ? team.org : `${team.org}/${team.slug}`;

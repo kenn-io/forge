@@ -55,16 +55,77 @@ type ItemIdentity struct {
 	Number       int
 }
 
+const (
+	spokeWorkspaceFilterPageSize   = 200
+	maxSpokeWorkspaceNumbersFilter = 200
+)
+
 func (s *Handler) ListService(ctx context.Context, req ListQuery) ([]IssueResponse, error) {
 	subjects, discardSubjects := s.startWorkspaceSubjects(ctx)
 	defer discardSubjects()
 	var rows []IssueResponse
 	var err error
 	if s.providerSource != nil {
-		// The hub cannot see this server's workspaces, so has_workspace and no_workspace
-		// apply to its rows here, after its limit.
+		// The hub cannot see this server's workspaces, so apply workspace filters locally
+		// before applying pagination limits.
 		hasWorkspace, noWorkspace := req.HasWorkspace && !req.NoWorkspace, req.NoWorkspace && !req.HasWorkspace
 		req.HasWorkspace, req.NoWorkspace = false, false
+		if (hasWorkspace || noWorkspace) && (req.Limit > 0 || req.Offset > 0) {
+			if hasWorkspace {
+				snapshot, err := subjects()
+				if err != nil {
+					return nil, httpapi.Internal("load workspace activity failed")
+				}
+				numbers := make(map[int64]struct{})
+				for identity := range issueWorkspaceOverlays(snapshot) {
+					number := int64(identity.ItemNumber)
+					if len(req.Numbers) == 0 || slices.Contains(req.Numbers, number) {
+						numbers[number] = struct{}{}
+					}
+				}
+				if len(numbers) == 0 {
+					return []IssueResponse{}, nil
+				}
+				if len(numbers) <= maxSpokeWorkspaceNumbersFilter {
+					filtered := make([]int64, 0, len(numbers))
+					for number := range numbers {
+						filtered = append(filtered, number)
+					}
+					slices.Sort(filtered)
+					req.Numbers = filtered
+				}
+			}
+			limit, skip := req.Limit, max(req.Offset, 0)
+			req.Limit, req.Offset = spokeWorkspaceFilterPageSize, 0
+			matches := []IssueResponse{}
+			for {
+				page, err := s.providerSource.ListIssues(ctx, req)
+				if err != nil {
+					return nil, err
+				}
+				overlaid, err := s.overlayLocalWorkspaces(page, subjects)
+				if err != nil {
+					return nil, err
+				}
+				for _, row := range overlaid {
+					if (row.Workspace != nil) != hasWorkspace {
+						continue
+					}
+					if skip > 0 {
+						skip--
+						continue
+					}
+					matches = append(matches, row)
+					if limit > 0 && len(matches) == limit {
+						return matches, nil
+					}
+				}
+				if len(page) < req.Limit {
+					return matches, nil
+				}
+				req.Offset += len(page)
+			}
+		}
 		rows, err = s.providerSource.ListIssues(ctx, req)
 		if err != nil {
 			return nil, err

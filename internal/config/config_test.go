@@ -5357,6 +5357,15 @@ func TestLoadQuickActionsAppliesInitialMessageContract(t *testing.T) {
 	_, err = Load(path)
 	require.ErrorContains(err, "quick_actions[0]: prompt contains unsafe control character U+0009")
 
+	// Non-ASCII spaces, joiners, and ZWJ emoji are not control characters.
+	unicodePrompt := "ログイン\u3000修正\u00a0می\u200cخواهم 👩\u200d💻"
+	path = writeConfig(t, "[[repos]]\nowner = \"a\"\nname = \"b\"\n\n"+
+		"[[quick_actions]]\nlabel = \"Unicode\"\nagent = \"codex\"\nprompt = \""+unicodePrompt+"\"\n")
+	cfg, err = Load(path)
+	require.NoError(err)
+	require.Len(cfg.QuickActions, 1)
+	assert.Equal(unicodePrompt, cfg.QuickActions[0].Prompt)
+
 	oversized := Config{QuickActions: []QuickAction{{
 		Label: "Big", Agent: "codex", Prompt: strings.Repeat("a", MaxQuickActionPromptBytes+1),
 	}}}

@@ -92,10 +92,48 @@ describe("mobile workspace list model", () => {
     const remote = { ...items[0]!, fleet_host_key: "phone-dev" };
     expect(workspaceMatchesMobileSearch(items[1]!, "feature branch")).toBe(true);
     expect(workspaceMatchesMobileSearch(items[1]!, "#42")).toBe(true);
+    expect(workspaceMatchesMobileSearch(items[1]!, "pr 42")).toBe(true);
+    expect(workspaceMatchesMobileSearch(items[1]!, "pr #42")).toBe(true);
+    expect(workspaceMatchesMobileSearch(items[1]!, "github.com/acme/widgets")).toBe(true);
+    expect(workspaceMatchesMobileSearch(items[1]!, "!kata")).toBe(true);
     expect(workspaceMatchesMobileSearch(remote, "phone-dev")).toBe(true);
     expect(workspaceMatchesMobileSearch(items[1]!, "unrelated")).toBe(false);
     expect(workspaceMatchesMobileSearch(items[1]!, "NOT feature")).toBe(false);
     expect(workspaceMatchesMobileSearch(items[1]!, "#42 !unrelated")).toBe(true);
+  });
+
+  it("matches Kata and ad-hoc workspaces with the same search tokens as desktop", () => {
+    const kataWorkspace: WorkspaceListItem = {
+      ...items[0]!,
+      id: "ws-kata",
+      item_type: "kata_task",
+      item_number: 0,
+      item_key: "KT-12",
+      mr_title: null,
+      kata: {
+        daemon_id: "local",
+        project_uid: "proj-1",
+        project_name: "Billing Engine",
+        issue_uid: "issue-1",
+        short_id: "KT-12",
+        qualified_id: "billing/KT-12",
+        title: "Repair invoice export",
+      },
+    };
+    const adhocWorkspace: WorkspaceListItem = {
+      ...items[0]!,
+      id: "ws-adhoc",
+      item_type: "adhoc",
+      item_number: 0,
+      mr_title: null,
+    };
+
+    expect(workspaceMatchesMobileSearch(kataWorkspace, "kata")).toBe(true);
+    expect(workspaceMatchesMobileSearch(kataWorkspace, "!kata")).toBe(false);
+    expect(workspaceMatchesMobileSearch(kataWorkspace, "Billing Engine")).toBe(true);
+    expect(workspaceMatchesMobileSearch(kataWorkspace, "KT-12")).toBe(true);
+    expect(workspaceMatchesMobileSearch(adhocWorkspace, "adhoc")).toBe(true);
+    expect(workspaceMatchesMobileSearch(adhocWorkspace, "new work")).toBe(true);
   });
 
   it("links an issue workspace to the PR it produced once one exists", () => {
@@ -103,6 +141,8 @@ describe("mobile workspace list model", () => {
     expect(mobileWorkspaceLinkedItem(fromIssue)).toEqual({ itemType: "pr", number: 99 });
     expect(mobileWorkspaceItemNumber(fromIssue)).toBe(99);
     expect(workspaceMatchesMobileSearch(fromIssue, "#99")).toBe(true);
+    expect(workspaceMatchesMobileSearch(fromIssue, "pr 99")).toBe(true);
+    expect(workspaceMatchesMobileSearch(fromIssue, "#7")).toBe(false);
     expect(mobileWorkspaceLinkedItem({ ...fromIssue, associated_pr_number: null })).toEqual({
       itemType: "issue",
       number: 7,

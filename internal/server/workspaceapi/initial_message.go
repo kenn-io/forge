@@ -77,7 +77,7 @@ func normalizeAgentMessage(message string, kind localruntime.LaunchTargetKind) (
 		return message, len(message), nil
 	}
 	for _, value := range message {
-		if value != '\n' && !unicode.IsPrint(value) {
+		if value != '\n' && unicode.IsControl(value) {
 			return "", 0, fmt.Errorf("message contains unsafe control character U+%04X", value)
 		}
 	}

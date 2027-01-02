@@ -174,15 +174,46 @@ describe("prTimelineFilter", () => {
     ];
 
     expect(
-      filterPREvents(events, {
-        showMessages: true,
-        showReplies: true,
-        showCommitDetails: false,
-        showEvents: true,
-        showForcePushes: false,
-        hideBots: true,
-      }).map((item) => item.ID),
+      filterPREvents(
+        events,
+        {
+          showMessages: true,
+          showReplies: true,
+          showCommitDetails: false,
+          showEvents: true,
+          showForcePushes: false,
+          hideBots: true,
+        },
+        "github",
+      ).map((item) => item.ID),
     ).toEqual([1, 3, 5, 6]);
+  });
+
+  it("keeps human usernames ending in bot and hides GitLab resource access-token bots", () => {
+    const githubEvents = [
+      event({ ID: 1, Author: "Talbot" }),
+      event({ ID: 2, Author: "renovate[bot]" }),
+      event({ ID: 3, Author: "build-bot" }),
+    ];
+    expect(
+      filterPREvents(githubEvents, { ...DEFAULT_PR_TIMELINE_FILTER, hideBots: true }, "github").map((item) => item.ID),
+    ).toEqual([1]);
+    expect(
+      filterPREvents(githubEvents, { ...DEFAULT_PR_TIMELINE_FILTER, hideBots: true }, "gh").map((item) => item.ID),
+    ).toEqual([1]);
+
+    const gitlabEvents = [
+      event({ ID: 1, Author: "Talbot" }),
+      event({ ID: 2, Author: "project_123_bot_4ffca233d8298ea1" }),
+      event({ ID: 3, Author: "group_9_bot_abc123" }),
+      event({ ID: 4, Author: "ci-bot" }),
+    ];
+    expect(
+      filterPREvents(gitlabEvents, { ...DEFAULT_PR_TIMELINE_FILTER, hideBots: true }, "gitlab").map((item) => item.ID),
+    ).toEqual([1]);
+    expect(
+      filterPREvents(gitlabEvents, { ...DEFAULT_PR_TIMELINE_FILTER, hideBots: true }, "gl").map((item) => item.ID),
+    ).toEqual([1]);
   });
 
   it("filters threaded replies while keeping the root comment", () => {

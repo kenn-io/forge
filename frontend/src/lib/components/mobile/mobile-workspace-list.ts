@@ -1,12 +1,8 @@
 import { createRepoLabelFormatter } from "../../utils/repo-label.js";
-import {
-  isEmptySearchQuery,
-  matchesSearchQuery,
-  parseSearchQuery,
-  type SearchTeamRosterLookup,
-} from "../../utils/search-query.js";
+import { parseSearchQuery, type SearchTeamRosterLookup } from "../../utils/search-query.js";
 import type { WorkspaceListItem } from "../terminal/workspace-list-schema.js";
 import { workspaceGroupKey, workspaceRepoIdentity } from "../terminal/workspace-repository.js";
+import { workspaceLinkedItem, workspaceMatchesSearchQuery } from "../terminal/workspace-search.js";
 import {
   workspaceAgentStatePriority,
   workspaceAgentStateSortTime,
@@ -34,28 +30,7 @@ export function mobileWorkspaceDisplayName(
   return workspace.mr_title?.trim() || workspace.git_head_ref;
 }
 
-// Mirrors mobileWorkspaceLinkedItem for list rows: the PR a workspace produced
-// outranks the issue it was created from, so the badge, search, and provider
-// link all point at the same item the detail route opens.
-export function mobileWorkspaceLinkedItem(workspace: WorkspaceListItem): {
-  itemType: "pr" | "issue";
-  number: number;
-} | null {
-  if (workspace.item_type === "kata_task") return null;
-  if (workspace.item_type === "pull_request") {
-    return workspace.source_item_visible && workspace.item_number > 0
-      ? { itemType: "pr", number: workspace.item_number }
-      : null;
-  }
-  const associated = workspace.associated_pr_number;
-  if (associated !== null && associated !== undefined && associated > 0) {
-    return { itemType: "pr", number: associated };
-  }
-  if (workspace.item_type === "issue" && workspace.source_item_visible && workspace.item_number > 0) {
-    return { itemType: "issue", number: workspace.item_number };
-  }
-  return null;
-}
+export const mobileWorkspaceLinkedItem = workspaceLinkedItem;
 
 export function mobileWorkspaceItemNumber(workspace: WorkspaceListItem): number | null {
   return mobileWorkspaceLinkedItem(workspace)?.number ?? null;
@@ -66,41 +41,7 @@ export function workspaceMatchesMobileSearch(
   rawQuery: string,
   teamMembers?: SearchTeamRosterLookup,
 ): boolean {
-  const query = parseSearchQuery(rawQuery);
-  if (isEmptySearchQuery(query)) return true;
-  const number = mobileWorkspaceItemNumber(workspace);
-  const values = [
-    mobileWorkspaceDisplayName(workspace),
-    workspace.git_head_ref,
-    workspace.git_head_ref.replace(/^refs\/heads\//, ""),
-    workspace.platform_host,
-    workspace.repo_owner,
-    workspace.repo_name,
-    workspace.repo?.repo_path,
-    workspace.project_path,
-    `${workspace.repo_owner}/${workspace.repo_name}`,
-    workspace.fleet_host_key,
-    workspace.kata?.short_id,
-    workspace.kata?.qualified_id,
-    workspace.kata?.title,
-    workspace.item_type === "adhoc" ? "new work" : undefined,
-    number === null ? undefined : String(number),
-    number === null ? undefined : `#${number}`,
-  ];
-  return matchesSearchQuery(
-    query,
-    values,
-    teamMembers
-      ? {
-          target: {
-            provider: workspace.repo?.provider,
-            platformHost: workspace.platform_host,
-            author: workspace.item_author,
-          },
-          membersFor: teamMembers,
-        }
-      : undefined,
-  );
+  return workspaceMatchesSearchQuery(workspace, parseSearchQuery(rawQuery), teamMembers);
 }
 
 export function sortMobileWorkspaces(

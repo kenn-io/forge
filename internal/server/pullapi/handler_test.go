@@ -646,8 +646,21 @@ func TestSpokeTitleAndWorkspaceFilterBeforeLimit(t *testing.T) {
 		source.queries = nil
 		rows, err := h.ListService(t.Context(), ListQuery{Attributes: "no_workspace", Limit: 1, Offset: 1})
 		require.NoError(t, err)
-		require.Empty(t, rows)
-		require.Equal(t, []ListQuery{{Limit: 1, Offset: 1}}, source.queries)
+		require.Len(t, rows, 1)
+		require.Equal(t, 202, rows[0].Number)
+		require.Len(t, source.queries, 2)
+		for i, q := range source.queries {
+			require.Empty(t, q.Attributes)
+			require.Equal(t, 200, q.Limit)
+			require.Equal(t, i*200, q.Offset)
+		}
+	})
+	t.Run("has_workspace and no_workspace together cancel out", func(t *testing.T) {
+		source.queries = nil
+		rows, err := h.ListService(t.Context(), ListQuery{Attributes: "has_workspace,no_workspace", Limit: 2})
+		require.NoError(t, err)
+		require.Len(t, rows, 2)
+		require.Equal(t, []ListQuery{{Limit: 2}}, source.queries)
 	})
 	for _, tc := range []struct {
 		attribute string

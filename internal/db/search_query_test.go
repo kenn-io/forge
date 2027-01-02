@@ -70,6 +70,19 @@ func TestParseSearchQuery(t *testing.T) {
 		{search: `"@acme/payments" "@acme" "@dependabot[bot]"`, want: SearchQuery{Include: []string{"@acme/payments", "@acme", "@dependabot[bot]"}}},
 		{search: `!"@acme/payments"`, want: SearchQuery{Exclude: []string{"@acme/payments"}}},
 		{search: "@acme/ @/team @acme/a/b @acme/bot[bot]", want: SearchQuery{Include: []string{"@acme/", "@/team", "@acme/a/b", "@acme/bot[bot]"}}},
+		// Dotted usernames parse as bare @handle mentions; leading/trailing/bare dots stay literal.
+		{
+			search: "@Jane.Doe !@john.m.smith @jane.doe[bot] !@Build.Bot[bot]",
+			want: SearchQuery{
+				IncludeTeams: []SearchTeam{{Org: "jane.doe"}, {Org: "jane.doe[bot]"}},
+				ExcludeTeams: []SearchTeam{{Org: "john.m.smith"}, {Org: "build.bot[bot]"}},
+			},
+		},
+		{search: "@. @.. @.alice @alice. @acme/.team @acme/team.", want: SearchQuery{Include: []string{"@.", "@..", "@.alice", "@alice.", "@acme/.team", "@acme/team."}}},
+		// Unicode spaces split unquoted terms while staying literal inside quotes.
+		{search: "ログイン\u3000修正", want: SearchQuery{Include: []string{"ログイン", "修正"}}},
+		{search: "fix\u00a0bug", want: SearchQuery{Include: []string{"fix", "bug"}}},
+		{search: "\"ログイン\u3000修正\" !draft", want: SearchQuery{Include: []string{"ログイン\u3000修正"}, Exclude: []string{"draft"}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.search, func(t *testing.T) {
@@ -207,6 +220,72 @@ func TestListSearchComparesTextLiterallyAndIgnoresCase(t *testing.T) {
 				}
 			}
 			assert.ElementsMatch(tt.want, got, "in memory")
+		})
+	}
+}
+
+func TestListSearchHandlesDottedAuthorsAndUnicodeWhitespace(t *testing.T) {
+	t.Parallel()
+
+	d := openTestDB(t)
+	repoID := insertTestRepo(t, d, "owner", "repo")
+	type itemSpec struct {
+		number int
+		title  string
+		author string
+	}
+	items := []itemSpec{
+		{number: 1, title: "ログイン画面の修正", author: "jane.doe"},
+		{number: 2, title: "ログインの調査", author: "john.smith"},
+		{number: 3, title: "ログイン\u3000修正", author: "alice"},
+		{number: 4, title: "Repair widget", author: "jane.doe"},
+	}
+	for _, item := range items {
+		insertTestMRWithOptions(t, d, testMR(repoID, item.number, withMRTitle(item.title), withMRAuthor(item.author)))
+		insertTestIssueWithOptions(t, d, testIssue(repoID, item.number, withIssueTitle(item.title), withIssueAuthor(item.author)))
+	}
+
+	for _, tt := range []struct {
+		name   string
+		search string
+		want   []int
+	}{
+		{name: "dotted author include", search: "@jane.doe", want: []int{1, 4}},
+		{name: "dotted author exclude", search: "!@jane.doe", want: []int{2, 3}},
+		{name: "full-width space splits unquoted terms", search: "ログイン\u3000修正", want: []int{1, 3}},
+		{name: "full-width space stays literal in quotes", search: "\"ログイン\u3000修正\"", want: []int{3}},
+		{name: "non-breaking space splits unquoted terms", search: "Repair\u00a0widget", want: []int{4}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			require := require.New(t)
+			assert := assert.New(t)
+
+			prs, err := d.ListMergeRequests(t.Context(), ListMergeRequestsOpts{Search: tt.search})
+			require.NoError(err)
+			var got []int
+			for _, pr := range prs {
+				got = append(got, pr.Number)
+			}
+			assert.ElementsMatch(tt.want, got, "pull requests")
+
+			issues, err := d.ListIssues(t.Context(), ListIssuesOpts{Search: tt.search})
+			require.NoError(err)
+			got = nil
+			for _, issue := range issues {
+				got = append(got, issue.Number)
+			}
+			assert.ElementsMatch(tt.want, got, "issues")
+
+			activity, err := d.ListActivity(t.Context(), ListActivityOpts{
+				Search: tt.search, ItemTypes: []string{"pr"}, Limit: 50,
+			})
+			require.NoError(err)
+			got = nil
+			for _, item := range activity {
+				got = append(got, item.ItemNumber)
+			}
+			assert.ElementsMatch(tt.want, got, "activity")
 		})
 	}
 }

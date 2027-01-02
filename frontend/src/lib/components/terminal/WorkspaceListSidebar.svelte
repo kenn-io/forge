@@ -118,6 +118,7 @@
   import { repositoryKeyFromWire } from "../../api/repository-key.js";
   import { workspaceItemAccent, workspaceItemState, type WorkspaceItemState } from "./workspace-item-state.js";
   import { workspaceHoverDetails } from "./workspace-hover-details.js";
+  import { workspaceLinkedItem, workspaceMatchesSearchQuery } from "./workspace-search.js";
   import { workspacePullStatus } from "./workspace-pull-status.js";
   import { workspaceGroupKey, workspaceRepoIdentity } from "./workspace-repository.js";
   import { isSelectAllShortcut } from "../../utils/range-selection.svelte.js";
@@ -718,20 +719,8 @@
     return ws.kata?.short_id?.trim() || ws.kata?.qualified_id?.trim() || "Kata";
   }
 
-  // An ad-hoc workspace has no provider item at creation, but the daemon links
-  // one once its branch is pushed and a PR appears. That detected PR is the
-  // workspace's item number for display, opening, and search.
-  function adHocPRNumber(ws: Workspace): number | null {
-    if (ws.item_type !== "adhoc") return null;
-    const number = ws.associated_pr_number;
-    return number && number > 0 ? number : null;
-  }
-
   function itemBubbleNumber(ws: Workspace): number | null {
-    if ((ws.item_type === "pull_request" || ws.item_type === "issue") && !ws.source_item_visible) {
-      return null;
-    }
-    return ws.item_type === "adhoc" ? adHocPRNumber(ws) : ws.item_number;
+    return workspaceLinkedItem(ws)?.number ?? null;
   }
 
   function hasItemBubble(ws: Workspace): boolean {
@@ -750,7 +739,8 @@
       const identity = kataIdentityLabel(ws);
       return title ? `Open Kata task ${identity}: ${title}` : `Open Kata task ${identity}`;
     }
-    return ws.item_type === "issue" ? `Open issue #${itemBubbleNumber(ws)}` : `Open PR #${itemBubbleNumber(ws)}`;
+    const linked = workspaceLinkedItem(ws);
+    return linked?.itemType === "issue" ? `Open issue #${linked.number}` : `Open PR #${linked?.number}`;
   }
 
   function updateSearch(value: string): void {
@@ -759,56 +749,7 @@
   }
 
   function workspaceMatchesSearch(ws: Workspace, query: SearchQuery): boolean {
-    const haystack: Array<string | undefined> = [
-      displayName(ws),
-      ws.git_head_ref,
-      shortBranch(ws.git_head_ref),
-      ws.platform_host,
-      ws.repo_owner,
-      ws.repo_name,
-      ws.repo?.repo_path,
-      ws.project_path,
-      `${ws.repo_owner}/${ws.repo_name}`,
-      `${ws.platform_host}/${ws.repo_owner}/${ws.repo_name}`,
-    ];
-
-    if (ws.item_type === "kata_task") {
-      haystack.push(
-        "kata",
-        ws.kata?.short_id,
-        ws.kata?.qualified_id,
-        ws.kata?.title,
-        ws.kata?.project_name,
-        // Durable identifiers so a Kata workspace stays findable by its task
-        // key even when it has no short/qualified ID to display.
-        ws.kata?.daemon_id,
-        ws.kata?.project_uid,
-        ws.kata?.issue_uid,
-        ws.item_key,
-      );
-    } else if (ws.item_type === "adhoc") {
-      // Without a detected PR there is no number or item title to match on:
-      // the branch (already in the haystack) plus the kind keywords are what
-      // a user would type.
-      haystack.push("adhoc", "new work");
-      const prNumber = adHocPRNumber(ws);
-      if (prNumber !== null) {
-        haystack.push(String(prNumber), `#${prNumber}`, `pr ${prNumber}`, `pr #${prNumber}`);
-      }
-    } else {
-      const itemKind = ws.item_type === "issue" ? "issue" : "pr";
-      const itemNumber = String(ws.item_number);
-      haystack.push(itemNumber, `#${itemNumber}`, `${itemKind} ${itemNumber}`, `${itemKind} #${itemNumber}`);
-    }
-
-    return matchesSearchQuery(query, haystack, {
-      target: {
-        provider: ws.repo?.provider,
-        platformHost: ws.platform_host,
-        author: ws.item_author,
-      },
-      membersFor: getCachedGitHubTeamMembers,
-    });
+    return workspaceMatchesSearchQuery(ws, query, getCachedGitHubTeamMembers);
   }
 
   function workspaceStatus(ws: Workspace): StatusDotStatus {
@@ -960,7 +901,7 @@
   }
 
   function itemState(ws: Workspace): WorkspaceItemState {
-    return workspaceItemState(ws, ws.item_type === "issue" ? "issue" : "pr");
+    return workspaceItemState(ws, workspaceLinkedItem(ws)?.itemType ?? "pr");
   }
 
   // Covers ad-hoc workspaces through their detected PR. Issue workspaces
@@ -1033,8 +974,8 @@
   function providerItemURL(ws: Workspace): string | null {
     // Kata and unlinked ad-hoc workspaces have no provider item.
     if (ws.item_type === "kata_task") return null;
-    const itemNumber = itemBubbleNumber(ws);
-    if (itemNumber === null) return null;
+    const linked = workspaceLinkedItem(ws);
+    if (linked === null) return null;
     const provider = workspaceProvider(ws)?.toLowerCase();
     if (!provider) return null;
     return (
@@ -1044,8 +985,8 @@
         owner: ws.repo_owner,
         name: ws.repo_name,
         repoPath: ws.repo?.repo_path ?? (ws.repo_owner ? `${ws.repo_owner}/${ws.repo_name}` : ws.repo_name),
-        number: itemNumber,
-        itemType: ws.item_type === "issue" ? "issue" : "pr",
+        number: linked.number,
+        itemType: linked.itemType,
       }) ?? null
     );
   }
@@ -1713,7 +1654,7 @@
     e.stopPropagation();
     e.preventDefault();
     if (!workspaceOperationAvailable(ws, "workspaceRead")) return;
-    const tab = ws.item_type === "kata_task" ? "kata" : ws.item_type === "issue" ? "issue" : "pr";
+    const tab = ws.item_type === "kata_task" ? "kata" : (workspaceLinkedItem(ws)?.itemType ?? "pr");
 
     if (onOpenItemSidebar) {
       onOpenItemSidebar(ws.id, tab, ws.fleet_host_key);

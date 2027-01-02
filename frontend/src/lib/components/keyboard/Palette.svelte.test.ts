@@ -138,6 +138,15 @@ describe("Palette", () => {
     await fireEvent.keyDown(input, { key: "n", ctrlKey: true });
     await rerender({});
     expect(dialog.querySelector(".palette-row-highlight")?.textContent ?? "").toContain("Second Action");
+
+    // Non-Latin layout (Russian: з=KeyP, т=KeyN).
+    await fireEvent.keyDown(input, { key: "з", code: "KeyP", ctrlKey: true });
+    await rerender({});
+    expect(dialog.querySelector(".palette-row-highlight")?.textContent ?? "").toContain("First Action");
+
+    await fireEvent.keyDown(input, { key: "т", code: "KeyN", ctrlKey: true });
+    await rerender({});
+    expect(dialog.querySelector(".palette-row-highlight")?.textContent ?? "").toContain("Second Action");
   });
 
   it("ArrowUp at the top is a no-op", async () => {

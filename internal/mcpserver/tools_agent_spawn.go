@@ -421,7 +421,7 @@ func checkInitialMessageForProtocol(message, protocol string) error {
 		return nil
 	}
 	for _, value := range message {
-		if value != '\n' && !unicode.IsPrint(value) {
+		if value != '\n' && unicode.IsControl(value) {
 			return errors.New("initial_message contains an unsafe control character")
 		}
 	}

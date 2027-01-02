@@ -10,6 +10,7 @@
   import { getAppRuntime } from "../../app/runtime-context.js";
   import type { AppServices } from "../../app/runtime.js";
 
+  import { matchesEventKey } from "../../utils/keyboardShortcuts.js";
   import type { KeySpec, ModalFrameAction } from "../../stores/keyboard/keyspec.js";
   import { getStores } from "../../context.js";
   import {
@@ -1299,10 +1300,10 @@
 
   function onPaletteKeyDown(e: KeyboardEvent): void {
     if (isComposingKey(e)) return;
-    if (e.key === "ArrowDown" || (e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "n")) {
+    if (e.key === "ArrowDown" || (e.ctrlKey && !e.metaKey && !e.altKey && matchesEventKey("n", e))) {
       e.preventDefault();
       moveHighlight(1);
-    } else if (e.key === "ArrowUp" || (e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "p")) {
+    } else if (e.key === "ArrowUp" || (e.ctrlKey && !e.metaKey && !e.altKey && matchesEventKey("p", e))) {
       e.preventDefault();
       moveHighlight(-1);
     } else if (e.key === "Enter") {
@@ -1312,7 +1313,7 @@
       (e.metaKey || e.ctrlKey) &&
       !e.shiftKey &&
       !e.altKey &&
-      e.key.toLowerCase() === "c" &&
+      matchesEventKey("c", e) &&
       inputEl &&
       inputEl.selectionStart === inputEl.selectionEnd
     ) {

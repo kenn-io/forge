@@ -2,7 +2,11 @@ import { Effect } from "effect";
 import { getStack } from "./modal-stack.svelte.js";
 import { showFlash } from "../flash.svelte.js";
 import { getAllActions } from "./registry.svelte.js";
-import { isTerminalKeyboardTarget, shouldIgnoreGlobalShortcutTarget } from "../../utils/keyboardShortcuts.js";
+import {
+  isTerminalKeyboardTarget,
+  matchesEventKey,
+  shouldIgnoreGlobalShortcutTarget,
+} from "../../utils/keyboardShortcuts.js";
 import type { AppRuntime, AppServices } from "../../app/runtime.js";
 import type { KeyboardHandlerResult } from "./keyspec.js";
 import type { Action, Context, KeySpec } from "./types.js";
@@ -72,7 +76,7 @@ export function dispatchKeydown(event: KeyboardEvent, contextProvider: () => Con
 /** The command palette chord, which reaches Forge even from inside a terminal
  *  or an embedded chat. */
 export function isTerminalPaletteShortcut(event: KeyboardEvent): boolean {
-  return event.key.toLowerCase() === "k" && (event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey;
+  return matchesEventKey("k", event) && (event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey;
 }
 
 interface RunnableAction {
@@ -115,7 +119,7 @@ function matches(spec: Action["binding"] | KeySpec, event: KeyboardEvent): boole
   if (spec === null) return false;
   const specs = Array.isArray(spec) ? spec : [spec];
   return specs.some((s) => {
-    if (s.key.toLowerCase() !== event.key.toLowerCase()) return false;
+    if (!matchesEventKey(s.key, event)) return false;
     const meta = event.ctrlKey || event.metaKey;
     if ((s.ctrlOrMeta ?? false) !== meta) return false;
     if ((s.shift ?? false) !== event.shiftKey) return false;

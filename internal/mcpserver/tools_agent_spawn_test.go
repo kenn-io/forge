@@ -857,6 +857,8 @@ func TestNormalizeSpawnInitialMessage(t *testing.T) {
 	require.NoError(t, err, "size is a terminal limit, checked once the target is known")
 	require.ErrorContains(t, checkInitialMessageForProtocol(message, "terminal"), "64 KiB")
 	require.ErrorContains(t, checkInitialMessageForProtocol("review\tthis", "terminal"), "control character")
+	require.ErrorContains(t, checkInitialMessageForProtocol("review\x1bthis", "terminal"), "control character")
+	require.NoError(t, checkInitialMessageForProtocol("ログイン\u3000修正\u00a0می\u200cخواهم 👩\u200d💻", "terminal"))
 	require.NoError(t, checkInitialMessageForProtocol(message, "acp"))
 	require.NoError(t, checkInitialMessageForProtocol("review\tthis", "acp"))
 }

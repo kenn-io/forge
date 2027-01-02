@@ -534,14 +534,24 @@ type ArchiveProgressCounts struct {
 	BlockedItemCount int
 }
 
+type ArchiveBudgetWaitReason string
+
+const (
+	ArchiveBudgetWaitProviderQuotaUnknown     ArchiveBudgetWaitReason = "provider_quota_unknown"
+	ArchiveBudgetWaitProviderRateReserve      ArchiveBudgetWaitReason = "provider_rate_reserve"
+	ArchiveBudgetWaitProviderRateLimitPause   ArchiveBudgetWaitReason = "provider_rate_limit_pause"
+	ArchiveBudgetWaitArchiveBudgetUnavailable ArchiveBudgetWaitReason = "archive_budget_unavailable"
+)
+
 // ArchiveRepoProgress is derived from durable repository and item state. It is
 // intentionally separate from ArchiveRepoState, which represents stored data.
 type ArchiveRepoProgress struct {
-	RepoID          int64
-	Status          ArchiveStatus
-	ActivePhases    []ArchivePhase
-	Counts          ArchiveProgressCounts
-	BudgetWaitUntil *time.Time
+	RepoID           int64
+	Status           ArchiveStatus
+	ActivePhases     []ArchivePhase
+	Counts           ArchiveProgressCounts
+	BudgetWaitUntil  *time.Time
+	BudgetWaitReason ArchiveBudgetWaitReason
 }
 
 type RepoSummary struct {

@@ -19,7 +19,7 @@ Archive requests run alongside sync passes and live refreshes without waiting fo
 
 Requests backed by this provider quota do not draw from your local `sync_budget_per_hour` allowance, and they can keep running even after that local ceiling runs out. Raising the local ceiling does not add provider quota. If GitHub's required quota data is unknown or expired, archive work waits for fresh data.
 
-Other archive paths, including Forgejo and Gitea hosts that do not report rate limits, draw from your spare [local sync budget](configuration.md#sync-budget). They share that allowance with live sync and keep capacity in reserve for live work.
+Other archive paths, including self-hosted GitLab, Forgejo, and Gitea hosts that do not report rate limits, draw from your spare [local sync budget](configuration.md#sync-budget). They share that allowance with live sync and keep capacity in reserve for live work.
 
 If you run a busy GitHub archive, you can configure a [separate archive App](configuration.md#github-app-reads) to give covered repositories their own installation quota. It must be a distinct App from the one you use for ordinary sync.
 

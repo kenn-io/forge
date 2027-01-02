@@ -6,12 +6,15 @@ import type { ArchiveFailureResponse } from "./archiveFailureResponse.ts";
 import type { ArchiveProgressCountsResponse } from "./archiveProgressCountsResponse.ts";
 import type { ArchiveRepositoryRef } from "./archiveRepositoryRef.ts";
 import type { ArchiveStatusResponseActivePhasesItem } from "./archiveStatusResponseActivePhasesItem.ts";
+import type { ArchiveStatusResponseBudgetWaitReason } from "./archiveStatusResponseBudgetWaitReason.ts";
 import type { ArchiveStatusResponseCollectionMode } from "./archiveStatusResponseCollectionMode.ts";
 import type { ArchiveStatusResponseOperatorState } from "./archiveStatusResponseOperatorState.ts";
 import type { ArchiveStatusResponseStatus } from "./archiveStatusResponseStatus.ts";
 
 export interface ArchiveStatusResponse {
   active_phases: ArchiveStatusResponseActivePhasesItem[];
+  /** Why archive work is waiting for capacity: provider_quota_unknown, provider_rate_reserve, provider_rate_limit_pause, or archive_budget_unavailable. */
+  budget_wait_reason?: ArchiveStatusResponseBudgetWaitReason;
   budget_wait_until?: string;
   collection_mode: ArchiveStatusResponseCollectionMode;
   counts: ArchiveProgressCountsResponse;

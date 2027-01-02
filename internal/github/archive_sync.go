@@ -197,7 +197,7 @@ func (s *Syncer) admitArchiveQuota(ctx context.Context, repo RepoRef, isMR bool,
 	} else if budget != nil {
 		liveFloor := archiveLiveFloor(kind)
 		if resetAt == nil &&
-			(kind == platform.KindGitea || kind == platform.KindForgejo) {
+			(kind == platform.KindGitea || kind == platform.KindForgejo || kind == platform.KindGitLab) {
 			available = budget.LocalArchiveSpendAvailable(liveFloor)
 		} else {
 			available = budget.ArchiveSpendAvailable(now, resetAt, liveFloor)

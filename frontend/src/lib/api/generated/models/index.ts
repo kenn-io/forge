@@ -95,6 +95,7 @@ export * from "./archiveSnapshotIssueScope.ts";
 export * from "./archiveSnapshotPullRequestScope.ts";
 export * from "./archiveStatusResponse.ts";
 export * from "./archiveStatusResponseActivePhasesItem.ts";
+export * from "./archiveStatusResponseBudgetWaitReason.ts";
 export * from "./archiveStatusResponseCollectionMode.ts";
 export * from "./archiveStatusResponseOperatorState.ts";
 export * from "./archiveStatusResponseStatus.ts";

@@ -172,7 +172,10 @@ func TestLocalArchiveSpendAvailablePreservesLiveFloor(t *testing.T) {
 	t.Parallel()
 
 	assert := assert.New(t)
+	now := time.Date(2026, 7, 16, 12, 0, 0, 0, time.UTC)
 	budget := NewSyncBudget(50)
+	budget.windowStart = now
+	budget.now = func() time.Time { return now }
 
 	assert.Equal(28, budget.LocalArchiveSpendAvailable(22))
 	budget.SpendArchive(27)
@@ -180,6 +183,11 @@ func TestLocalArchiveSpendAvailablePreservesLiveFloor(t *testing.T) {
 	budget.SpendArchive(1)
 	assert.Zero(budget.LocalArchiveSpendAvailable(22))
 	assert.Equal(22, budget.Remaining())
+
+	// Rolling past the local hourly window restores the local archive budget
+	// even when no live sync request has rolled the window yet.
+	now = now.Add(time.Hour)
+	assert.Equal(28, budget.LocalArchiveSpendAvailable(22))
 }
 
 func TestSyncBudgetArchiveAdmissionRampsTowardReset(t *testing.T) { //nolint:tparallel // Subtests spend one shared budget in order before the parent checks its accumulated total.

@@ -179,10 +179,23 @@ func TestAPIArchiveStartPauseStatusAndReport(t *testing.T) {
 	assert.Equal(generated.ArchiveStatusResponseStatusWaitingForBudget, (*budgetStatus.JSON200)[0].Status)
 	require.NotNil((*budgetStatus.JSON200)[0].BudgetWaitUntil)
 	assert.Equal(resetAt, *(*budgetStatus.JSON200)[0].BudgetWaitUntil)
+	assert.Nil((*budgetStatus.JSON200)[0].BudgetWaitReason)
 	require.NotNil((*budgetStatus.JSON200)[0].Failure)
 	assert.Equal("budget_exhausted", (*budgetStatus.JSON200)[0].Failure.Code)
 	assert.NotContains(string(budgetStatus.Body), "should-not-leak")
 	assert.NotContains(string(budgetStatus.Body), "/private/path")
+
+	_, err = database.WriteDB().ExecContext(t.Context(), `
+		UPDATE forge_archive_repos
+		SET last_error_detail = 'archive surplus budget unavailable'
+		WHERE repo_id = ?`, repo.ID)
+	require.NoError(err)
+	reasonStatus, err := client.HTTP.ListArchiveStatusWithResponse(t.Context(), &generated.ListArchiveStatusRequestOptions{Query: &generated.ListArchiveStatusQuery{Repo: filter}})
+	require.NoError(err)
+	require.NotNil(reasonStatus.JSON200)
+	require.Len(*reasonStatus.JSON200, 1)
+	require.NotNil((*reasonStatus.JSON200)[0].BudgetWaitReason)
+	assert.Equal(generated.ArchiveStatusResponseBudgetWaitReasonArchiveBudgetUnavailable, *(*reasonStatus.JSON200)[0].BudgetWaitReason)
 
 	paused, err := client.HTTP.PauseArchivesWithResponse(t.Context(), &generated.PauseArchivesRequestOptions{Body: &generated.ArchiveMutationBody{
 		Repositories: repositories,

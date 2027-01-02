@@ -48,8 +48,8 @@ DEV_CLONE_DB_DIR ?= tmp/dev-db-clone
 DEV_CLONE_PORT ?= 8092
 DEV_CLONE_FRONTEND_PORT ?= 5175
 
-.PHONY: ensure-embed-dir ensure-tmp-dir air-install build build-release install \
-        rust-pty-manager rust-test vite-plus-install frontend-deps check-vite-plus-bin frontend githubapp-frontend frontend-dev frontend-dev-bun frontend-check frontend-check-no-deps frontend-check-core-no-deps frontend-effect-diagnostics api-generate roborev-api-generate \
+.PHONY: ensure-embed-dir ensure-tmp-dir build build-release install \
+        rust-pty-manager rust-test frontend-deps check-vite-plus-bin frontend githubapp-frontend frontend-dev frontend-dev-bun frontend-check frontend-check-no-deps frontend-check-core-no-deps frontend-effect-diagnostics api-generate roborev-api-generate \
         docs-frontmatter docs-build docs-check docs-screenshots docs-branding-check \
         dev dev-ephemeral dev-ephemeral-stop test test-short test-integration test-e2e test-e2e-roborev huma-check test-reboot-sim test-fleet-container test-fleet-drive-container test-gitlab-container gitlab-fixture-bake vet lint lint-check lint-ci lint-config lint-config-check custom-gcl fmt fmt-check nilaway \
         profile-workspace-switch otel-lgtm test-custom-gcl \
@@ -122,10 +122,6 @@ frontend-deps:
 
 check-vite-plus-bin:
 	@test -f node_modules/vite-plus/bin/vp || { echo "vite-plus is not installed; run make frontend-deps" >&2; exit 1; }
-
-# Install every tool in mise.toml, which includes Vite+
-vite-plus-install:
-	mise install
 
 # Build frontend SPA and copy into embed directory
 frontend: frontend-deps
@@ -314,10 +310,6 @@ roborev-api-generate: frontend-deps
 	rm -rf frontend/src/lib/api/roborev/generated
 	mv frontend/src/lib/api/roborev/generated-next frontend/src/lib/api/roborev/generated
 	go generate ./internal/apiclient/roborev
-
-# Install every tool in mise.toml, which includes air
-air-install:
-	mise install
 
 # Run Go server in dev mode with live reload and API artifact refresh (use alongside `make frontend-dev`)
 dev: ensure-embed-dir
@@ -519,7 +511,6 @@ help:
 	@echo "  build          - Build with embedded frontend"
 	@echo "  build-release  - Release build (optimized, stripped)"
 	@echo "  install        - Build and install to ~/.local/bin or GOPATH"
-	@echo "  air-install    - Install the tools in mise.toml, which include air"
 	@echo ""
 	@echo "  dev            - Run Go server with air live reload, debug file logs, and info-level console logs"
 	@echo "  dev-ephemeral  - Run backend and frontend on free ports with copied DB state and sync disabled (ARGS=-sync opts in)"
@@ -527,7 +518,6 @@ help:
 	@echo "  dev-clone-db   - Clone current DB into tmp/dev-db-clone and run backend on DEV_CLONE_PORT (default 8092)"
 	@echo "  frontend-dev-clone-db - Run Vite against cloned DB backend (default port $(DEV_CLONE_FRONTEND_PORT))"
 	@echo "  frontend-deps  - Install Bun workspace dependencies for the frontend packages"
-	@echo "  vite-plus-install - Install the tools in mise.toml, which include Vite+"
 	@echo "  frontend       - Build frontend SPA with Vite+"
 	@echo "  frontend-dev   - Install deps and run Vite dev server, logging to tmp/logs/frontend-dev.log (honors KENN_FORGE_CONFIG)"
 	@echo "  frontend-dev-bun - Install deps with Bun and run Vite+ dev server (honors KENN_FORGE_CONFIG)"

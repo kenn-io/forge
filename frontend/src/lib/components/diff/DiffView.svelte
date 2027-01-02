@@ -795,7 +795,7 @@
                 <p class="diff-state-msg">No changed files match this category.</p>
               </div>
             {/if}
-            {#each visibleFiles as file, index (file.path)}
+            {#each visibleFiles as file, index (`${file.status}:${file.old_path}:${file.path}`)}
               <DiffFileComponent
                 {file}
                 previousFilePath={visibleFiles[index - 1]?.path}

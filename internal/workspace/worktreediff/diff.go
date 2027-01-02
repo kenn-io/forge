@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -144,7 +145,12 @@ func worktreeDiffFilesFromRefs(
 		if untrackedErr != nil {
 			return nil, fmt.Errorf("untracked files: %w", untrackedErr)
 		}
-		files = append(files, untracked...)
+		files, _, err = mergeDeletedAndUntracked(
+			ctx, dir, files, untracked, false, hideWhitespace,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("merge reintroduced files: %w", err)
+		}
 	}
 	attributeSource := ""
 	if !includeUntracked {
@@ -318,7 +324,16 @@ func worktreeDiffFromRefsPath(
 			untrackedSpan.End()
 			return nil, fmt.Errorf("untracked files: %w", untrackedErr)
 		}
-		files = append(files, untracked...)
+		var reintroducedWS int
+		files, reintroducedWS, untrackedErr = mergeDeletedAndUntracked(
+			untrackedCtx, dir, files, untracked, true, hideWhitespace,
+		)
+		if untrackedErr != nil {
+			untrackedSpan.RecordError(untrackedErr)
+			untrackedSpan.End()
+			return nil, fmt.Errorf("merge reintroduced files: %w", untrackedErr)
+		}
+		wsCount += reintroducedWS
 	} else if includeUntracked {
 		file, ok, untrackedErr := worktreeUntrackedFile(
 			untrackedCtx, dir, path, true, hideWhitespace,
@@ -329,7 +344,16 @@ func worktreeDiffFromRefsPath(
 			return nil, fmt.Errorf("untracked file: %w", untrackedErr)
 		}
 		if ok {
-			files = append(files, file)
+			var reintroducedWS int
+			files, reintroducedWS, untrackedErr = mergeDeletedAndUntracked(
+				untrackedCtx, dir, files, []gitclone.DiffFile{file}, true, hideWhitespace,
+			)
+			if untrackedErr != nil {
+				untrackedSpan.RecordError(untrackedErr)
+				untrackedSpan.End()
+				return nil, fmt.Errorf("merge reintroduced file: %w", untrackedErr)
+			}
+			wsCount += reintroducedWS
 		}
 	}
 	untrackedSpan.End()
@@ -505,6 +529,227 @@ func cleanWorktreeDiffPath(path string) (string, error) {
 		return "", errors.New("diff path must stay inside worktree")
 	}
 	return clean, nil
+}
+
+// mergeDeletedAndUntracked combines any path that was deleted from Git's index
+// or an earlier commit and then recreated on disk as an untracked file. Without
+// merging, both a "deleted" entry and an "added" entry share the same path.
+func mergeDeletedAndUntracked(
+	ctx context.Context,
+	dir string,
+	files []gitclone.DiffFile,
+	untracked []gitclone.DiffFile,
+	withHunks bool,
+	hideWhitespace bool,
+) ([]gitclone.DiffFile, int, error) {
+	if len(untracked) == 0 {
+		return files, 0, nil
+	}
+	if len(files) == 0 {
+		return append([]gitclone.DiffFile(nil), untracked...), 0, nil
+	}
+	deletedIndex := make(map[string]int)
+	for i := range files {
+		if files[i].Status == "deleted" && files[i].Path != "" {
+			deletedIndex[files[i].Path] = i
+		}
+	}
+	if len(deletedIndex) == 0 {
+		return append(files, untracked...), 0, nil
+	}
+
+	dropIndices := make(map[int]bool)
+	extra := make([]gitclone.DiffFile, 0, len(untracked))
+	whitespaceOnlyCount := 0
+
+	for _, added := range untracked {
+		idx, collides := deletedIndex[added.Path]
+		if !collides {
+			extra = append(extra, added)
+			continue
+		}
+		merged, keep, wsOnly, err := buildReintroducedDiffFile(
+			ctx, dir, files[idx], added, withHunks, hideWhitespace,
+		)
+		if err != nil {
+			return nil, 0, err
+		}
+		if wsOnly {
+			whitespaceOnlyCount++
+		}
+		if !keep {
+			dropIndices[idx] = true
+			continue
+		}
+		files[idx] = merged
+	}
+
+	if len(dropIndices) > 0 {
+		kept := files[:0]
+		for i := range files {
+			if !dropIndices[i] {
+				kept = append(kept, files[i])
+			}
+		}
+		files = kept
+	}
+	return append(files, extra...), whitespaceOnlyCount, nil
+}
+
+func buildReintroducedDiffFile(
+	ctx context.Context,
+	dir string,
+	deleted gitclone.DiffFile,
+	added gitclone.DiffFile,
+	withHunks bool,
+	hideWhitespace bool,
+) (file gitclone.DiffFile, keep bool, whitespaceOnly bool, err error) {
+	newMode := added.Raw.NewMode
+	if newMode == "" {
+		newMode = "100644"
+	}
+	oldMode := deleted.Raw.OldMode
+	typeChanged := oldMode != "" && ((oldMode == "120000") != (newMode == "120000"))
+
+	oldContent, oldTooLarge, err := readBaseBlobContent(ctx, dir, deleted.Raw.OldID)
+	if err != nil {
+		return gitclone.DiffFile{}, false, false, err
+	}
+	newContent, symlink, ok, err := readUntrackedFileContent(ctx, dir, added.Path)
+	newTooLarge := errors.Is(err, gitclone.ErrTooLarge)
+	if err != nil && !newTooLarge {
+		return gitclone.DiffFile{}, false, false, err
+	}
+	if !ok && !newTooLarge {
+		return deleted, true, false, nil
+	}
+
+	oldBinary := deleted.IsBinary || oldTooLarge ||
+		bytes.IndexByte(oldContent[:min(len(oldContent), gitBinaryCheckBytes)], 0) >= 0
+	newBinary := added.IsBinary || newTooLarge ||
+		(!symlink && bytes.IndexByte(newContent[:min(len(newContent), gitBinaryCheckBytes)], 0) >= 0)
+
+	merged := gitclone.DiffFile{
+		Path:    added.Path,
+		OldPath: added.Path,
+		Status:  "modified",
+		Raw: gitclone.RawEntry{
+			OldMode: oldMode,
+			NewMode: newMode,
+			OldID:   deleted.Raw.OldID,
+		},
+		Hunks: []gitclone.Hunk{},
+	}
+
+	if oldBinary || newBinary {
+		if !oldTooLarge && !newTooLarge && !typeChanged && bytes.Equal(oldContent, newContent) {
+			return gitclone.DiffFile{}, false, false, nil
+		}
+		merged.IsBinary = true
+		return merged, true, false, nil
+	}
+
+	if bytes.Equal(oldContent, newContent) {
+		if !typeChanged {
+			return gitclone.DiffFile{}, false, false, nil
+		}
+		return merged, true, false, nil
+	}
+
+	tmpDir, err := os.MkdirTemp("", "kenn-forge-reintroduced-*")
+	if err != nil {
+		return gitclone.DiffFile{}, false, false, err
+	}
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+
+	if err := os.WriteFile(filepath.Join(tmpDir, "old"), oldContent, 0o600); err != nil {
+		return gitclone.DiffFile{}, false, false, err
+	}
+	if err := os.WriteFile(filepath.Join(tmpDir, "new"), newContent, 0o600); err != nil {
+		return gitclone.DiffFile{}, false, false, err
+	}
+
+	patchOut, differ, err := runNoIndexDiff(ctx, tmpDir, hideWhitespace)
+	if err != nil {
+		return gitclone.DiffFile{}, false, false, err
+	}
+	if !differ {
+		if hideWhitespace {
+			return gitclone.DiffFile{}, false, true, nil
+		}
+		return gitclone.DiffFile{}, false, false, nil
+	}
+
+	if len(patchOut) > 0 {
+		hunkIdx := bytes.Index(patchOut, []byte("\n@@ "))
+		if hunkIdx >= 0 {
+			hunkIdx++
+		} else if bytes.HasPrefix(patchOut, []byte("@@ ")) {
+			hunkIdx = 0
+		}
+		if hunkIdx >= 0 && hunkIdx < len(patchOut) {
+			var normalized bytes.Buffer
+			fmt.Fprintf(&normalized, "diff --git a/%s b/%s\n--- a/%s\n+++ b/%s\n",
+				added.Path, added.Path, added.Path, added.Path)
+			normalized.Write(patchOut[hunkIdx:])
+			parsed := gitclone.ParsePatch(normalized.Bytes(), []gitclone.DiffFile{merged})
+			if len(parsed) == 1 {
+				merged = parsed[0]
+			}
+		}
+	}
+
+	if !hideWhitespace {
+		_, wsDiff, wsErr := runNoIndexDiff(ctx, tmpDir, true)
+		if wsErr != nil {
+			return gitclone.DiffFile{}, false, false, wsErr
+		}
+		merged.IsWhitespaceOnly = !wsDiff
+	}
+
+	if !withHunks {
+		merged.Hunks = nil
+		merged.Patch = ""
+	}
+	return merged, true, merged.IsWhitespaceOnly, nil
+}
+
+func readBaseBlobContent(ctx context.Context, dir, oid string) ([]byte, bool, error) {
+	if oid == "" {
+		return nil, false, nil
+	}
+	sizeOut, err := worktreegit.Output(ctx, dir, "cat-file", "-s", oid)
+	if err != nil {
+		return nil, false, err
+	}
+	size, err := strconv.ParseInt(strings.TrimSpace(string(sizeOut)), 10, 64)
+	if err != nil {
+		return nil, false, err
+	}
+	if size > maxUntrackedTextFileBytes {
+		return nil, true, nil
+	}
+	content, err := worktreegit.Output(ctx, dir, "cat-file", "blob", oid)
+	if err != nil {
+		return nil, false, err
+	}
+	return content, false, nil
+}
+
+func runNoIndexDiff(ctx context.Context, tmpDir string, hideWhitespace bool) ([]byte, bool, error) {
+	args := []string{"diff", "--no-index", "--no-ext-diff", "--no-textconv", "--no-color", "-U3"}
+	if hideWhitespace {
+		args = append(args, "-w")
+	}
+	args = append(args, "--", "old", "new")
+	out, err := worktreegit.Command(ctx, tmpDir, args...).Output()
+	if err == nil {
+		return out, false, nil
+	}
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && exitErr.ExitCode() == 1 {
+		return out, true, nil
+	}
+	return nil, false, err
 }
 
 func worktreeUntrackedFiles(

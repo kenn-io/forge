@@ -726,11 +726,12 @@ export function createDiffStore(opts: DiffStoreOptions) {
     else if (commitsError === repositoryDownloadingMessage) loadCommits();
   }
 
-  // Loads the shown diff again after a failed load, with a pull request's file
-  // list and a commit list that failed too.
+  // Loads the shown diff again after a failed load or outdated banner, along
+  // with a pull request's file list and any loaded or failed commit list.
   function retryDiff(): void {
+    const refreshCommits = commits !== null || commitsLoading || commitsError !== null;
     reloadShownDiff(() => loadDiff(currentOwner, currentName, currentNumber, currentRouteRef()));
-    if (commitsError !== null) loadCommits({ force: true });
+    if (refreshCommits && currentNumber) loadCommits({ force: true });
   }
 
   // The Retry button. A read never restarts a failed first download, so a pull
@@ -1609,7 +1610,10 @@ export function createDiffStore(opts: DiffStoreOptions) {
         retryIdempotentRead,
         Effect.tap((data) =>
           Effect.sync(() => {
-            if (isCurrent()) commits = data.commits ?? [];
+            if (isCurrent()) {
+              commits = data.commits ?? [];
+              resetScopeIfMissingFromLoadedCommits();
+            }
           }),
         ),
         Effect.as(true),

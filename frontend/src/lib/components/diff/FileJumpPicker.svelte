@@ -236,7 +236,7 @@
           aria-label="Jump to file"
           {@attach overlayScrollbars({ axis: "y" })}
         >
-          {#each filteredFiles as file, index (file.path)}
+          {#each filteredFiles as file, index (`${file.status}:${file.old_path}:${file.path}`)}
             {@const dir = directory(file.path)}
             <button
               id={`changed-file-option-${index}`}

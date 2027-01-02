@@ -48,4 +48,35 @@ describe("diff file categorization", () => {
     expect(categorizeDiffFile(binaryFile("tests/fixtures/screenshot.png"))).toBe("other");
     expect(categorizeDiffFile(binaryFile("release/forge.tar.gz"))).toBe("other");
   });
+
+  it("classifies CMakeLists.txt, requirements*.txt, and constraints*.txt as code and .markdown as docs", () => {
+    expect(categorizeDiffFile(file("CMakeLists.txt"))).toBe("code");
+    expect(categorizeDiffFile(file("sub/CMakeLists.txt"))).toBe("code");
+    expect(categorizeDiffFile(file("requirements.txt"))).toBe("code");
+    expect(categorizeDiffFile(file("requirements-dev.txt"))).toBe("code");
+    expect(categorizeDiffFile(file("constraints.txt"))).toBe("code");
+    expect(categorizeDiffFile(file("docs/guide.markdown"))).toBe("plansDocs");
+    expect(categorizeDiffFile(file("notes.txt"))).toBe("plansDocs");
+  });
+
+  it("recognizes C, C++, Android, Kotlin, Java, and Cypress tests without false positives", () => {
+    expect(categorizeDiffFile(file("absl/algorithm/algorithm_test.cc"))).toBe("tests");
+    expect(categorizeDiffFile(file("src/hash_test.c"))).toBe("tests");
+    expect(categorizeDiffFile(file("src/parser_unittest.cc"))).toBe("tests");
+    expect(categorizeDiffFile(file("cypress/e2e/login.cy.tsx"))).toBe("tests");
+    expect(categorizeDiffFile(file("app/src/androidTest/java/com/example/Main.kt"))).toBe("tests");
+    expect(categorizeDiffFile(file("lib/src/jvmTest/kotlin/Client.kt"))).toBe("tests");
+    expect(categorizeDiffFile(file("lib/src/commonTest/kotlin/Parser.kt"))).toBe("tests");
+    expect(categorizeDiffFile(file("okhttp/src/HttpUrlTest.kt"))).toBe("tests");
+    expect(categorizeDiffFile(file("src/CacheTest.java"))).toBe("tests");
+    expect(categorizeDiffFile(file("src/contest.java"))).toBe("code");
+  });
+
+  it("places images, fonts, and archives under other when binary metadata is absent", () => {
+    expect(categorizeDiffFile("assets/logo.png")).toBe("other");
+    expect(categorizeDiffFile("fonts/inter.woff2")).toBe("other");
+    expect(categorizeDiffFile("release/bundle.tar.gz")).toBe("other");
+    expect(categorizeDiffFile("docs/manual.pdf")).toBe("other");
+    expect(categorizeDiffFile("tests/fixtures/snapshot.png")).toBe("other");
+  });
 });

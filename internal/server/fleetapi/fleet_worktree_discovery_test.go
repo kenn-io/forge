@@ -393,7 +393,7 @@ func TestRegisterProject_WithoutOriginHeadPreservesStatedAndPrefersMainOverHead(
 		require.True(inv.DefaultBranchFallback)
 	})
 
-	t.Run("uses unique non-origin remote HEAD as authoritative", func(t *testing.T) {
+	t.Run("uses unique non-origin remote HEAD without overriding explicit or bare defaults", func(t *testing.T) {
 		require := require.New(t)
 		repoDir := t.TempDir()
 		runGit(t, repoDir, "init", "-q", "-b", "main")
@@ -406,6 +406,120 @@ func TestRegisterProject_WithoutOriginHeadPreservesStatedAndPrefersMainOverHead(
 		inv, err := discoverProjectInventory(ctx, repoDir)
 		require.NoError(err)
 		require.Equal("trunk", inv.DefaultBranch)
-		require.False(inv.DefaultBranchFallback)
+		require.True(inv.DefaultBranchFallback)
+
+		// Explicitly registered default branch must survive an auxiliary fork's HEAD.
+		explicitDir := t.TempDir()
+		runGit(t, explicitDir, "init", "-q", "-b", "trunk")
+		runGit(t, explicitDir, "-c", "user.email=t@e.st", "-c", "user.name=Tester",
+			"commit", "--allow-empty", "-m", "init")
+		runGit(t, explicitDir, "branch", "main", "trunk")
+		runGit(t, explicitDir, "update-ref", "refs/remotes/fork/main", "refs/heads/main")
+		runGit(t, explicitDir, "symbolic-ref", "refs/remotes/fork/HEAD", "refs/remotes/fork/main")
+		runGit(t, explicitDir, "checkout", "-b", "work")
+		wtTrunk := filepath.Join(t.TempDir(), "wt-explicit-trunk")
+		runGit(t, explicitDir, "worktree", "add", wtTrunk, "trunk")
+
+		srv, database := setupTestServer(t)
+		ts := httptest.NewServer(srv.localHandler())
+		defer ts.Close()
+
+		resp := httpDo(t, ts, http.MethodPost, "/api/v1/projects", mustMarshal(t, map[string]any{
+			"local_path":     explicitDir,
+			"default_branch": "trunk",
+		}))
+		require.Equal(http.StatusCreated, resp.StatusCode)
+		var registered map[string]any
+		require.NoError(json.NewDecoder(resp.Body).Decode(&registered))
+		require.NoError(resp.Body.Close())
+		projectID, _ := registered["id"].(string)
+
+		proj, err := database.GetProjectByID(ctx, projectID)
+		require.NoError(err)
+		require.Equal("trunk", proj.DefaultBranch)
+
+		wts, err := database.ListProjectWorktrees(ctx, projectID)
+		require.NoError(err)
+		var trunkWTID string
+		for _, wt := range wts {
+			if wt.Branch == "trunk" {
+				trunkWTID = wt.ID
+			}
+		}
+		require.NotEmpty(trunkWTID)
+		delResp := httpDo(t, ts, http.MethodPost, "/api/v1/projects/"+projectID+"/worktrees/"+trunkWTID+"/delete",
+			mustMarshal(t, map[string]any{"remove_from_disk": true, "remove_branch": true}))
+		var problem map[string]any
+		require.NoError(json.NewDecoder(delResp.Body).Decode(&problem))
+		require.NoError(delResp.Body.Close())
+		require.Equal(http.StatusConflict, delResp.StatusCode)
+		require.Equal("branchProtected", problem["code"])
+		require.DirExists(wtTrunk)
+
+		// Bare repository HEAD must also win over an auxiliary fork's HEAD.
+		bareDir := filepath.Join(t.TempDir(), "bare-fork.git")
+		runGit(t, explicitDir, "clone", "--bare", explicitDir, bareDir)
+		runGit(t, bareDir, "symbolic-ref", "HEAD", "refs/heads/trunk")
+		runGit(t, bareDir, "update-ref", "refs/remotes/fork/main", "refs/heads/main")
+		runGit(t, bareDir, "symbolic-ref", "refs/remotes/fork/HEAD", "refs/remotes/fork/main")
+
+		bareInv, err := discoverProjectInventory(ctx, bareDir)
+		require.NoError(err)
+		require.Equal("trunk", bareInv.DefaultBranch)
+		require.False(bareInv.DefaultBranchFallback)
+	})
+
+	t.Run("renaming inferred master to main updates default branch and protects main", func(t *testing.T) {
+		require := require.New(t)
+		repoDir := t.TempDir()
+		runGit(t, repoDir, "init", "-q", "-b", "master")
+		runGit(t, repoDir, "-c", "user.email=t@e.st", "-c", "user.name=Tester",
+			"commit", "--allow-empty", "-m", "init")
+
+		srv, database := setupTestServer(t)
+		ts := httptest.NewServer(srv.localHandler())
+		defer ts.Close()
+
+		resp := httpDo(t, ts, http.MethodPost, "/api/v1/projects", mustMarshal(t, map[string]any{
+			"local_path": repoDir,
+		}))
+		require.Equal(http.StatusCreated, resp.StatusCode)
+		var registered map[string]any
+		require.NoError(json.NewDecoder(resp.Body).Decode(&registered))
+		require.NoError(resp.Body.Close())
+		projectID, _ := registered["id"].(string)
+
+		proj, err := database.GetProjectByID(ctx, projectID)
+		require.NoError(err)
+		require.Equal("master", proj.DefaultBranch)
+
+		runGit(t, repoDir, "branch", "-m", "master", "main")
+		runGit(t, repoDir, "checkout", "-b", "work")
+		wtMain := filepath.Join(t.TempDir(), "wt-renamed-main")
+		runGit(t, repoDir, "worktree", "add", wtMain, "main")
+
+		srv.fleetWorktreeDiscoverer.refreshProject(ctx, projectID, repoDir)
+		proj, err = database.GetProjectByID(ctx, projectID)
+		require.NoError(err)
+		require.Equal("main", proj.DefaultBranch)
+
+		wts, err := database.ListProjectWorktrees(ctx, projectID)
+		require.NoError(err)
+		var mainWTID string
+		for _, wt := range wts {
+			if wt.Branch == "main" {
+				mainWTID = wt.ID
+			}
+		}
+		require.NotEmpty(mainWTID)
+		delResp := httpDo(t, ts, http.MethodPost, "/api/v1/projects/"+projectID+"/worktrees/"+mainWTID+"/delete",
+			mustMarshal(t, map[string]any{"remove_from_disk": true, "remove_branch": true}))
+		var problem map[string]any
+		require.NoError(json.NewDecoder(delResp.Body).Decode(&problem))
+		require.NoError(delResp.Body.Close())
+		require.Equal(http.StatusConflict, delResp.StatusCode)
+		require.Equal("branchProtected", problem["code"])
+		require.DirExists(wtMain)
+		runGit(t, repoDir, "show-ref", "--verify", "--quiet", "refs/heads/main")
 	})
 }

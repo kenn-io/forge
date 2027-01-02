@@ -236,12 +236,14 @@ func discoverProjectInventory(
 		})
 	}
 
-	defaultBranch, defaultBranchFallback := resolveDefaultBranch(ctx, root, bare, entries)
+	resolved := resolveDefaultBranch(ctx, root, bare, entries)
 	return db.ProjectInventory{
-		RepositoryKind:        repoKind,
-		DefaultBranch:         defaultBranch,
-		DefaultBranchFallback: defaultBranchFallback,
-		Worktrees:             worktrees,
+		RepositoryKind:            repoKind,
+		DefaultBranch:             resolved.branch,
+		DefaultBranchFallback:     resolved.fallback,
+		DefaultBranchWeakFallback: resolved.weakFallback,
+		LocalBranches:             resolved.localBranches,
+		Worktrees:                 worktrees,
 	}, nil
 }
 
@@ -261,30 +263,25 @@ func gitWorktreeEntries(ctx context.Context, dir string) ([]gitworktree.Porcelai
 	return gitworktree.ParsePorcelain(out), nil
 }
 
+type resolvedDefaultBranch struct {
+	branch        string
+	fallback      bool
+	weakFallback  bool
+	localBranches []string
+}
+
 // resolveDefaultBranch resolves a project's default branch from live git state.
-// Authoritative sources (fallback=false) are checked first: origin/HEAD, a
-// unique non-origin remote HEAD, and a bare repository's own HEAD. Otherwise
-// it guesses from main/master, local refs, unborn HEAD, init.defaultBranch,
-// and checked-out HEAD (fallback=true), so reconciliation keeps any default
-// branch already recorded.
+// Authoritative sources (fallback=false) are checked first: origin/HEAD and a
+// bare repository's own HEAD. Next come strong inferred defaults (fallback=true,
+// weakFallback=false): a unique non-origin remote HEAD, main/master, an empty
+// repository's unborn HEAD, or matching init.defaultBranch; these update
+// inferred defaults (such as master renamed to main) without overriding an
+// explicitly registered default branch. Weak fallbacks (checked-out HEAD or
+// arbitrary branches) also preserve an existing inferred default branch while
+// that branch still exists locally.
 func resolveDefaultBranch(
 	ctx context.Context, root string, bare bool, entries []gitworktree.PorcelainEntry,
-) (branch string, fallback bool) {
-	if b := resolveRemoteDefaultBranch(ctx, root); b != "" {
-		return b, false
-	}
-	if bare {
-		if head := gitLocalHeadBranch(ctx, root); head != "" {
-			return head, false
-		}
-	}
-
-	discovered := make([]string, 0, len(entries))
-	for _, e := range entries {
-		if e.Branch != "" {
-			discovered = append(discovered, e.Branch)
-		}
-	}
+) resolvedDefaultBranch {
 	var localBranches []string
 	if out, err := gitDiscoveryOutput(
 		ctx, root, "for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads",
@@ -295,9 +292,28 @@ func resolveDefaultBranch(
 			}
 		}
 	}
+
+	if b := resolveRemoteHeadRef(ctx, root, "refs/remotes/origin/HEAD"); b != "" {
+		return resolvedDefaultBranch{branch: b, localBranches: localBranches}
+	}
+	if bare {
+		if head := gitLocalHeadBranch(ctx, root); head != "" {
+			return resolvedDefaultBranch{branch: head, localBranches: localBranches}
+		}
+	}
+	if b := resolveNonOriginRemoteDefaultBranch(ctx, root); b != "" {
+		return resolvedDefaultBranch{branch: b, fallback: true, localBranches: localBranches}
+	}
+
+	discovered := make([]string, 0, len(entries))
+	for _, e := range entries {
+		if e.Branch != "" {
+			discovered = append(discovered, e.Branch)
+		}
+	}
 	for _, preferred := range []string{"main", "master"} {
 		if slices.Contains(discovered, preferred) || slices.Contains(localBranches, preferred) {
-			return preferred, true
+			return resolvedDefaultBranch{branch: preferred, fallback: true, localBranches: localBranches}
 		}
 	}
 
@@ -307,30 +323,27 @@ func resolveDefaultBranch(
 		initDefault = strings.TrimSpace(out)
 	}
 	if len(localBranches) == 0 && head != "" {
-		return head, true
+		return resolvedDefaultBranch{branch: head, fallback: true, localBranches: localBranches}
 	}
 	if initDefault != "" && (len(localBranches) == 0 || slices.Contains(localBranches, initDefault)) {
-		return initDefault, true
+		return resolvedDefaultBranch{branch: initDefault, fallback: true, localBranches: localBranches}
 	}
 	if head != "" {
-		return head, true
+		return resolvedDefaultBranch{branch: head, fallback: true, weakFallback: true, localBranches: localBranches}
 	}
 	if len(discovered) > 0 {
-		return discovered[0], true
+		return resolvedDefaultBranch{branch: discovered[0], fallback: true, weakFallback: true, localBranches: localBranches}
 	}
 	if len(localBranches) > 0 {
-		return localBranches[0], true
+		return resolvedDefaultBranch{branch: localBranches[0], fallback: true, weakFallback: true, localBranches: localBranches}
 	}
 	if initDefault != "" {
-		return initDefault, true
+		return resolvedDefaultBranch{branch: initDefault, fallback: true, weakFallback: true, localBranches: localBranches}
 	}
-	return "main", true
+	return resolvedDefaultBranch{branch: "main", fallback: true, weakFallback: true, localBranches: localBranches}
 }
 
-func resolveRemoteDefaultBranch(ctx context.Context, root string) string {
-	if b := resolveRemoteHeadRef(ctx, root, "refs/remotes/origin/HEAD"); b != "" {
-		return b
-	}
+func resolveNonOriginRemoteDefaultBranch(ctx context.Context, root string) string {
 	out, err := gitDiscoveryOutput(
 		ctx, root, "for-each-ref", "--format=%(refname)", "refs/remotes/*/HEAD",
 	)

@@ -202,33 +202,66 @@ func TestReconcileProjectInventory_FallbackDefaultBranchPreservesStoredValue(t *
 
 	require.NoError(d.ReconcileProjectInventory(ctx, stated.ID, ProjectInventory{
 		RepositoryKind:        "standard",
-		DefaultBranch:         "work",
+		DefaultBranch:         "main",
 		DefaultBranchFallback: true,
+		LocalBranches:         []string{"main", "trunk"},
 	}, now))
 	require.Equal("trunk", mustGetProject(t, d, stated.ID).DefaultBranch,
-		"fallback guess must not overwrite a stored default branch")
+		"inferred guesses must not overwrite an explicitly registered default branch")
 
 	empty := createDiscoveryTestProject(t, d, "empty")
 	require.NoError(d.ReconcileProjectInventory(ctx, empty.ID, ProjectInventory{
 		RepositoryKind:        "standard",
-		DefaultBranch:         "main",
+		DefaultBranch:         "master",
 		DefaultBranchFallback: true,
+		LocalBranches:         []string{"master"},
 	}, now))
-	require.Equal("main", mustGetProject(t, d, empty.ID).DefaultBranch,
-		"fallback guess fills an empty default branch")
+	require.Equal("master", mustGetProject(t, d, empty.ID).DefaultBranch,
+		"inferred default fills an empty default branch")
 
 	require.NoError(d.ReconcileProjectInventory(ctx, empty.ID, ProjectInventory{
 		RepositoryKind:        "standard",
-		DefaultBranch:         "work",
+		DefaultBranch:         "main",
 		DefaultBranchFallback: true,
+		LocalBranches:         []string{"main"},
 	}, now.Add(time.Minute)))
 	require.Equal("main", mustGetProject(t, d, empty.ID).DefaultBranch,
-		"later fallback guesses keep the recorded default branch")
+		"renaming an inferred default branch updates the stored value")
+
+	custom := createDiscoveryTestProject(t, d, "custom")
+	require.NoError(d.ReconcileProjectInventory(ctx, custom.ID, ProjectInventory{
+		RepositoryKind:            "standard",
+		DefaultBranch:             "trunk",
+		DefaultBranchFallback:     true,
+		DefaultBranchWeakFallback: true,
+		LocalBranches:             []string{"trunk"},
+	}, now))
+	require.Equal("trunk", mustGetProject(t, d, custom.ID).DefaultBranch)
+
+	require.NoError(d.ReconcileProjectInventory(ctx, custom.ID, ProjectInventory{
+		RepositoryKind:            "standard",
+		DefaultBranch:             "work",
+		DefaultBranchFallback:     true,
+		DefaultBranchWeakFallback: true,
+		LocalBranches:             []string{"trunk", "work"},
+	}, now.Add(time.Minute)))
+	require.Equal("trunk", mustGetProject(t, d, custom.ID).DefaultBranch,
+		"weak checkout fallback keeps an inferred default branch while it still exists")
+
+	require.NoError(d.ReconcileProjectInventory(ctx, custom.ID, ProjectInventory{
+		RepositoryKind:            "standard",
+		DefaultBranch:             "develop",
+		DefaultBranchFallback:     true,
+		DefaultBranchWeakFallback: true,
+		LocalBranches:             []string{"develop"},
+	}, now.Add(2*time.Minute)))
+	require.Equal("develop", mustGetProject(t, d, custom.ID).DefaultBranch,
+		"weak checkout fallback updates when the previously inferred branch is gone")
 
 	require.NoError(d.ReconcileProjectInventory(ctx, stated.ID, ProjectInventory{
 		RepositoryKind: "standard",
 		DefaultBranch:  "debian/latest",
-	}, now.Add(2*time.Minute)))
+	}, now.Add(3*time.Minute)))
 	require.Equal("debian/latest", mustGetProject(t, d, stated.ID).DefaultBranch,
 		"authoritative remote HEAD updates the default branch")
 }

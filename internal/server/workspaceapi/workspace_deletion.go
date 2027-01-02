@@ -118,10 +118,23 @@ func (s *Handler) finishQueuedWorkspaceDeletion(
 	defer func() { s.finishWorkspaceDeleting(ws.ID, deleted) }()
 	// A queued deletion has no confirmation that showed the workspace's
 	// commits, as the interactive one does.
-	opts := workspace.DeleteOptions{Force: force, KeepCommits: !force}
+	failurePersisted := false
+	opts := workspace.DeleteOptions{
+		Force:       force,
+		KeepCommits: !force,
+		OnLockedFailure: func(lockCtx context.Context, lockErr error) {
+			if failurePersisted {
+				return
+			}
+			s.persistWorkspaceDeletionFailure(lockCtx, ws.ID, lockErr.Error())
+			failurePersisted = true
+		},
+	}
 	err := s.runWorkspaceDeletion(ctx, ws.ID, setupDone, opts, nil)
 	if err != nil {
-		s.persistWorkspaceDeletionFailure(ctx, ws.ID, err.Error())
+		if !failurePersisted {
+			s.persistWorkspaceDeletionFailure(ctx, ws.ID, err.Error())
+		}
 		slog.Warn("delete queued workspace", "workspace_id", ws.ID, "err", err)
 		return
 	}

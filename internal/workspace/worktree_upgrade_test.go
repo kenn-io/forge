@@ -463,18 +463,22 @@ func lateDeleteFixture(t *testing.T) (*Manager, *Workspace, string) {
 }
 
 // An agent can commit as it shuts down. The checkout is clean afterwards, but
-// deleting its branch would leave no ref to the commit.
+// deleting its branch would leave no ref to the commit. Clean late commits
+// return a fresh LocalOnlyCommitsError so the caller confirms the new commits
+// instead of escalating to a force delete; moved refs that are no longer on
+// HEAD still refuse with a dirty-ref blocker.
 func TestDeleteKeepsCommitsMadeDuringShutdown(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
-		name          string
-		after         []string
-		force         bool
-		reason        string
-		detachedStart bool
+		name              string
+		after             []string
+		force             bool
+		reason            string
+		expectLocalCommit bool
+		detachedStart     bool
 	}{
-		{name: "on the branch", reason: "HEAD moved to "},
-		{name: "on a detached HEAD", detachedStart: true, reason: "HEAD moved to "},
+		{name: "on the branch", expectLocalCommit: true},
+		{name: "on a detached HEAD", detachedStart: true, expectLocalCommit: true},
 		{name: "with HEAD moved back", after: []string{"checkout", "--detach", "HEAD~1"}, reason: "refs/heads/kenn-forge/issue-7 moved to "},
 		{name: "forced", force: true},
 	} {
@@ -497,12 +501,34 @@ func TestDeleteKeepsCommitsMadeDuringShutdown(t *testing.T) {
 
 			dirty, err := manager.Delete(t.Context(), ws.ID, tt.force, commitLate)
 
-			require.NoError(err)
 			if tt.force {
+				require.NoError(err)
 				require.Empty(dirty)
 				require.NoDirExists(ws.WorktreePath)
 				return
 			}
+			if tt.expectLocalCommit {
+				localErr, ok := errors.AsType[*LocalOnlyCommitsError](err)
+				require.True(ok, "want *LocalOnlyCommitsError, got %T (%v)", err, err)
+				require.Equal(1, localErr.Count)
+				require.NotEmpty(localErr.DiscardToken)
+				require.Empty(dirty)
+				require.DirExists(ws.WorktreePath)
+				stored, getErr := manager.Get(t.Context(), ws.ID)
+				require.NoError(getErr)
+				require.NotNil(stored)
+
+				dirty, err = manager.DeleteWithOptions(t.Context(), ws.ID, DeleteOptions{
+					DiscardCommits: true,
+					DiscardToken:   localErr.DiscardToken,
+				}, nil)
+				require.NoError(err)
+				require.Empty(dirty)
+				require.NoDirExists(ws.WorktreePath)
+				return
+			}
+
+			require.NoError(err)
 			require.Len(dirty, 1)
 			require.Contains(dirty[0], tt.reason+commit[:7])
 			require.DirExists(ws.WorktreePath)
@@ -510,22 +536,34 @@ func TestDeleteKeepsCommitsMadeDuringShutdown(t *testing.T) {
 			require.NoError(err)
 			require.NotNil(stored)
 
-			// The commit now predates the delete, so an unconfirmed retry refuses
-			// when it would discard the commit, and a confirmed retry goes ahead.
-			if tt.after == nil {
-				dirty, err = manager.Delete(t.Context(), ws.ID, false, nil)
-				localErr, ok := errors.AsType[*LocalOnlyCommitsError](err)
-				require.True(ok, "want *LocalOnlyCommitsError, got %T (%v)", err, err)
-				require.Equal(1, localErr.Count)
-				require.Empty(dirty)
-				require.DirExists(ws.WorktreePath)
-			}
 			dirty, err = manager.DeleteWithOptions(t.Context(), ws.ID, DeleteOptions{DiscardCommits: true}, nil)
 			require.NoError(err)
 			require.Empty(dirty)
 			require.NoDirExists(ws.WorktreePath)
 		})
 	}
+
+	t.Run("commit and untracked file during shutdown preserves both warnings", func(t *testing.T) {
+		t.Parallel()
+		require := require.New(t)
+		manager, ws, _ := lateDeleteFixture(t)
+		var commit string
+		dirty, err := manager.Delete(t.Context(), ws.ID, false, func(context.Context) error {
+			runWorkspaceTestGit(t, ws.WorktreePath, "commit", "--allow-empty", "-m", "Save on exit")
+			commit = strings.TrimSpace(string(runWorkspaceTestGit(t, ws.WorktreePath, "rev-parse", "HEAD")))
+			return os.WriteFile(filepath.Join(ws.WorktreePath, "late.txt"), []byte("keep\n"), 0o600)
+		})
+
+		require.NoError(err)
+		require.Len(dirty, 2)
+		require.Contains(dirty, "late.txt")
+		require.True(
+			strings.Contains(dirty[0], "HEAD moved to "+commit[:7]) ||
+				strings.Contains(dirty[1], "HEAD moved to "+commit[:7]),
+			"dirty blockers must preserve the moved-ref warning alongside dirty files: %v", dirty,
+		)
+		require.DirExists(ws.WorktreePath)
+	})
 }
 
 // The branch is removed only at the commit the delete started from, so a commit
@@ -739,29 +777,37 @@ func TestDeleteKeepsSubmoduleCommitsMadeDuringShutdown(t *testing.T) {
 
 			dirty, err := manager.Delete(t.Context(), ws.ID, force, commitLate)
 
-			require.NoError(err)
 			if force {
+				require.NoError(err)
 				require.Empty(dirty)
 				require.NoDirExists(ws.WorktreePath)
 				return
 			}
-			require.Len(dirty, 1)
-			require.Contains(dirty[0], "submodule lib:refs/heads/wip moved to "+commit[:7])
+			localErr, ok := errors.AsType[*LocalOnlyCommitsError](err)
+			require.True(ok, "want *LocalOnlyCommitsError, got %T (%v)", err, err)
+			require.Equal(1, localErr.Count)
+			require.NotEmpty(localErr.DiscardToken)
+			require.Empty(dirty)
 			require.DirExists(ws.WorktreePath)
 			stored, err := manager.Get(t.Context(), ws.ID)
 			require.NoError(err)
 			require.NotNil(stored)
+			_ = commit
 
 			// Once the commit predates the delete, an unconfirmed delete still
 			// refuses the unpushed submodule commit, and a confirmed delete goes ahead.
 			dirty, err = manager.Delete(t.Context(), ws.ID, false, nil)
-			localErr, ok := errors.AsType[*LocalOnlyCommitsError](err)
+			localErr, ok = errors.AsType[*LocalOnlyCommitsError](err)
 			require.True(ok, "want *LocalOnlyCommitsError, got %T (%v)", err, err)
 			require.Equal(1, localErr.Count)
+			require.NotEmpty(localErr.DiscardToken)
 			require.Empty(dirty)
 			require.DirExists(ws.WorktreePath)
 
-			dirty, err = manager.DeleteWithOptions(t.Context(), ws.ID, DeleteOptions{DiscardCommits: true}, nil)
+			dirty, err = manager.DeleteWithOptions(t.Context(), ws.ID, DeleteOptions{
+				DiscardCommits: true,
+				DiscardToken:   localErr.DiscardToken,
+			}, nil)
 			require.NoError(err)
 			require.Empty(dirty)
 			require.NoDirExists(ws.WorktreePath)
@@ -772,19 +818,19 @@ func TestDeleteKeepsSubmoduleCommitsMadeDuringShutdown(t *testing.T) {
 		require := require.New(t)
 		manager, ws, _ := lateDeleteFixture(t)
 		subDir := filepath.Join(ws.WorktreePath, "lib")
-		var stashSHA string
 		stashLate := func(context.Context) error {
 			require.NoError(os.WriteFile(filepath.Join(subDir, "tracked.txt"), []byte("late edit\n"), 0o600))
 			runWorkspaceTestGit(t, subDir, "-c", "user.name=Test", "-c", "user.email=test@example.com", "stash")
-			stashSHA = strings.TrimSpace(string(runWorkspaceTestGit(t, subDir, "rev-parse", "refs/stash")))
 			return nil
 		}
 
 		dirty, err := manager.Delete(t.Context(), ws.ID, false, stashLate)
 
-		require.NoError(err)
-		require.Len(dirty, 1)
-		require.Contains(dirty[0], "submodule lib:refs/stash moved to "+stashSHA[:7])
+		localErr, ok := errors.AsType[*LocalOnlyCommitsError](err)
+		require.True(ok, "want *LocalOnlyCommitsError, got %T (%v)", err, err)
+		require.Equal(1, localErr.Count)
+		require.NotEmpty(localErr.DiscardToken)
+		require.Empty(dirty)
 		require.DirExists(ws.WorktreePath)
 	})
 }
@@ -812,16 +858,26 @@ func TestDeleteTellsSubmodulesWithTheSameLabelApart(t *testing.T) {
 			}
 
 			var commit string
-			dirty, err := manager.Delete(t.Context(), ws.ID, false, func(context.Context) error {
+			moveLate := func(context.Context) error {
 				gitDir := gitDirs[moved]
 				commit = git(gitDir, "commit-tree", "HEAD^{tree}", "-p", "wip", "-m", "late")
 				git(gitDir, "update-ref", "refs/heads/wip", commit)
 				return nil
-			})
+			}
+			dirty, err := manager.DeleteWithOptions(t.Context(), ws.ID, DeleteOptions{DiscardCommits: true}, moveLate)
 
 			require.NoError(err)
 			require.Len(dirty, 1)
 			require.Contains(dirty[0], "refs/heads/wip moved to "+commit[:7])
+			require.DirExists(ws.WorktreePath)
+
+			// An unconfirmed delete also reports the late commit with a fresh scoped token.
+			dirty, err = manager.Delete(t.Context(), ws.ID, false, nil)
+			localErr, ok := errors.AsType[*LocalOnlyCommitsError](err)
+			require.True(ok, "want *LocalOnlyCommitsError, got %T (%v)", err, err)
+			require.Equal(1, localErr.Count)
+			require.NotEmpty(localErr.DiscardToken)
+			require.Empty(dirty)
 			require.DirExists(ws.WorktreePath)
 		})
 	}

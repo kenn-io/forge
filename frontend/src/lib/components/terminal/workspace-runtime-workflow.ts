@@ -74,6 +74,7 @@ export interface WorkspaceRuntimePort {
     target: WorkspaceRuntimeTarget,
     force: boolean,
     discardCommits?: boolean,
+    discardToken?: string,
   ) => Effect.Effect<WorkspaceRuntimeDeleteResult, TransientTransportError>;
   readonly isDeleted?:
     | ((target: WorkspaceRuntimeTarget) => Effect.Effect<boolean, WorkspaceRuntimeMutationFailure>)
@@ -101,6 +102,7 @@ export interface WorkspaceRuntimeDeleteResult {
 export interface WorkspaceRuntimeDeleteOptions {
   readonly force: boolean;
   readonly discardCommits?: boolean | undefined;
+  readonly discardToken?: string | undefined;
   readonly identity?: WorkspaceItemIdentity | undefined;
   readonly presenterID: string;
 }
@@ -1106,7 +1108,12 @@ export function makeWorkspaceRuntimeWorkflow(
         case "Delete": {
           yield* runRecoverableMutation(
             request,
-            port.delete(request.target, request.options.force, request.options.discardCommits),
+            port.delete(
+              request.target,
+              request.options.force,
+              request.options.discardCommits,
+              request.options.discardToken,
+            ),
             reconcileDelete(request),
             (result) => ({ kind: "succeeded", operation: "Delete", request, result }),
           );
@@ -1570,9 +1577,16 @@ export const WorkspaceRuntimePortLive = Effect.gen(function* () {
     target: WorkspaceRuntimeTarget,
     force: boolean,
     discardCommits = false,
+    discardToken?: string,
   ) {
     const { workspaceId, hostKey } = target;
-    const params = force ? { force: true } : discardCommits ? { discard_commits: true } : undefined;
+    const params = force
+      ? { force: true }
+      : discardCommits
+        ? discardToken
+          ? { discard_commits: true, discard_token: discardToken }
+          : { discard_commits: true }
+        : undefined;
     if (hostKey !== undefined) {
       const response = yield* Effect.tryPromise({
         try: (signal) =>

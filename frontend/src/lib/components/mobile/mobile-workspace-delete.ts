@@ -16,9 +16,20 @@ export interface MobileDeletableWorkspace {
 
 // Deletes a local, Fleet, or devbox workspace and publishes the deletion so
 // every surface (including an open phone terminal route) lets go of it.
-export function deleteMobileWorkspace(workspace: MobileDeletableWorkspace, force: boolean, discardCommits = false) {
+export function deleteMobileWorkspace(
+  workspace: MobileDeletableWorkspace,
+  force: boolean,
+  discardCommits = false,
+  discardToken?: string,
+) {
   const hostKey = workspace.fleet_host_key;
-  const options = force ? { force: true } : discardCommits ? { discard_commits: true } : undefined;
+  const options = force
+    ? { force: true }
+    : discardCommits
+      ? discardToken
+        ? { discard_commits: true, discard_token: discardToken }
+        : { discard_commits: true }
+      : undefined;
   const command = hostKey
     ? executeOpaqueGeneratedApiRequest<unknown>("delete mobile Fleet workspace", (client, signal) =>
         hostKey.startsWith("devbox:")

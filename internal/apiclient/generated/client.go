@@ -16083,6 +16083,7 @@ func (c *Client) DeleteDevboxWorkspaceWithResponse(ctx context.Context, options 
 
 	queryEncoding := map[string]runtime.QueryEncoding{
 		"discard_commits": {Style: "form", Explode: &[]bool{false}[0]},
+		"discard_token":   {Style: "form", Explode: &[]bool{false}[0]},
 		"force":           {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
@@ -43077,6 +43078,7 @@ func (c *Client) DeleteWorkspaceWithResponse(ctx context.Context, options *Delet
 
 	queryEncoding := map[string]runtime.QueryEncoding{
 		"discard_commits": {Style: "form", Explode: &[]bool{false}[0]},
+		"discard_token":   {Style: "form", Explode: &[]bool{false}[0]},
 		"force":           {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
@@ -45842,6 +45844,7 @@ func (c *Client) DeleteDevboxWorkspaceRaw(ctx context.Context, httpClient *http.
 
 	queryEncoding := map[string]runtime.QueryEncoding{
 		"discard_commits": {Style: "form", Explode: &[]bool{false}[0]},
+		"discard_token":   {Style: "form", Explode: &[]bool{false}[0]},
 		"force":           {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
@@ -52669,6 +52672,7 @@ func (c *Client) DeleteWorkspaceRaw(ctx context.Context, httpClient *http.Client
 
 	queryEncoding := map[string]runtime.QueryEncoding{
 		"discard_commits": {Style: "form", Explode: &[]bool{false}[0]},
+		"discard_token":   {Style: "form", Explode: &[]bool{false}[0]},
 		"force":           {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
@@ -53730,6 +53734,7 @@ func NewDeleteDevboxWorkspaceRequest(ctx context.Context, baseURL string, option
 
 	queryEncoding := map[string]runtime.QueryEncoding{
 		"discard_commits": {Style: "form", Explode: &[]bool{false}[0]},
+		"discard_token":   {Style: "form", Explode: &[]bool{false}[0]},
 		"force":           {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
@@ -60972,6 +60977,7 @@ func NewDeleteWorkspaceRequest(ctx context.Context, baseURL string, options *Del
 
 	queryEncoding := map[string]runtime.QueryEncoding{
 		"discard_commits": {Style: "form", Explode: &[]bool{false}[0]},
+		"discard_token":   {Style: "form", Explode: &[]bool{false}[0]},
 		"force":           {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
@@ -65223,6 +65229,9 @@ type DeleteDevboxWorkspaceQuery struct {
 
 	// DiscardCommits Allow deleting a clean workspace when commits exist only in it.
 	DiscardCommits *bool `json:"discard_commits,omitempty"`
+
+	// DiscardToken Confirmation token from local-only-commits or a prior workspaceHasLocalCommits conflict; authorizes discarding only the commits covered by that token.
+	DiscardToken *string `json:"discard_token,omitempty"`
 }
 
 type GetDevboxWorkspaceQuery struct {
@@ -65381,6 +65390,9 @@ type DeleteFleetWorkspaceQuery struct {
 
 	// DiscardCommits Forward discard_commits confirmation to the owning host.
 	DiscardCommits *bool `json:"discard_commits,omitempty"`
+
+	// DiscardToken Forward discard_token confirmation to the owning host.
+	DiscardToken *string `json:"discard_token,omitempty"`
 }
 
 type GetFleetWorkspaceDiffQuery struct {
@@ -65947,6 +65959,9 @@ type DeleteWorkspaceQuery struct {
 
 	// DiscardCommits Allow deleting a clean workspace when commits exist only in it.
 	DiscardCommits *bool `json:"discard_commits,omitempty"`
+
+	// DiscardToken Confirmation token from local-only-commits or a prior workspaceHasLocalCommits conflict; authorizes discarding only the commits covered by that token.
+	DiscardToken *string `json:"discard_token,omitempty"`
 }
 
 type GetWorkspaceQuery struct {
@@ -74464,6 +74479,9 @@ type LocalOnlyCommitsResponse struct {
 
 	// Count Commits that deleting these workspaces would leave unreachable.
 	Count int64 `json:"count"`
+
+	// DiscardToken Confirmation token authorizing deletion of only the exact commits counted in this response.
+	DiscardToken *string `json:"discard_token,omitempty"`
 }
 
 type LocalPreparationSeal struct {

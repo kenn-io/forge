@@ -142,8 +142,9 @@ type getWorkspaceLocalOnlyCommitsInput struct {
 }
 
 type localOnlyCommitsResponse struct {
-	Count      int      `json:"count" doc:"Commits that deleting these workspaces would leave unreachable."`
-	CheckedIDs []string `json:"checked_ids" doc:"Requested workspace IDs included in the count (excluding workspaces skipped as dirty)."`
+	Count        int      `json:"count" doc:"Commits that deleting these workspaces would leave unreachable."`
+	CheckedIDs   []string `json:"checked_ids" doc:"Requested workspace IDs included in the count (excluding workspaces skipped as dirty)."`
+	DiscardToken string   `json:"discard_token,omitempty" doc:"Confirmation token authorizing deletion of only the exact commits counted in this response."`
 }
 
 type retryWorkspaceInput struct {
@@ -195,6 +196,7 @@ type DeleteWorkspaceInput struct {
 	ID             string `path:"id"`
 	Force          bool   `query:"force"`
 	DiscardCommits bool   `query:"discard_commits" doc:"Allow deleting a clean workspace when commits exist only in it."`
+	DiscardToken   string `query:"discard_token" doc:"Confirmation token from local-only-commits or a prior workspaceHasLocalCommits conflict; authorizes discarding only the commits covered by that token."`
 }
 
 type listWorkspacesOutputBody struct {
@@ -1190,13 +1192,13 @@ func (s *Handler) getWorkspaceLocalOnlyCommits(
 	if s.workspaces == nil {
 		return nil, httpapi.ServiceUnavailable("workspace manager not configured")
 	}
-	count, checkedIDs, err := s.workspaces.LocalOnlyCommitsChecked(ctx, input.ID, input.SkipDirty)
+	count, checkedIDs, discardToken, err := s.workspaces.LocalOnlyCommitsChecked(ctx, input.ID, input.SkipDirty)
 	if err != nil {
 		slog.Error("failed to count local-only commits", "workspace_ids", input.ID, "err", err)
 		return nil, httpapi.Internal("count local-only commits failed")
 	}
 	return &httpapi.BodyOutput[localOnlyCommitsResponse]{
-		Body: localOnlyCommitsResponse{Count: count, CheckedIDs: checkedIDs},
+		Body: localOnlyCommitsResponse{Count: count, CheckedIDs: checkedIDs, DiscardToken: discardToken},
 	}, nil
 }
 
@@ -3589,12 +3591,27 @@ func (s *Handler) DeleteWorkspace(
 	stopOnDisconnect := context.AfterFunc(ctx, cancel)
 	defer stopOnDisconnect()
 	admitted := false
+	failurePersisted := false
 	err = s.runWorkspaceDeletion(deleteCtx, input.ID, nil, workspace.DeleteOptions{
 		Force:          input.Force,
 		DiscardCommits: input.DiscardCommits,
+		DiscardToken:   input.DiscardToken,
+		OnLockedFailure: func(lockCtx context.Context, lockErr error) {
+			if !admitted || failurePersisted {
+				return
+			}
+			// Leave status "deleting" before releasing the repository lock so a
+			// concurrent deletion waiting on the same repository still sees this
+			// workspace as holding its commits.
+			s.persistWorkspaceDeletionFailure(lockCtx, input.ID, lockErr.Error())
+			failurePersisted = true
+		},
 	}, func(admitCtx context.Context) error {
 		if !stopOnDisconnect() {
 			return ctx.Err()
+		}
+		if s.beforeDeleteAdmit != nil {
+			s.beforeDeleteAdmit(input.ID)
 		}
 		started, err := s.db.BeginWorkspaceDeletion(admitCtx, input.ID)
 		if err != nil {
@@ -3608,7 +3625,7 @@ func (s *Handler) DeleteWorkspace(
 		return nil
 	})
 	if err != nil {
-		if admitted {
+		if admitted && !failurePersisted {
 			s.persistWorkspaceDeletionFailure(ctx, input.ID, err.Error())
 		}
 		if _, ok := errors.AsType[*workspaceDirtyDeletionError](err); ok {
@@ -3635,10 +3652,14 @@ func (s *Handler) DeleteWorkspace(
 			if problem := workspaceDeletionLifecycleProblem(current.Status); problem != nil {
 				return nil, problem
 			}
+			details := map[string]any{"commitCount": localCommitsErr.Count}
+			if localCommitsErr.DiscardToken != "" {
+				details["discardToken"] = localCommitsErr.DiscardToken
+			}
 			return nil, httpapi.Conflict(
 				httpapi.CodeWorkspaceHasLocalCommits,
 				localCommitsErr.Error(),
-				map[string]any{"commitCount": localCommitsErr.Count},
+				details,
 			)
 		}
 		if errors.Is(err, errWorkspaceDeletionInProgress) {

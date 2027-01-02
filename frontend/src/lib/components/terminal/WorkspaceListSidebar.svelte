@@ -43,7 +43,12 @@
   import ArrowDownIcon from "@lucide/svelte/icons/arrow-down";
   import { apiErrorMessage } from "../../api/runtime.js";
   import { ApiProblemError } from "../../api/effect-errors.js";
-  import { ProblemCodes, problemConflictReason, problemLocalCommitCount } from "../../api/problems.js";
+  import {
+    ProblemCodes,
+    problemConflictReason,
+    problemDiscardToken,
+    problemLocalCommitCount,
+  } from "../../api/problems.js";
   import { executeGeneratedApiRequest, executeOpaqueGeneratedApiRequest } from "../../api/generated-api.js";
   import { getAppRuntime } from "../../app/runtime-context.js";
   import { getCachedGitHubTeamMembers, syncSearchTeamMembers } from "../../stores/github-team-members.svelte.js";
@@ -220,7 +225,13 @@
   type SidebarDeletePrompt =
     | { kind: "delete"; ws: Workspace; detail: string | null | undefined }
     | { kind: "force"; ws: Workspace; detail: string | null | undefined }
-    | { kind: "commits"; ws: Workspace; commitCount: number; detail: string | null | undefined };
+    | {
+        kind: "commits";
+        ws: Workspace;
+        commitCount: number;
+        discardToken?: string | undefined;
+        detail: string | null | undefined;
+      };
   let deletePrompt = $state<SidebarDeletePrompt | null>(null);
   let bulkDeleteConfirm = $state.raw<Workspace[] | null>(null);
   let stopSessionsConfirm = $state.raw<Workspace[] | null>(null);
@@ -1501,9 +1512,15 @@
 
   // Deletes one workspace and evicts it from this list. Callers mark the
   // workspace pending and claim its row before running this.
-  function deleteWorkspaceFromList(ws: Workspace, force: boolean, discardCommits = false) {
+  function deleteWorkspaceFromList(ws: Workspace, force: boolean, discardCommits = false, discardToken?: string) {
     const hostKey = ws.fleet_host_key;
-    const params = force ? { force: true } : discardCommits ? { discard_commits: true } : undefined;
+    const params = force
+      ? { force: true }
+      : discardCommits
+        ? discardToken
+          ? { discard_commits: true, discard_token: discardToken }
+          : { discard_commits: true }
+        : undefined;
     const command = hostKey
       ? executeOpaqueGeneratedApiRequest<unknown>("delete remote workspace", (generatedClient, signal) =>
           hostKey.startsWith("devbox:")
@@ -1554,7 +1571,7 @@
 
   // The dialog closes as soon as the delete starts so other rows stay
   // usable; the row keeps its busy state until the server answers.
-  function confirmDeleteWorkspaceFromList(discardCommits = false): void {
+  function confirmDeleteWorkspaceFromList(discardCommits = false, discardToken?: string): void {
     const prompt = deletePrompt;
     if (!prompt || !startWorkspaceAction(prompt.ws, "delete")) return;
     const { ws } = prompt;
@@ -1562,7 +1579,7 @@
     closeDeleteWorkspaceDialog();
     onWorkspaceDeletePendingChange?.(ws.id, ws.fleet_host_key, true);
     runtime.runCommand(
-      deleteWorkspaceFromList(ws, force, discardCommits).pipe(
+      deleteWorkspaceFromList(ws, force, discardCommits, discardToken).pipe(
         Effect.tap(() =>
           Effect.sync(() => {
             requestApplicationWorkspaceRefresh();
@@ -1586,11 +1603,17 @@
             deletePrompt = { kind: "force", ws, detail: deleteFailureMessage(failure) };
             return;
           }
-          if (!force && !discardCommits && problem?.code === ProblemCodes.workspaceHasLocalCommits && noDialogOpen) {
+          if (
+            !force &&
+            (!discardCommits || Boolean(discardToken)) &&
+            problem?.code === ProblemCodes.workspaceHasLocalCommits &&
+            noDialogOpen
+          ) {
             deletePrompt = {
               kind: "commits",
               ws,
               commitCount: problemLocalCommitCount(problem) ?? 1,
+              discardToken: problemDiscardToken(problem),
               detail: deleteFailureMessage(failure),
             };
             return;
@@ -1613,7 +1636,11 @@
   // Deletes without force, so the server keeps any workspace with
   // uncommitted changes; those are reported rather than discarded. The
   // dialog closes at once and each row disappears as its delete finishes.
-  function confirmBulkDelete(discardCommits = false, discardCommitIds?: readonly string[]): void {
+  function confirmBulkDelete(
+    discardCommits = false,
+    discardCommitIds?: readonly string[],
+    discardToken?: string,
+  ): void {
     const targets = (bulkDeleteConfirm ?? []).filter(workspaceDeletable);
     if (targets.length === 0) return;
     const allowedDiscardIds = discardCommitIds ? new Set(discardCommitIds) : null;
@@ -1624,14 +1651,13 @@
     runtime.runCommand(
       Effect.forEach(
         targets,
-        (ws) =>
-          Effect.result(
-            deleteWorkspaceFromList(
-              ws,
-              false,
-              discardCommits && !isRemoteWorkspace(ws) && (allowedDiscardIds === null || allowedDiscardIds.has(ws.id)),
-            ),
-          ).pipe(Effect.map((result) => ({ ws, result }))),
+        (ws) => {
+          const allowDiscard =
+            discardCommits && !isRemoteWorkspace(ws) && (allowedDiscardIds === null || allowedDiscardIds.has(ws.id));
+          return Effect.result(
+            deleteWorkspaceFromList(ws, false, allowDiscard, allowDiscard ? discardToken : undefined),
+          ).pipe(Effect.map((result) => ({ ws, result })));
+        },
         { concurrency: 4 },
       ).pipe(
         Effect.flatMap((outcomes) =>
@@ -2313,6 +2339,7 @@
 <WorkspaceDeleteDialog
   workspaceIds={deletePrompt && !isRemoteWorkspace(deletePrompt.ws) ? [deletePrompt.ws.id] : []}
   serverCommitCount={deletePrompt?.kind === "commits" ? deletePrompt.commitCount : undefined}
+  serverDiscardToken={deletePrompt?.kind === "commits" ? deletePrompt.discardToken : undefined}
   open={deletePrompt !== null && hostVisible}
   title={
     deletePrompt?.kind === "force"
@@ -2350,7 +2377,9 @@
   tone="danger"
   frameId="workspace-sidebar-delete"
   onCancel={closeDeleteWorkspaceDialog}
-  onConfirm={(_event, { discardCommits }) => void confirmDeleteWorkspaceFromList(discardCommits)}
+  onConfirm={(_event, { discardCommits, discardToken }) =>
+    void confirmDeleteWorkspaceFromList(discardCommits, discardToken)
+  }
 />
 
 <WorkspaceDeleteDialog
@@ -2365,7 +2394,9 @@
   tone="danger"
   frameId="workspace-sidebar-bulk-delete"
   onCancel={closeBulkDeleteDialog}
-  onConfirm={(_event, { discardCommits, discardCommitIds }) => void confirmBulkDelete(discardCommits, discardCommitIds)}
+  onConfirm={(_event, { discardCommits, discardCommitIds, discardToken }) =>
+    void confirmBulkDelete(discardCommits, discardCommitIds, discardToken)
+  }
 />
 
 <ConfirmDialog

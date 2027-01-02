@@ -25,6 +25,7 @@ function renderDialog(
     bulk?: boolean;
     uncheckedRemote?: boolean;
     serverCommitCount?: number;
+    serverDiscardToken?: string;
   } = {},
 ) {
   const props = {
@@ -218,7 +219,7 @@ describe("WorkspaceDeleteDialog", () => {
 
   it("opens straight on the commit warning when serverCommitCount is provided", async () => {
     const fetchCount = stubCount(async () => Response.json({ count: 0 }));
-    const { props } = renderDialog({ workspaceIds: [], serverCommitCount: 3 });
+    const { props } = renderDialog({ workspaceIds: [], serverCommitCount: 3, serverDiscardToken: "tok-server" });
 
     expect(await screen.findByRole("dialog", { name: "Delete 3 commits?" })).toBeTruthy();
     expect(fetchCount).not.toHaveBeenCalled();
@@ -227,6 +228,22 @@ describe("WorkspaceDeleteDialog", () => {
     expect(props.onConfirm).toHaveBeenCalledWith(expect.any(MouseEvent), {
       discardCommits: true,
       discardCommitIds: [],
+      discardToken: "tok-server",
+    });
+  });
+
+  it("forwards discard_token returned by the local-only commits check", async () => {
+    stubCount(async () => Response.json({ count: 1, checked_ids: ["ws-1"], discard_token: "tok-check" }));
+    const { props } = renderDialog({ workspaceIds: ["ws-1"] });
+
+    await waitFor(() => expect(button("Delete workspace").disabled).toBe(false));
+    await fireEvent.click(button("Delete workspace"), { detail: 1 });
+    await fireEvent.click(button("Delete workspace and commits"), { detail: 1 });
+
+    expect(props.onConfirm).toHaveBeenCalledWith(expect.any(MouseEvent), {
+      discardCommits: true,
+      discardCommitIds: ["ws-1"],
+      discardToken: "tok-check",
     });
   });
 });

@@ -192,6 +192,7 @@ type Handler struct {
 	agentHandoffTimeout        time.Duration
 	agentHandoffPollInterval   time.Duration
 	onAgentHandoffPending      func()
+	beforeDeleteAdmit          func(id string)
 	agentHandoffCtx            context.Context
 	agentHandoffCancel         context.CancelFunc
 	worktreeShellTransactions  sync.Map

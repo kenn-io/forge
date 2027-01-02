@@ -9,4 +9,6 @@ export interface LocalOnlyCommitsResponse {
   checked_ids: string[];
   /** Commits that deleting these workspaces would leave unreachable. */
   count: number;
+  /** Confirmation token authorizing deletion of only the exact commits counted in this response. */
+  discard_token?: string;
 }

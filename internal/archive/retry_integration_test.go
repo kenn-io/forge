@@ -58,7 +58,8 @@ func TestArchiveStartRetriesRepositoryBlockedByOldGitLabServer(t *testing.T) {
 			switch {
 			case strings.HasSuffix(r.URL.Path, "/discussions"):
 				_, _ = fmt.Fprintf(w, `[{"id":"discussion-%d","notes":[{"id":%d,"body":"comment","author":{"username":"user-a"},"created_at":"2025-01-02T00:00:00Z"}]}]`, number, number)
-			case strings.HasSuffix(r.URL.Path, "/related_merge_requests"):
+			case strings.HasSuffix(r.URL.Path, "/related_merge_requests"),
+				strings.HasSuffix(r.URL.Path, "/resource_state_events"):
 				_, _ = w.Write([]byte(`[]`))
 			default:
 				_, _ = fmt.Fprintf(w, `{"id":%d,"iid":%d,"title":"issue","state":"closed","created_at":"2025-01-01T00:00:00Z","updated_at":"2025-01-02T00:00:00Z"}`, number, number)

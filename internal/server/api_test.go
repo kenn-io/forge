@@ -5977,7 +5977,7 @@ func TestWorkspaceServerFixtureCleansUpTmuxSessions(t *testing.T) {
 		if len(argv) >= 3 &&
 			argv[0] == "kill-session" &&
 			argv[1] == "-t" &&
-			strings.HasPrefix(argv[2], "forge-") {
+			strings.HasPrefix(argv[2], "=forge-") {
 			killed = true
 			break
 		}
@@ -5997,7 +5997,7 @@ func TestCleanupWorkspaceServerFixtureArtifactsKeepsDeletingAfterError(
 	body := "#!/bin/sh\n" +
 		"TMUX_RECORD=" + shellquote.Join(record) + "\n" +
 		`printf '%s\0' "$#" "$@" >> "$TMUX_RECORD"` + "\n" +
-		`if [ "$1" = "kill-session" ] && [ "$3" = "kenn-forge-fails" ]; then` + "\n" +
+		`if [ "$1" = "kill-session" ] && [ "${3#=}" = "kenn-forge-fails" ]; then` + "\n" +
 		`  echo "permission denied" >&2` + "\n" +
 		`  exit 1` + "\n" +
 		`fi` + "\n" +
@@ -6058,7 +6058,7 @@ func TestCleanupWorkspaceServerFixtureArtifactsKeepsDeletingAfterError(
 		}
 	}
 	require.True(
-		killedSessions["kenn-forge-succeeds"],
+		killedSessions["=kenn-forge-succeeds"],
 		"cleanup stopped before later workspace tmux session",
 	)
 }
@@ -7079,7 +7079,7 @@ exit 0
 		},
 	))
 	assert.NotContains(serverfake.ReadTmuxRecord(t, record), []string{
-		"kill-session", "-t", sessionName,
+		"kill-session", "-t", "=" + sessionName,
 	})
 
 	require.Eventually(func() bool {
@@ -7246,10 +7246,10 @@ func TestWorkspaceRuntimeTmuxSessionsHashUnsafeTargetKeysE2E(
 	require.NoError(err)
 	assert.Empty(stored)
 	assert.Contains(serverfake.ReadTmuxRecord(t, record), []string{
-		"kill-session", "-t", slashSession,
+		"kill-session", "-t", "=" + slashSession,
 	})
 	assert.Contains(serverfake.ReadTmuxRecord(t, record), []string{
-		"kill-session", "-t", colonSession,
+		"kill-session", "-t", "=" + colonSession,
 	})
 }
 
@@ -7301,7 +7301,7 @@ func TestWorkspaceRuntimeStopClearsStoredWrappedAgentSessionAfterRuntimeForgetE2
 	require.NoError(err)
 	assert.Empty(stored)
 	assert.Contains(serverfake.ReadTmuxRecord(t, record), []string{
-		"kill-session", "-t", sessionName,
+		"kill-session", "-t", "=" + sessionName,
 	})
 }
 
@@ -7335,7 +7335,7 @@ if [ "$1" = "show-option" ]; then
   exit 0
 fi
 if [ "$1" = "kill-session" ]; then
-  case "$target" in
+  case "${target#=}" in
     forge-????????????????-*)
       echo "permission denied" >&2
       exit 42
@@ -8267,6 +8267,8 @@ session_arg() {
     esac
     [ "$#" -gt 0 ] && shift || true
   done
+  session="${session#=}"
+  session="${session%:}"
   printf '%s' "$session"
 }
 option_arg() {
@@ -8373,7 +8375,7 @@ case "$cmd" in
     [ -n "$session" ] && rm -f "$state_dir/$session.owner"
     [ -n "$session" ] && rm -f "$state_dir/$session.launch"
     ;;
-  capture-pane|list-clients|refresh-client|wait-for|if-shell)
+  capture-pane|list-clients|list-panes|list-windows|refresh-client|wait-for|if-shell)
     ;;
   *)
     printf 'unsupported fake tmux command: %s\n' "$cmd" >&2

@@ -194,9 +194,8 @@ func TestTmuxLauncherCanHideStatusOnNewSessions(t *testing.T) {
 	hideStatus := launcher.hideStatusCommand()
 
 	assert.NotContains(newSession, "status")
-	assert.NotContains(newSession, "off")
 	assert.True(containsArgvSequence(hideStatus, []string{
-		"set-option", "-q", "-t", "kenn-forge-test", "status", "off",
+		"set-option", "-q", "-t", "=kenn-forge-test:", "status", "off",
 	}))
 	assert.NotContains(launcher.attachSessionCommand(), "status")
 }
@@ -211,7 +210,7 @@ func TestTmuxLauncherEnablesPassthroughPerPane(t *testing.T) {
 	assert.Equal(t,
 		[]string{
 			"/usr/bin/tmux", "-L", "kenn-forge-test",
-			"set-option", "-q", "-p", "-t", "kenn-forge-test",
+			"set-option", "-q", "-p", "-t", "=kenn-forge-test:",
 			"allow-passthrough", "on",
 		},
 		launcher.passthroughCommand(),
@@ -235,7 +234,7 @@ func TestTmuxLauncherDisablesGraphicsOnDedicatedServer(t *testing.T) {
 	}, launcher.sixelCommand())
 	assert.Equal(t, []string{
 		"/usr/bin/tmux", "-L", "kenn-forge-test",
-		"set-option", "-q", "-p", "-t", "kenn-forge-test",
+		"set-option", "-q", "-p", "-t", "=kenn-forge-test:",
 		"allow-passthrough", "off",
 	}, launcher.passthroughCommand())
 }
@@ -337,10 +336,10 @@ exit 0
 	assert.Contains(err.Error(), "hide tmux status")
 	records := readNullArgvRecord(t, record)
 	assert.Contains(records, []string{
-		"kill-session", "-t", "kenn-forge-test",
+		"kill-session", "-t", "=kenn-forge-test",
 	})
 	assert.NotContains(records, []string{
-		"-u", "attach-session", "-E", "-t", "kenn-forge-test",
+		"-u", "attach-session", "-E", "-t", "=kenn-forge-test",
 	})
 	assert.NoFileExists(created)
 }
@@ -428,7 +427,7 @@ exit 0
 	assert.Contains(err.Error(), "hide tmux status")
 	assert.NoFileExists(createdSessionState)
 	assert.Contains(readNullArgvRecord(t, record), []string{
-		"kill-session", "-t", launcher.Session,
+		"kill-session", "-t", "=" + launcher.Session,
 	})
 }
 
@@ -607,13 +606,13 @@ exit 0
 	require.Error(err)
 	records := readNullArgvRecord(t, record)
 	assert.Contains(records, []string{
-		"has-session", "-t", "kenn-forge-test",
+		"has-session", "-t", "=kenn-forge-test",
 	})
 	assert.Contains(records, []string{
-		"show-options", "-qv", "-t", "kenn-forge-test", "@forge_owner",
+		"show-options", "-qv", "-t", "=kenn-forge-test:", "@forge_owner",
 	})
 	assert.NotContains(records, []string{
-		"-u", "attach-session", "-E", "-t", "kenn-forge-test",
+		"-u", "attach-session", "-E", "-t", "=kenn-forge-test",
 	})
 	assert.NotContains(records, []string{
 		"new-session", "-e", "PATH", "-e", "TERM",
@@ -737,7 +736,7 @@ func TestTmuxAgentPolicyPreservesTmuxTmpdirInClientEnv(t *testing.T) {
 // variables into the session environment where panes read them back.
 func TestTmuxAttachSessionCommandDisablesUpdateEnvironment(t *testing.T) {
 	assert.Equal(t,
-		[]string{"tmux", "-L", "sock", "-u", "attach-session", "-E", "-t", "kenn-forge-test"},
+		[]string{"tmux", "-L", "sock", "-u", "attach-session", "-E", "-t", "=kenn-forge-test"},
 		tmuxAttachSessionCommand(
 			[]string{"tmux", "-L", "sock"}, "kenn-forge-test",
 		),
@@ -985,5 +984,444 @@ func TestTmuxLauncherDeliversDragClipboardDuringRedraw(t *testing.T) {
 				return len(strings.Fields(run("list-buffers", "-F", "#{buffer_name}"))) == 1
 			}, 5*time.Second, 20*time.Millisecond, "clipboard delivery must leave only the normal copy buffer")
 		})
+	}
+}
+
+func tmuxCommandWithConfig(t *testing.T, base []string, conf string) []string {
+	t.Helper()
+	cmd := slices.Clone(base)
+	idx := slices.Index(cmd, "-f")
+	require.GreaterOrEqual(t, idx, 0, "private tmux command must pass -f")
+	require.Less(t, idx+1, len(cmd))
+	cmd[idx+1] = conf
+	return cmd
+}
+
+func TestTmuxLauncherProtectsSessionsFromUserTmuxConfig(t *testing.T) {
+	if privateTmuxOwner == nil {
+		t.Skip("tmux requires Unix")
+	}
+	tmuxPath, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Skip("tmux unavailable")
+	}
+	require := require.New(t)
+	ctx := t.Context()
+
+	dir := t.TempDir()
+	conf := filepath.Join(dir, "tmux.conf")
+	userHookMarker := filepath.Join(dir, "user-hook-ran")
+	userHook100Marker := filepath.Join(dir, "user-hook-100-ran")
+	require.NoError(os.WriteFile(conf, []byte(
+		"set -g detach-on-destroy off\n"+
+			"set -gw remain-on-exit on\n"+
+			"set -g destroy-unattached on\n"+
+			"set-hook -g after-new-window[0] \"run-shell 'echo #{session_name} >> "+userHookMarker+"'\"\n"+
+			"set-hook -g after-new-window[100] \"run-shell 'echo #{session_name} >> "+userHook100Marker+"'\"\n",
+	), 0o600))
+	tmuxCmd := tmuxCommandWithConfig(t, privateTmuxOwner.Command(t, tmuxPath), conf)
+	runTmux := func(args ...string) string {
+		t.Helper()
+		cmd := exec.CommandContext(ctx, tmuxCmd[0], append(slices.Clone(tmuxCmd[1:]), args...)...)
+		out, err := cmd.CombinedOutput()
+		require.NoError(err, string(out))
+		return strings.TrimSpace(string(out))
+	}
+
+	markerFile := filepath.Join(dir, "ws-b-typed.txt")
+	launcherB := tmuxLauncher{
+		TmuxCommand: tmuxCmd,
+		Session:     "forge-ws-b",
+		OwnerMarker: "owner-1",
+		Pane: tmuxAgentEnvPolicy.paneEnvironment(os.Environ(), []string{
+			"/bin/sh", "-c",
+			"while IFS= read -r line; do printf '%s\\n' \"$line\" >> " + shellquote.Join(markerFile) + "; done",
+		}, nil),
+	}
+	_, err = launcherB.prepare(ctx)
+	require.NoError(err, "destroy-unattached on must not kill a new session")
+
+	// Forge must not install or copy after-new-window hooks on a shared tmux
+	// server: user global hooks (including [0] and [100]) stay untouched and
+	// fire naturally without session-level overrides.
+	runTmux("new-window", "-d", "-t", "=forge-ws-b:", "-n", "extra-win", "sleep 60")
+	require.Eventually(func() bool {
+		data, err := os.ReadFile(userHookMarker)
+		return err == nil && strings.Contains(string(data), "forge-ws-b")
+	}, 5*time.Second, 20*time.Millisecond, "Forge must leave user global after-new-window[0] intact")
+	require.Eventually(func() bool {
+		data, err := os.ReadFile(userHook100Marker)
+		return err == nil && strings.Contains(string(data), "forge-ws-b")
+	}, 5*time.Second, 20*time.Millisecond, "Forge must leave user global after-new-window[100] intact")
+	require.Empty(runTmux("show-hooks", "-t", "=forge-ws-b:", "after-new-window"),
+		"Forge must not install session-scoped after-new-window hooks that shadow or freeze user hooks")
+	require.NotContains(runTmux("show-hooks", "-g", "after-new-window"), "remain-on-exit",
+		"Forge must not mutate global after-new-window hooks on a shared tmux server")
+	runTmux("kill-window", "-t", "=forge-ws-b:extra-win")
+
+	exitSignal := filepath.Join(dir, "exit-a")
+	launcherA := tmuxLauncher{
+		TmuxCommand: tmuxCmd,
+		Session:     "forge-ws-a",
+		OwnerMarker: "owner-1",
+		Pane: tmuxAgentEnvPolicy.paneEnvironment(os.Environ(), []string{
+			"/bin/sh", "-c", "while [ ! -e " + shellquote.Join(exitSignal) + " ]; do sleep 0.05; done",
+		}, nil),
+	}
+	preparedA, err := launcherA.prepare(ctx)
+	require.NoError(err)
+
+	sessionA, err := startTmuxAttachSession(SessionInfo{TmuxSession: launcherA.Session}, preparedA.AttachCommand, dir, nil)
+	require.NoError(err)
+	go sessionA.watch()
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
+		defer cancel()
+		_ = sessionA.stop(cleanupCtx)
+		waitSessionDone(sessionA)
+	})
+
+	require.Eventually(func() bool {
+		out, err := launcherA.output(ctx, append(slices.Clone(tmuxCmd), "list-clients", "-t", launcherA.Session))
+		return err == nil && len(bytes.TrimSpace(out)) > 0
+	}, 5*time.Second, 20*time.Millisecond)
+
+	// End workspace A's process. remain-on-exit off must close the session,
+	// and detach-on-destroy on must end sessionA's attach client instead of
+	// switching it into workspace B's session.
+	require.NoError(os.WriteFile(exitSignal, nil, 0o600))
+	select {
+	case <-sessionA.done:
+	case <-time.After(5 * time.Second):
+		require.FailNow("attach client did not detach when workspace A ended (likely switched to workspace B or stayed on dead pane)")
+	}
+	// Send input through the exited attach client and then a sentinel directly
+	// to workspace B to prove workspace B is still reading input and never
+	// received anything written to workspace A's client.
+	_ = sessionA.writeInput([]byte("leaked-from-a\n"))
+
+	existsA, err := launcherA.sessionExists(ctx)
+	require.NoError(err)
+	require.False(existsA, "exited session must not remain open as a dead pane")
+
+	existsB, err := launcherB.sessionExists(ctx)
+	require.NoError(err)
+	require.True(existsB, "sibling workspace session must stay alive")
+	runTmux("send-keys", "-t", "=forge-ws-b:", "direct-to-b", "Enter")
+	require.Eventually(func() bool {
+		data, err := os.ReadFile(markerFile)
+		return err == nil && strings.Contains(string(data), "direct-to-b\n")
+	}, 5*time.Second, 20*time.Millisecond, "sibling workspace must stay responsive to its own input")
+	gotB, err := os.ReadFile(markerFile)
+	require.NoError(err)
+	require.Equal("direct-to-b\n", string(gotB),
+		"sibling workspace must not receive input written to the exited session")
+
+	// Existing sessions adopted via prepareExisting apply lifecycle options
+	// using exact session targets, cover all unlinked windows, and never
+	// mutate windows linked from an unowned user session or another session's
+	// window sharing the Forge session name.
+	runTmux("new-session", "-d", "-s", "user-own", "-n", "forge-existing", "sleep 60", ";",
+		"set-option", "-q", "-t", "=user-own:", "destroy-unattached", "off")
+	sharedWindowID := runTmux("display-message", "-p", "-t", "=user-own:forge-existing", "#{window_id}")
+
+	runTmux("new-session", "-d", "-s", "forge-existing", "-n", "owned-1", "sleep 60", ";",
+		"set-option", "-q", "-t", "=forge-existing:", "destroy-unattached", "off", ";",
+		"set-option", "-q", "-t", "=forge-existing:", "@forge_owner", "owner-1")
+	ownedWin1 := runTmux("display-message", "-p", "-t", "=forge-existing:owned-1", "#{window_id}")
+	runTmux("new-window", "-d", "-t", "=forge-existing:", "-n", "owned-2", "sleep 60")
+	ownedWin2 := runTmux("display-message", "-p", "-t", "=forge-existing:owned-2", "#{window_id}")
+	runTmux("link-window", "-s", sharedWindowID, "-t", "=forge-existing:")
+	runTmux("select-window", "-t", "=forge-existing:forge-existing")
+
+	launcherExisting := tmuxLauncher{
+		TmuxCommand: tmuxCmd,
+		Session:     "forge-existing",
+		OwnerMarker: "owner-1",
+		Pane:        tmuxAgentEnvPolicy.paneEnvironment(os.Environ(), []string{"/bin/sh"}, nil),
+	}
+	_, err = launcherExisting.prepare(ctx)
+	require.NoError(err)
+
+	require.Equal("on", runTmux("show-options", "-qv", "-t", "=forge-existing:", "detach-on-destroy"))
+	require.Equal("off", runTmux("show-options", "-qv", "-w", "-t", ownedWin1, "remain-on-exit"))
+	require.Equal("off", runTmux("show-options", "-qv", "-w", "-t", ownedWin2, "remain-on-exit"))
+	require.Empty(runTmux("show-options", "-qv", "-w", "-t", sharedWindowID, "remain-on-exit"),
+		"prepareExisting must not mutate a window linked from an unowned session")
+	require.Empty(runTmux("show-options", "-qv", "-t", "=user-own:", "detach-on-destroy"),
+		"prepareExisting must not mutate an unowned session")
+
+	// Unowned sessions must keep firing both user global hooks (including [100])
+	// and must not inherit Forge's remain-on-exit override.
+	runTmux("new-window", "-d", "-t", "=user-own:", "-n", "user-extra", "sleep 60")
+	userExtraWinID := runTmux("display-message", "-p", "-t", "=user-own:user-extra", "#{window_id}")
+	require.Empty(runTmux("show-options", "-qv", "-w", "-t", userExtraWinID, "remain-on-exit"),
+		"unowned session windows must not receive Forge's remain-on-exit override")
+	require.Eventually(func() bool {
+		data0, err0 := os.ReadFile(userHookMarker)
+		data100, err100 := os.ReadFile(userHook100Marker)
+		return err0 == nil && err100 == nil &&
+			strings.Contains(string(data0), "user-own") &&
+			strings.Contains(string(data100), "user-own")
+	}, 5*time.Second, 20*time.Millisecond, "user global hooks at [0] and [100] must keep firing in unowned sessions")
+
+	// Sessions owned by a different Forge manager on the same shared server
+	// must not have their new windows mutated by this manager.
+	runTmux("new-session", "-d", "-s", "forge-other-mgr", "sleep 60", ";",
+		"set-option", "-q", "-t", "=forge-other-mgr:", "destroy-unattached", "off", ";",
+		"set-option", "-q", "-t", "=forge-other-mgr:", "@forge_owner", "owner-2")
+	runTmux("new-window", "-d", "-t", "=forge-other-mgr:", "-n", "other-extra", "sleep 60")
+	otherExtraWinID := runTmux("display-message", "-p", "-t", "=forge-other-mgr:other-extra", "#{window_id}")
+	require.Empty(runTmux("show-options", "-qv", "-w", "-t", otherExtraWinID, "remain-on-exit"),
+		"sessions owned by another Forge manager must not receive this manager's remain-on-exit override")
+
+	// Launcher ownership check must use exact session targets: create the
+	// unowned "forge-target" session first, then create an owned session
+	// containing a window named "forge-target" last so a bare target lookup
+	// would match the owned session's window instead of the unowned session.
+	runTmux("new-session", "-d", "-s", "forge-target", "sleep 60", ";",
+		"set-option", "-q", "-t", "=forge-target:", "destroy-unattached", "off")
+	runTmux("new-session", "-d", "-s", "forge-owner-win", "-n", "forge-target", "sleep 60", ";",
+		"set-option", "-q", "-t", "=forge-owner-win:", "destroy-unattached", "off", ";",
+		"set-option", "-q", "-t", "=forge-owner-win:", "@forge_owner", "owner-1")
+	launcherTarget := tmuxLauncher{
+		TmuxCommand: tmuxCmd,
+		Session:     "forge-target",
+		OwnerMarker: "owner-1",
+		Pane:        tmuxAgentEnvPolicy.paneEnvironment(os.Environ(), []string{"/bin/sh"}, nil),
+	}
+	_, err = launcherTarget.prepare(ctx)
+	require.Error(err)
+	require.Contains(err.Error(), "is not owned by this manager")
+	require.Empty(runTmux("show-options", "-qv", "-t", "=forge-target:", "detach-on-destroy"),
+		"rejected unowned session must not be mutated")
+
+	// A user after-new-session hook that links and selects a shared dashboard
+	// window must not cause new-session lifecycle options to mutate the linked
+	// dashboard, while Forge's own created window still gets remain-on-exit off.
+	runTmux("new-window", "-d", "-t", "=user-own:", "-n", "dash", "sleep 60")
+	dashWinID := runTmux("display-message", "-p", "-t", "=user-own:dash", "#{window_id}")
+	runTmux("set-hook", "-g", "after-new-session", "link-window -s =user-own:dash ; select-window -t :dash")
+	launcherAfterHook := tmuxLauncher{
+		TmuxCommand: tmuxCmd,
+		Session:     "forge-after-hook",
+		OwnerMarker: "owner-1",
+		Pane:        tmuxAgentEnvPolicy.paneEnvironment(os.Environ(), []string{"sleep", "60"}, nil),
+	}
+	_, err = launcherAfterHook.prepare(ctx)
+	require.NoError(err)
+	runTmux("set-hook", "-gu", "after-new-session")
+	require.Empty(runTmux("show-options", "-qv", "-w", "-t", dashWinID, "remain-on-exit"),
+		"new-session must not mutate a linked dashboard window selected by after-new-session")
+	var createdWinID string
+	for line := range strings.SplitSeq(runTmux("list-windows", "-t", "=forge-after-hook:", "-F", "#{window_id}:#{window_linked}"), "\n") {
+		wid, linked, ok := strings.Cut(strings.TrimSpace(line), ":")
+		if ok && linked == "0" {
+			createdWinID = wid
+		}
+	}
+	require.NotEmpty(createdWinID)
+	require.Equal("off", runTmux("show-options", "-qv", "-w", "-t", createdWinID, "remain-on-exit"),
+		"Forge's newly created unlinked window must get remain-on-exit off even when after-new-session selects a linked window")
+
+	// A user after-new-session hook that links Forge's newly created window into
+	// an unowned session must leave that linked window's remain-on-exit intact.
+	runTmux("set-hook", "-g", "after-new-session", "link-window -s =forge-linked-out: -t =user-own:")
+	launcherLinkedOut := tmuxLauncher{
+		TmuxCommand: tmuxCmd,
+		Session:     "forge-linked-out",
+		OwnerMarker: "owner-1",
+		Pane:        tmuxAgentEnvPolicy.paneEnvironment(os.Environ(), []string{"sleep", "60"}, nil),
+	}
+	_, err = launcherLinkedOut.prepare(ctx)
+	require.NoError(err)
+	runTmux("set-hook", "-gu", "after-new-session")
+	linkedOutWinID := runTmux("display-message", "-p", "-t", "=forge-linked-out:", "#{window_id}")
+	require.Equal("1", runTmux("display-message", "-p", "-t", linkedOutWinID, "#{window_linked}"))
+	require.Empty(runTmux("show-options", "-qv", "-w", "-t", linkedOutWinID, "remain-on-exit"),
+		"new-session must not mutate Forge's initial window once after-new-session linked it into an unowned session")
+
+	// A blocking after-new-session hook can let a fast-exiting pane finish while
+	// inherited remain-on-exit is still on; Forge must still close the dead
+	// unlinked pane instead of leaving pane_dead=1 behind on shared servers.
+	runTmux("set-hook", "-g", "after-new-session", "run-shell 'sleep 0.2'")
+	launcherBlockingShared := tmuxLauncher{
+		TmuxCommand: tmuxCmd,
+		Session:     "forge-blocking-shared",
+		OwnerMarker: "owner-1",
+		Pane:        tmuxAgentEnvPolicy.paneEnvironment(os.Environ(), []string{"/bin/sh", "-c", "exit 0"}, nil),
+	}
+	_, err = launcherBlockingShared.prepare(ctx)
+	require.NoError(err)
+	runTmux("set-hook", "-gu", "after-new-session")
+	require.Eventually(func() bool {
+		err := exec.CommandContext(ctx, tmuxCmd[0], append(slices.Clone(tmuxCmd[1:]), "has-session", "-t", "=forge-blocking-shared:")...).Run()
+		return err != nil
+	}, 5*time.Second, 20*time.Millisecond, "fast-exiting pane behind a blocking after-new-session hook must not leave a dead pane on shared servers")
+
+	// On Forge's dedicated server (ConfigureServer=true), global remain-on-exit
+	// is set to off without installing any hooks so additional windows also
+	// close cleanly on exit, and a blocking after-new-session hook still closes
+	// a fast-exiting initial pane cleanly.
+	dedicatedCmd := tmuxCommandWithConfig(t, privateTmuxOwner.Command(t, tmuxPath), conf)
+	runDedicated := func(args ...string) string {
+		t.Helper()
+		cmd := exec.CommandContext(ctx, dedicatedCmd[0], append(slices.Clone(dedicatedCmd[1:]), args...)...)
+		out, err := cmd.CombinedOutput()
+		require.NoError(err, string(out))
+		return strings.TrimSpace(string(out))
+	}
+	launcherDedicated := tmuxLauncher{
+		TmuxCommand:     dedicatedCmd,
+		Session:         "forge-dedicated",
+		OwnerMarker:     "owner-1",
+		ConfigureServer: true,
+		Pane:            tmuxAgentEnvPolicy.paneEnvironment(os.Environ(), []string{"sleep", "60"}, nil),
+	}
+	_, err = launcherDedicated.prepare(ctx)
+	require.NoError(err)
+	dedicatedExit := filepath.Join(dir, "dedicated-win-exit")
+	runDedicated("new-window", "-d", "-t", "=forge-dedicated:", "-n", "extra-win",
+		"/bin/sh -c "+shellquote.Join("while [ ! -e "+shellquote.Join(dedicatedExit)+" ]; do sleep 0.05; done"))
+	require.Eventually(func() bool {
+		return strings.Contains(runDedicated("list-windows", "-t", "=forge-dedicated:", "-F", "#{window_name}"), "extra-win")
+	}, 5*time.Second, 20*time.Millisecond)
+	require.NoError(os.WriteFile(dedicatedExit, nil, 0o600))
+	require.Eventually(func() bool {
+		return !strings.Contains(runDedicated("list-windows", "-t", "=forge-dedicated:", "-F", "#{window_name}"), "extra-win")
+	}, 5*time.Second, 20*time.Millisecond, "additional windows on Forge's dedicated server must close on exit without dead panes")
+
+	// Local window remain-on-exit overrides on a dedicated server must also be
+	// repaired when preparing an existing owned session, even when a pane-level
+	// remain-on-exit off override masks the window's effective value.
+	runDedicated("set-option", "-q", "-w", "-t", "=forge-dedicated:", "remain-on-exit", "on", ";",
+		"set-option", "-q", "-p", "-t", "=forge-dedicated:", "remain-on-exit", "off")
+	_, err = launcherDedicated.prepare(ctx)
+	require.NoError(err)
+	require.Equal("off", runDedicated("show-options", "-qv", "-w", "-t", "=forge-dedicated:", "remain-on-exit"),
+		"dedicated server lifecycle repair must clear local window remain-on-exit overrides even when masked by a pane override")
+	splitPaneID := runDedicated("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", "=forge-dedicated:", "/bin/sh -c 'exit 0'")
+	require.Eventually(func() bool {
+		return !strings.Contains(runDedicated("list-panes", "-t", "=forge-dedicated:", "-F", "#{pane_id}"), splitPaneID)
+	}, 5*time.Second, 20*time.Millisecond, "new split pane must inherit remain-on-exit off and close on exit")
+
+	// Also verify a fresh dedicated server whose ~/.tmux.conf installs both
+	// remain-on-exit on and a blocking after-new-session hook closes a
+	// fast-exiting pane without leaving pane_dead=1 behind.
+	blockingConf := filepath.Join(dir, "tmux-blocking.conf")
+	require.NoError(os.WriteFile(blockingConf, []byte(
+		"set -g detach-on-destroy off\n"+
+			"set -gw remain-on-exit on\n"+
+			"set -g destroy-unattached on\n"+
+			"set-hook -g after-new-session \"run-shell 'sleep 0.2'\"\n",
+	), 0o600))
+	blockingDedicatedCmd := tmuxCommandWithConfig(t, privateTmuxOwner.Command(t, tmuxPath), blockingConf)
+	launcherBlockingDedicated := tmuxLauncher{
+		TmuxCommand:     blockingDedicatedCmd,
+		Session:         "forge-blocking-dedicated",
+		OwnerMarker:     "owner-1",
+		ConfigureServer: true,
+		Pane:            tmuxAgentEnvPolicy.paneEnvironment(os.Environ(), []string{"/bin/sh", "-c", "exit 0"}, nil),
+	}
+	_, err = launcherBlockingDedicated.prepare(ctx)
+	require.NoError(err)
+	require.Eventually(func() bool {
+		err := exec.CommandContext(ctx, blockingDedicatedCmd[0], append(slices.Clone(blockingDedicatedCmd[1:]), "has-session", "-t", "=forge-blocking-dedicated:")...).Run()
+		return err != nil
+	}, 5*time.Second, 20*time.Millisecond, "fast-exiting pane behind a blocking after-new-session hook must not leave a dead pane on dedicated servers")
+
+	// Rollback/kill of a missing base session must use exact target syntax so a
+	// surviving sibling agent session sharing the prefix is never killed.
+	runTmux("new-session", "-d", "-s", "forge-prefix-agent", "sleep 60", ";",
+		"set-option", "-q", "-t", "=forge-prefix-agent:", "destroy-unattached", "off")
+	launcherPrefix := tmuxLauncher{
+		TmuxCommand: tmuxCmd,
+		Session:     "forge-prefix",
+		OwnerMarker: "owner-1",
+	}
+	_ = launcherPrefix.run(ctx, launcherPrefix.killSessionCommand())
+	require.NoError(exec.CommandContext(ctx, tmuxCmd[0], append(slices.Clone(tmuxCmd[1:]), "has-session", "-t", "=forge-prefix-agent")...).Run(),
+		"killing a missing base session must not prefix-match and kill a sibling agent session")
+
+	// A user after-list-panes hook that links an owned window into an unowned
+	// session right after discovery must not allow applySessionLifecycle to
+	// mutate the now-linked window's remain-on-exit option.
+	runTmux("new-session", "-d", "-s", "forge-late-link", "-n", "late-win", "sleep 60", ";",
+		"set-option", "-q", "-t", "=forge-late-link:", "destroy-unattached", "off", ";",
+		"set-option", "-q", "-t", "=forge-late-link:", "@forge_owner", "owner-1")
+	lateWinID := runTmux("display-message", "-p", "-t", "=forge-late-link:late-win", "#{window_id}")
+	runTmux("set-hook", "-g", "after-list-panes", "link-window -s =forge-late-link:late-win -t =user-own:")
+	launcherLateLink := tmuxLauncher{
+		TmuxCommand: tmuxCmd,
+		Session:     "forge-late-link",
+		OwnerMarker: "owner-1",
+		Pane:        tmuxAgentEnvPolicy.paneEnvironment(os.Environ(), []string{"sleep", "60"}, nil),
+	}
+	_, err = launcherLateLink.prepare(ctx)
+	require.NoError(err)
+	runTmux("set-hook", "-gu", "after-list-panes")
+	require.Equal("1", runTmux("display-message", "-p", "-t", lateWinID, "#{window_linked}"))
+	require.Empty(runTmux("show-options", "-qv", "-w", "-t", lateWinID, "remain-on-exit"),
+		"applySessionLifecycle must guard each window remain-on-exit write at mutation time")
+
+	// Existing owned session whose only pane is a retained dead pane must have
+	// the dead pane closed and be replaced with a fresh live session on prepare.
+	runTmux("new-session", "-d", "-s", "forge-retained-dead", "/bin/sh -c 'exit 0'", ";",
+		"set-option", "-q", "-t", "=forge-retained-dead:", "destroy-unattached", "off", ";",
+		"set-option", "-q", "-t", "=forge-retained-dead:", "@forge_owner", "owner-1")
+	require.Eventually(func() bool {
+		return runTmux("display-message", "-p", "-t", "=forge-retained-dead:", "#{pane_dead}") == "1"
+	}, 5*time.Second, 20*time.Millisecond)
+	launcherRetainedDead := tmuxLauncher{
+		TmuxCommand: tmuxCmd,
+		Session:     "forge-retained-dead",
+		OwnerMarker: "owner-1",
+		Pane:        tmuxAgentEnvPolicy.paneEnvironment(os.Environ(), []string{"sleep", "60"}, nil),
+	}
+	res, err := launcherRetainedDead.prepare(ctx)
+	require.NoError(err)
+	require.True(res.Created, "reopening a retained dead-only session must recreate a live session")
+	require.Equal("0", runTmux("display-message", "-p", "-t", "=forge-retained-dead:", "#{pane_dead}"))
+	require.Equal("off", runTmux("show-options", "-qv", "-w", "-t", "=forge-retained-dead:", "remain-on-exit"))
+}
+
+func TestTmuxClipboardArgsMatchesTmux37ListKeysSpacing(t *testing.T) {
+	if privateTmuxOwner == nil {
+		t.Skip("private tmux servers are unavailable")
+	}
+	tmuxPath, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Skip("tmux unavailable")
+	}
+	require := require.New(t)
+	ctx := t.Context()
+
+	// Wrap real tmux so list-keys emits tmux 3.7+/3.8a column padding
+	// (two spaces after bind-key and extra spaces before MouseDragEnd1Pane).
+	wrapper := filepath.Join(t.TempDir(), "tmux-37")
+	wrapperBody := "#!/bin/sh\n" +
+		"for arg in \"$@\"; do\n" +
+		"  if [ \"$arg\" = list-keys ]; then\n" +
+		"    " + shellquote.Join(tmuxPath) + " \"$@\" | sed 's/^bind-key -T copy-mode MouseDragEnd1Pane /bind-key  -T copy-mode    MouseDragEnd1Pane /; s/^bind-key -T copy-mode-vi MouseDragEnd1Pane /bind-key  -T copy-mode-vi MouseDragEnd1Pane /'\n" +
+		"    exit $?\n" +
+		"  fi\n" +
+		"done\n" +
+		"exec " + shellquote.Join(tmuxPath) + " \"$@\"\n"
+	require.NoError(os.WriteFile(wrapper, []byte(wrapperBody), 0o755))
+
+	launcher := tmuxLauncher{
+		TmuxCommand:     privateTmuxOwner.Command(t, wrapper),
+		Session:         "clipboard-tmux37",
+		OwnerMarker:     "clipboard-owner",
+		ConfigureServer: true,
+		Pane:            tmuxAgentEnvPolicy.paneEnvironment(os.Environ(), []string{"/bin/sh"}, nil),
+	}
+	_, err = launcher.prepare(ctx)
+	require.NoError(err)
+
+	for _, table := range []string{"copy-mode", "copy-mode-vi"} {
+		out, err := launcher.output(ctx, append(slices.Clone(launcher.TmuxCommand), "list-keys", "-T", table, "MouseDragEnd1Pane"))
+		require.NoError(err)
+		require.Contains(string(out), "load-buffer -w", "clipboard fix must install for %s with tmux 3.7+ spacing", table)
 	}
 }

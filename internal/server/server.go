@@ -1192,6 +1192,9 @@ func newServer(
 		},
 	)
 	if s.workspaces != nil {
+		if err := s.workspaces.ApplyTmuxSessionLifecycle(context.Background()); err != nil {
+			slog.Warn("apply startup tmux session lifecycle setting", "err", err)
+		}
 		if err := s.workspaces.ApplyTmuxGraphics(context.Background()); err != nil {
 			slog.Warn("apply startup tmux graphics setting", "err", err)
 		}

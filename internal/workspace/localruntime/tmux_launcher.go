@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -207,7 +208,13 @@ func (l tmuxLauncher) prepare(ctx context.Context) (tmuxLaunchResult, error) {
 		return tmuxLaunchResult{}, err
 	}
 	if exists {
-		return l.prepareExisting(ctx)
+		res, alive, err := l.prepareExisting(ctx)
+		if err != nil {
+			return tmuxLaunchResult{}, err
+		}
+		if alive {
+			return res, nil
+		}
 	}
 
 	paneCommand, cleanupEnvFile, err := l.newSessionPaneCommand()
@@ -220,11 +227,26 @@ func (l tmuxLauncher) prepare(ctx context.Context) (tmuxLaunchResult, error) {
 			cleanupEnvFile()
 		}
 	}()
-	if err := l.run(ctx, l.newSessionCommand(paneCommand)); err != nil {
+	out, err := l.output(ctx, l.newSessionCommand(paneCommand))
+	if err != nil {
 		if retryErr := l.validateExistingAfterCreateRace(ctx); retryErr == nil {
-			return l.prepareExisting(ctx)
+			res, alive, existingErr := l.prepareExisting(ctx)
+			if existingErr != nil {
+				return tmuxLaunchResult{}, existingErr
+			}
+			if alive {
+				return res, nil
+			}
 		}
 		return tmuxLaunchResult{}, fmt.Errorf("tmux new-session: %w", err)
+	}
+	windowRemainOffArgs, deadPaneKillArgs := TmuxPostCreatePaneCleanupArgs(l.Session, out)
+	if len(windowRemainOffArgs) > 0 {
+		if err := l.run(ctx, append(slices.Clone(l.TmuxCommand), windowRemainOffArgs...)); err != nil && !IsTmuxTargetGone(err) {
+			return tmuxLaunchResult{}, l.cleanupNewSessionAfterError(
+				ctx, "configure tmux initial window lifecycle", err,
+			)
+		}
 	}
 	if l.ConfigureServer {
 		if err := l.run(ctx, l.globalPassthroughCommand()); err != nil {
@@ -260,6 +282,13 @@ func (l tmuxLauncher) prepare(ctx context.Context) (tmuxLaunchResult, error) {
 			)
 		}
 	}
+	if len(deadPaneKillArgs) > 0 {
+		if err := l.run(ctx, append(slices.Clone(l.TmuxCommand), deadPaneKillArgs...)); err != nil && !IsTmuxTargetGone(err) {
+			return tmuxLaunchResult{}, l.cleanupNewSessionAfterError(
+				ctx, "clean up dead tmux initial panes", err,
+			)
+		}
+	}
 	created = true
 	return tmuxLaunchResult{
 		AttachCommand: l.attachSessionCommand(),
@@ -267,33 +296,49 @@ func (l tmuxLauncher) prepare(ctx context.Context) (tmuxLaunchResult, error) {
 	}, nil
 }
 
-func (l tmuxLauncher) prepareExisting(ctx context.Context) (tmuxLaunchResult, error) {
+func (l tmuxLauncher) prepareExisting(ctx context.Context) (tmuxLaunchResult, bool, error) {
 	if err := l.validateOwner(ctx); err != nil {
-		return tmuxLaunchResult{}, err
+		return tmuxLaunchResult{}, false, err
 	}
 	if err := l.replaceLaunchMarker(ctx); err != nil {
-		return tmuxLaunchResult{}, err
+		return tmuxLaunchResult{}, false, err
+	}
+	deadPaneKillArgs, err := l.applySessionLifecycle(ctx)
+	if err != nil {
+		return tmuxLaunchResult{}, false, err
 	}
 	if l.ConfigureServer {
 		if err := l.run(ctx, l.globalPassthroughCommand()); err != nil {
-			return tmuxLaunchResult{}, fmt.Errorf("configure global tmux passthrough: %w", err)
+			return tmuxLaunchResult{}, false, fmt.Errorf("configure global tmux passthrough: %w", err)
 		}
 		if err := l.run(ctx, l.sixelCommand()); err != nil {
-			return tmuxLaunchResult{}, fmt.Errorf("configure tmux SIXEL: %w", err)
+			return tmuxLaunchResult{}, false, fmt.Errorf("configure tmux SIXEL: %w", err)
 		}
 		if err := l.run(ctx, l.tmuxMouseCommand()); err != nil {
-			return tmuxLaunchResult{}, fmt.Errorf("configure tmux mouse: %w", err)
+			return tmuxLaunchResult{}, false, fmt.Errorf("configure tmux mouse: %w", err)
 		}
 	}
 	if err := l.run(ctx, l.clipboardCommand()); err != nil {
-		return tmuxLaunchResult{}, fmt.Errorf("configure tmux clipboard: %w", err)
+		return tmuxLaunchResult{}, false, fmt.Errorf("configure tmux clipboard: %w", err)
 	}
 	if l.Graphics && !l.ConfigureServer {
 		if err := l.run(ctx, l.passthroughCommand()); err != nil {
-			return tmuxLaunchResult{}, fmt.Errorf("configure tmux passthrough: %w", err)
+			return tmuxLaunchResult{}, false, fmt.Errorf("configure tmux passthrough: %w", err)
 		}
 	}
-	return tmuxLaunchResult{AttachCommand: l.attachSessionCommand()}, nil
+	if len(deadPaneKillArgs) > 0 {
+		if err := l.run(ctx, append(slices.Clone(l.TmuxCommand), deadPaneKillArgs...)); err != nil && !IsTmuxTargetGone(err) {
+			return tmuxLaunchResult{}, false, fmt.Errorf("clean up dead tmux session panes: %w", err)
+		}
+		stillExists, err := l.sessionExists(ctx)
+		if err != nil {
+			return tmuxLaunchResult{}, false, err
+		}
+		if !stillExists {
+			return tmuxLaunchResult{}, false, nil
+		}
+	}
+	return tmuxLaunchResult{AttachCommand: l.attachSessionCommand()}, true, nil
 }
 
 func (l tmuxLauncher) cleanupNewSessionAfterError(
@@ -326,7 +371,7 @@ func (l tmuxLauncher) replaceLaunchMarker(ctx context.Context) error {
 	}
 	command := append(
 		slices.Clone(l.TmuxCommand),
-		"set-option", "-q", "-t", l.Session, "@forge_launch", l.LaunchID,
+		"set-option", "-q", "-t", TmuxSessionTarget(l.Session), "@forge_launch", l.LaunchID,
 	)
 	if err := l.run(ctx, command); err != nil {
 		return fmt.Errorf("replace tmux launch marker: %w", err)
@@ -569,44 +614,219 @@ func writeTmuxPaneEnvironment(dir string, env []string, keys []string) (string, 
 }
 
 func (l tmuxLauncher) hasSessionCommand() []string {
-	return append(slices.Clone(l.TmuxCommand), "has-session", "-t", l.Session)
+	return append(slices.Clone(l.TmuxCommand), "has-session", "-t", "="+l.Session)
 }
 
 func (l tmuxLauncher) showOwnerCommand() []string {
 	return append(
 		slices.Clone(l.TmuxCommand),
-		"show-options", "-qv", "-t", l.Session, "@forge_owner",
+		"show-options", "-qv", "-t", TmuxSessionTarget(l.Session), "@forge_owner",
 	)
 }
 
 func (l tmuxLauncher) newSessionCommand(paneCommand string) []string {
+	target := TmuxSessionTarget(l.Session)
 	command := append(slices.Clone(l.TmuxCommand), "new-session")
 	command = append(command, "-E", "-d", "-s", l.Session)
 	if l.CWD != "" {
 		command = append(command, "-c", l.CWD)
 	}
-	command = append(command, paneCommand)
+	command = append(command, paneCommand, ";")
+	command = append(command, TmuxNewSessionLifecycleOptionArgs(l.Session, l.ConfigureServer)...)
 	if l.OwnerMarker != "" {
 		command = append(
 			command,
-			";", "set-option", "-q", "-t", l.Session,
+			";", "set-option", "-q", "-t", target,
 			"@forge_owner", l.OwnerMarker,
 		)
 	}
 	if l.LaunchID != "" {
 		command = append(
 			command,
-			";", "set-option", "-q", "-t", l.Session,
+			";", "set-option", "-q", "-t", target,
 			"@forge_launch", l.LaunchID,
 		)
 	}
 	return command
 }
 
+// TmuxSessionTarget returns an exact session-only tmux target ("=<session>:").
+// The "=" prevents prefix matching and the trailing ":" keeps option commands
+// from matching a window with the same name in another session.
+func TmuxSessionTarget(session string) string {
+	return "=" + session + ":"
+}
+
+const tmuxPostCreatePaneListFormat = "#{window_id}:#{window_linked}:#{remain-on-exit}:#{pane_id}:#{pane_dead}"
+
+// TmuxPostCreatePaneCleanupArgs parses the list-panes output emitted for
+// session and returns follow-up tmux command chains for:
+//  1. unlinked windows/panes whose effective remain-on-exit is still not off
+//     (covering inactive windows after a user hook, local window overrides on
+//     dedicated servers, and pane-level remain-on-exit overrides), and
+//  2. unlinked panes that already died before remain-on-exit was turned off.
+//
+// Every follow-up command re-checks both session_name and window_linked == 0
+// at mutation time so Forge never mutates or kills a window linked or moved
+// into an unowned session.
+func TmuxPostCreatePaneCleanupArgs(session string, listPanesOutput []byte) (windowRemainOffArgs, deadPaneKillArgs []string) {
+	seenWindows := make(map[string]struct{})
+	ownedUnlinkedGuard := "#{&&:#{==:#{session_name}," + session + "},#{==:#{window_linked},0}}"
+	ownedDeadGuard := "#{&&:" + ownedUnlinkedGuard + ",#{pane_dead}}"
+	for line := range strings.SplitSeq(string(listPanesOutput), "\n") {
+		line = strings.TrimSpace(strings.TrimSuffix(line, "\r"))
+		if line == "" {
+			continue
+		}
+		parts := strings.Split(line, ":")
+		if len(parts) != 5 {
+			continue
+		}
+		windowID, linked, remainOnExit, paneID, paneDead := parts[0], parts[1], parts[2], parts[3], parts[4]
+		if !strings.HasPrefix(windowID, "@") || !strings.HasPrefix(paneID, "%") || linked != "0" {
+			continue
+		}
+		if _, ok := seenWindows[windowID]; !ok {
+			seenWindows[windowID] = struct{}{}
+			if len(windowRemainOffArgs) > 0 {
+				windowRemainOffArgs = append(windowRemainOffArgs, ";")
+			}
+			windowRemainOffArgs = append(
+				windowRemainOffArgs,
+				"if-shell", "-t", windowID, "-F", ownedUnlinkedGuard,
+				"set-option -q -w -t "+windowID+" remain-on-exit off",
+			)
+		}
+		needsRemainOff := remainOnExit != "off"
+		if needsRemainOff {
+			if len(windowRemainOffArgs) > 0 {
+				windowRemainOffArgs = append(windowRemainOffArgs, ";")
+			}
+			windowRemainOffArgs = append(
+				windowRemainOffArgs,
+				"if-shell", "-t", paneID, "-F", ownedUnlinkedGuard,
+				"set-option -q -p -u -t "+paneID+" remain-on-exit",
+			)
+		}
+		if paneDead == "1" || needsRemainOff {
+			if len(deadPaneKillArgs) > 0 {
+				deadPaneKillArgs = append(deadPaneKillArgs, ";")
+			}
+			deadPaneKillArgs = append(
+				deadPaneKillArgs,
+				"if-shell", "-t", paneID, "-F", ownedDeadGuard,
+				"kill-pane -t "+paneID,
+			)
+		}
+	}
+	return windowRemainOffArgs, deadPaneKillArgs
+}
+
+// TmuxNewSessionLifecycleOptionArgs returns the options Forge applies
+// atomically during new-session so user ~/.tmux.conf defaults cannot kill a
+// new detached session, redirect clients on destroy, or leave dead panes. On
+// Forge's dedicated server (configureServer=true) it sets the global window
+// option remain-on-exit off so initial and future windows close on exit without
+// installing any hooks. On shared user servers it only sets remain-on-exit on
+// the active window when window_linked == 0 so a user after-new-session hook
+// selecting a linked dashboard window is never mutated. In both modes it ends
+// with list-panes filtered by session_name so the caller can repair any
+// inactive unlinked windows or panes that exited during a blocking
+// after-new-session hook.
+func TmuxNewSessionLifecycleOptionArgs(session string, configureServer bool) []string {
+	target := TmuxSessionTarget(session)
+	args := []string{
+		"set-option", "-q", "-t", target, "destroy-unattached", "off", ";",
+		"set-option", "-q", "-t", target, "detach-on-destroy", "on", ";",
+	}
+	if configureServer {
+		args = append(args, "set-option", "-q", "-g", "-w", "remain-on-exit", "off")
+	} else {
+		args = append(
+			args,
+			"if-shell", "-t", target, "-F", "#{==:#{window_linked},0}",
+			"set-option -q -w -t "+target+" remain-on-exit off",
+		)
+	}
+	return append(
+		args,
+		";", "list-panes", "-a",
+		"-f", "#{==:#{session_name},"+session+"}",
+		"-F", tmuxPostCreatePaneListFormat,
+	)
+}
+
+// TmuxSessionLifecycleOptionArgs returns the session-level lifecycle options
+// Forge applies to an existing owned session. Window-scoped remain-on-exit is
+// applied separately only to unlinked windows so Forge never mutates a window
+// linked into an unowned session.
+func TmuxSessionLifecycleOptionArgs(session string, configureServer bool) []string {
+	target := TmuxSessionTarget(session)
+	args := []string{
+		"set-option", "-q", "-t", target, "destroy-unattached", "off", ";",
+		"set-option", "-q", "-t", target, "detach-on-destroy", "on",
+	}
+	if configureServer {
+		args = append(args, ";", "set-option", "-q", "-g", "-w", "remain-on-exit", "off")
+	}
+	return args
+}
+
+// TmuxSessionPaneListArgs returns the list-panes command arguments used to
+// inspect unlinked windows and already-dead panes inside an exact session.
+func TmuxSessionPaneListArgs(session string) []string {
+	return []string{
+		"list-panes", "-a",
+		"-f", "#{==:#{session_name}," + session + "}",
+		"-F", tmuxPostCreatePaneListFormat,
+	}
+}
+
+// IsTmuxTargetGone reports whether a tmux follow-up command failed only because
+// the target pane, window, session, or server had already exited.
+func IsTmuxTargetGone(err error) bool {
+	if err == nil {
+		return true
+	}
+	var stderr []byte
+	if tmuxErr, ok := errors.AsType[tmuxCommandError](err); ok {
+		stderr = tmuxErr.stderr
+	} else {
+		stderr = []byte(err.Error())
+	}
+	if isTmuxSessionAbsent(stderr, err) {
+		return true
+	}
+	exitErr, ok := errors.AsType[*exec.ExitError](err)
+	if !ok || exitErr.ExitCode() != 1 {
+		return false
+	}
+	msg := string(stderr)
+	return strings.Contains(msg, "can't find pane") ||
+		strings.Contains(msg, "can't find window")
+}
+
+func (l tmuxLauncher) applySessionLifecycle(ctx context.Context) ([]string, error) {
+	if err := l.run(ctx, append(slices.Clone(l.TmuxCommand), TmuxSessionLifecycleOptionArgs(l.Session, l.ConfigureServer)...)); err != nil {
+		return nil, fmt.Errorf("configure tmux session lifecycle: %w", err)
+	}
+	out, err := l.output(ctx, append(slices.Clone(l.TmuxCommand), TmuxSessionPaneListArgs(l.Session)...))
+	if err != nil {
+		return nil, fmt.Errorf("list tmux session panes: %w", err)
+	}
+	windowArgs, deadPaneKillArgs := TmuxPostCreatePaneCleanupArgs(l.Session, out)
+	if len(windowArgs) > 0 {
+		if err := l.run(ctx, append(slices.Clone(l.TmuxCommand), windowArgs...)); err != nil && !IsTmuxTargetGone(err) {
+			return nil, fmt.Errorf("configure tmux window lifecycle: %w", err)
+		}
+	}
+	return deadPaneKillArgs, nil
+}
+
 func (l tmuxLauncher) hideStatusCommand() []string {
 	return append(
 		slices.Clone(l.TmuxCommand),
-		"set-option", "-q", "-t", l.Session, "status", "off",
+		"set-option", "-q", "-t", TmuxSessionTarget(l.Session), "status", "off",
 	)
 }
 
@@ -617,7 +837,7 @@ func (l tmuxLauncher) passthroughCommand() []string {
 	}
 	return append(
 		slices.Clone(l.TmuxCommand),
-		"set-option", "-q", "-p", "-t", l.Session,
+		"set-option", "-q", "-p", "-t", TmuxSessionTarget(l.Session),
 		"allow-passthrough", value,
 	)
 }
@@ -669,7 +889,10 @@ func TmuxClipboardArgs(command []string, configureServer bool) []string {
 			client + ` delete-buffer -b "forge-clipboard-$$"`
 		native := "send-keys -X copy-pipe-and-cancel"
 		binding := "bind-key -T " + table + " MouseDragEnd1Pane "
-		stock := `[ "$(` + client + ` list-keys -T ` + table + ` MouseDragEnd1Pane)" = ` + shellquote.Join(binding+native) + ` ]`
+		// tmux 3.7+ aligns list-keys columns with repeated spaces, so normalize
+		// runs of spaces/tabs using POSIX sh builtins (no external tools, which
+		// keeps working when PATH is empty).
+		stock := `IFS=' 	'; set -f; set -- $(` + client + ` list-keys -T ` + table + ` MouseDragEnd1Pane); [ "$*" = ` + shellquote.Join(binding+native) + ` ]`
 		reliable := "send-keys -X copy-pipe-and-cancel " + strconv.Quote(pipe)
 		guarded := binding + "if-shell -F " + strconv.Quote("#{&&:#{@forge_owner},#{!=:#{set-clipboard},off}}") + " " + strconv.Quote(reliable) + " " + strconv.Quote(native)
 		args = append(args, "if-shell", stock, guarded, ";")
@@ -690,7 +913,7 @@ func (l tmuxLauncher) tmuxMouseCommand() []string {
 
 func (l tmuxLauncher) killSessionCommand() []string {
 	return append(
-		slices.Clone(l.TmuxCommand), "kill-session", "-t", l.Session,
+		slices.Clone(l.TmuxCommand), "kill-session", "-t", "="+l.Session,
 	)
 }
 
@@ -706,7 +929,7 @@ func tmuxAttachSessionCommand(command []string, session string) []string {
 	// client's variables into the session environment.
 	return append(
 		slices.Clone(command),
-		"-u", "attach-session", "-E", "-t", session,
+		"-u", "attach-session", "-E", "-t", "="+session,
 	)
 }
 

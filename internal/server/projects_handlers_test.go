@@ -228,7 +228,7 @@ func TestProjectWorktreeRuntimeStopFallsBackToStoredTmuxSession(t *testing.T) {
 	assert.Empty(stored)
 	recorded, err := os.ReadFile(record)
 	require.NoError(err)
-	assert.Contains(string(recorded), "kill-session -t "+sessionName)
+	assert.Contains(string(recorded), "kill-session -t ="+sessionName)
 }
 
 func TestProjectWorktreeRuntimeExitForgetsStoredTmuxSession(t *testing.T) {

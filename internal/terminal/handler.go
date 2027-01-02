@@ -353,7 +353,7 @@ func tmuxAttachCommand(prefix []string, session string) []string {
 	// -E disables update-environment: a pane can widen that server
 	// option, and without -E the next attach would copy the attach
 	// client's variables into the session environment.
-	return append(argv, "-u", "attach-session", "-E", "-t", session)
+	return append(argv, "-u", "attach-session", "-E", "-t", "="+session)
 }
 
 func bridgePtyOwnerAttachment(

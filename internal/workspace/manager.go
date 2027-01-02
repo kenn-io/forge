@@ -5091,6 +5091,25 @@ func (m *Manager) EnsureTmux(
 		return fmt.Errorf("tmux has-session: %w", err)
 	}
 	if exists {
+		owned, err := m.tmuxSessionOwnedForMutation(ctx, session)
+		if err != nil {
+			return err
+		}
+		if owned {
+			killedDead, err := m.applyTmuxSessionLifecycleOptions(ctx, session)
+			if err != nil {
+				return err
+			}
+			if killedDead {
+				stillExists, err := m.tmuxSessionExists(ctx, session)
+				if err != nil {
+					return fmt.Errorf("tmux has-session: %w", err)
+				}
+				if !stillExists {
+					return m.newTmuxSession(ctx, session, cwd)
+				}
+			}
+		}
 		return m.configureTmuxSession(ctx, session)
 	}
 	return m.newTmuxSession(ctx, session, cwd)
@@ -5583,17 +5602,33 @@ func (m *Manager) newTmuxSession(
 			cleanupHandoff()
 		}
 	}()
-	cmd := m.tmuxExec(
-		ctx,
+	dedicatedServer := config.IsDefaultTmuxCommand(m.tmuxCmd)
+	args := append([]string{
 		"new-session", "-d",
 		"-s", session,
 		"-c", cwd,
 		paneCommand,
-	)
-	if err := runBuiltCmd(ctx, cmd); err != nil {
+		";",
+	}, localruntime.TmuxNewSessionLifecycleOptionArgs(session, dedicatedServer)...)
+	out, err := m.tmuxOutput(ctx, "tmux new-session", args...)
+	if err != nil {
 		return err
 	}
 	created = true
+	windowRemainOffArgs, deadPaneKillArgs := localruntime.TmuxPostCreatePaneCleanupArgs(session, out)
+	if len(windowRemainOffArgs) > 0 {
+		if err := runBuiltCmd(ctx, m.tmuxExec(ctx, windowRemainOffArgs...)); err != nil &&
+			!localruntime.IsTmuxTargetGone(err) {
+			if killErr := m.killTmuxSession(ctx, session); killErr != nil &&
+				!isTmuxKillSessionGone(killErr) {
+				return fmt.Errorf(
+					"configure tmux initial window lifecycle: %w; cleanup new tmux session: %w",
+					err, killErr,
+				)
+			}
+			return fmt.Errorf("configure tmux initial window lifecycle: %w", err)
+		}
+	}
 	if err := m.setTmuxOwnerMarker(ctx, session); err != nil {
 		if killErr := m.killTmuxSession(ctx, session); killErr != nil &&
 			!isTmuxKillSessionGone(killErr) {
@@ -5626,6 +5661,19 @@ func (m *Manager) newTmuxSession(
 			return fmt.Errorf("hide tmux status: %w", err)
 		}
 	}
+	if len(deadPaneKillArgs) > 0 {
+		if err := runBuiltCmd(ctx, m.tmuxExec(ctx, deadPaneKillArgs...)); err != nil &&
+			!localruntime.IsTmuxTargetGone(err) {
+			if killErr := m.killTmuxSession(ctx, session); killErr != nil &&
+				!isTmuxKillSessionGone(killErr) {
+				return fmt.Errorf(
+					"clean up dead tmux initial panes: %w; cleanup new tmux session: %w",
+					err, killErr,
+				)
+			}
+			return fmt.Errorf("clean up dead tmux initial panes: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -5649,7 +5697,7 @@ func (m *Manager) configureTmuxSession(
 	if !graphics && !dedicatedServer {
 		return nil
 	}
-	return m.setTmuxPassthrough(ctx, session, graphics)
+	return m.setTmuxPassthrough(ctx, localruntime.TmuxSessionTarget(session), graphics)
 }
 
 func (m *Manager) applyTmuxServerGraphics(ctx context.Context, enabled bool) error {
@@ -5725,7 +5773,7 @@ func (m *Manager) listTmuxPanes(
 ) ([]string, error) {
 	cmd := m.tmuxExec(
 		ctx,
-		"list-panes", "-s", "-t", session, "-F", tmuxPaneListFormat,
+		"list-panes", "-s", "-t", localruntime.TmuxSessionTarget(session), "-F", tmuxPaneListFormat,
 	)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -5804,6 +5852,104 @@ func (m *Manager) ApplyTmuxGraphics(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
+// ApplyTmuxSessionLifecycle enforces Forge's required per-session lifecycle
+// options on retained Forge sessions so user ~/.tmux.conf defaults cannot
+// redirect detached clients or leave exited panes open after a restart.
+func (m *Manager) ApplyTmuxSessionLifecycle(ctx context.Context) error {
+	dedicatedServer := config.IsDefaultTmuxCommand(m.tmuxCmd)
+	infos, err := m.listTmuxSessionInfos(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, info := range infos {
+		if !dedicatedServer && info.owner != m.tmuxOwnerMarker() {
+			continue
+		}
+		if _, err := m.applyTmuxSessionLifecycleOptions(ctx, info.name); err != nil {
+			errs = append(errs, fmt.Errorf("session %q: %w", info.name, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (m *Manager) tmuxSessionOwnedForMutation(
+	ctx context.Context, session string,
+) (bool, error) {
+	if config.IsDefaultTmuxCommand(m.tmuxCmd) {
+		return true, nil
+	}
+	cmd := m.tmuxExec(
+		ctx,
+		"show-options", "-qv", "-t", localruntime.TmuxSessionTarget(session), "@forge_owner",
+	)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := procutil.Run(ctx, cmd, "tmux subprocess capacity"); err != nil {
+		if isTmuxSessionAbsent(stderr.Bytes(), err) {
+			return false, nil
+		}
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = strings.TrimSpace(stdout.String())
+		}
+		return false, fmt.Errorf("tmux show owner: %w: %s", err, msg)
+	}
+	return strings.TrimSpace(stdout.String()) == m.tmuxOwnerMarker(), nil
+}
+
+func (m *Manager) tmuxOutput(
+	ctx context.Context, op string, args ...string,
+) ([]byte, error) {
+	cmd := m.tmuxExec(ctx, args...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := procutil.Run(ctx, cmd, "tmux subprocess capacity"); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = strings.TrimSpace(stdout.String())
+		}
+		return nil, fmt.Errorf("%s: %w: %s", op, err, msg)
+	}
+	return stdout.Bytes(), nil
+}
+
+func (m *Manager) applyTmuxSessionLifecycleOptions(
+	ctx context.Context, session string,
+) (bool, error) {
+	dedicatedServer := config.IsDefaultTmuxCommand(m.tmuxCmd)
+	if err := runBuiltCmd(
+		ctx,
+		m.tmuxExec(ctx, localruntime.TmuxSessionLifecycleOptionArgs(session, dedicatedServer)...),
+	); err != nil {
+		return false, fmt.Errorf("configure tmux session lifecycle: %w", err)
+	}
+	listOut, err := m.tmuxOutput(
+		ctx, "list tmux session panes",
+		localruntime.TmuxSessionPaneListArgs(session)...,
+	)
+	if err != nil {
+		return false, err
+	}
+	windowArgs, deadPaneKillArgs := localruntime.TmuxPostCreatePaneCleanupArgs(session, listOut)
+	if len(windowArgs) > 0 {
+		if err := runBuiltCmd(ctx, m.tmuxExec(ctx, windowArgs...)); err != nil &&
+			!localruntime.IsTmuxTargetGone(err) {
+			return false, fmt.Errorf("configure tmux window lifecycle: %w", err)
+		}
+	}
+	if len(deadPaneKillArgs) > 0 {
+		if err := runBuiltCmd(ctx, m.tmuxExec(ctx, deadPaneKillArgs...)); err != nil &&
+			!localruntime.IsTmuxTargetGone(err) {
+			return false, fmt.Errorf("clean up dead tmux session panes: %w", err)
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
 // ApplyTmuxClipboard repairs drag copies for retained Forge sessions. Only the
 // dedicated server enables application OSC 52 forwarding.
 func (m *Manager) ApplyTmuxClipboard(ctx context.Context) error {
@@ -5858,7 +6004,7 @@ func (m *Manager) setTmuxOwnerMarker(
 		ctx,
 		m.tmuxExec(
 			ctx,
-			"set-option", "-t", session,
+			"set-option", "-t", localruntime.TmuxSessionTarget(session),
 			"@forge_owner", m.tmuxOwnerMarker(),
 		),
 	)
@@ -5875,7 +6021,7 @@ func (m *Manager) setTmuxStatus(
 	}
 	return runBuiltCmd(
 		ctx,
-		m.tmuxExec(ctx, "set-option", "-q", "-t", session, "status", value),
+		m.tmuxExec(ctx, "set-option", "-q", "-t", localruntime.TmuxSessionTarget(session), "status", value),
 	)
 }
 
@@ -5935,6 +6081,7 @@ func isTmuxSessionAbsent(stderr []byte, err error) bool {
 	}
 	msg := string(stderr)
 	return strings.Contains(msg, "can't find session") ||
+		strings.Contains(msg, "no such session") ||
 		strings.Contains(msg, "no current target") ||
 		strings.Contains(msg, "no server running") ||
 		strings.Contains(msg, "server exited unexpectedly") ||
@@ -5956,7 +6103,7 @@ func (m *Manager) killTmuxSession(
 	ctx context.Context, session string,
 ) error {
 	return runBuiltCmd(
-		ctx, m.tmuxExec(ctx, "kill-session", "-t", session),
+		ctx, m.tmuxExec(ctx, "kill-session", "-t", "="+session),
 	)
 }
 

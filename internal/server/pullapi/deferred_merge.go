@@ -825,18 +825,9 @@ func (s *Handler) nativeStackMembersCI(ctx context.Context, repo db.Repo, below 
 		if mr.State == db.MergeRequestStateMerged {
 			continue
 		}
-		warnings, err := s.syncer.RefreshMRCIStatusOnProvider(
+		warnings, refreshErr := s.syncer.RefreshMRCIStatusOnProvider(
 			ctx, mergeRequestRepoRef(repo), repo.ID, number, mr.PlatformHeadSHA,
 		)
-		if err != nil {
-			return "", false, deferredMergeReadError{deferredMergeProblem(repo, fmt.Errorf("refreshing CI on #%d: %w", number, err))}
-		}
-		if len(warnings) > 0 {
-			return "", false, deferredMergeReadError{fmt.Errorf(
-				"could not refresh CI checks on #%d; merge was not performed: %s",
-				number, strings.Join(warnings, "; "),
-			)}
-		}
 		if mr, err = s.visibleMergeRequest(ctx, repo.ID, number); err != nil {
 			return "", false, err
 		}
@@ -845,6 +836,15 @@ func (s *Handler) nativeStackMembersCI(ctx context.Context, repo db.Repo, below 
 		}
 		if reason := nativeStackMemberBlocked(mr); reason != "" {
 			return "", false, errors.New(reason + ", and the stack merge would land it; merge was not performed")
+		}
+		if refreshErr != nil {
+			return "", false, deferredMergeReadError{deferredMergeProblem(repo, fmt.Errorf("refreshing CI on #%d: %w", number, refreshErr))}
+		}
+		if len(warnings) > 0 {
+			return "", false, deferredMergeReadError{fmt.Errorf(
+				"could not refresh CI checks on #%d; merge was not performed: %s",
+				number, strings.Join(warnings, "; "),
+			)}
 		}
 		ci, memberMissingOnly, err := deferredMergeCheckStateDetail(mr.CIStatus, wait.keys, mr.CIChecksJSON)
 		if err != nil {

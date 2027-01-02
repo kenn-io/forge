@@ -356,11 +356,13 @@ func TestDeferredMergeRetriesProviderReads(t *testing.T) {
 	for _, tc := range []struct {
 		name                            string
 		target, below, final, pendingAt int32
+		closedBelow                     bool
 		wantReads                       int32
 		wantStatus                      string
 	}{
 		{name: "target", target: 1, wantReads: 2, wantStatus: "merged"},
 		{name: "stack member", below: 1, wantReads: 2, wantStatus: "merged"},
+		{name: "closed stack member with CI warning", below: 1, closedBelow: true, wantReads: 1, wantStatus: "failed"},
 		{name: "final target read", final: 1, wantReads: 2, wantStatus: "merged"},
 		{name: "pending poll resets failures", target: 6, pendingAt: 4, wantReads: 7, wantStatus: "merged"},
 		{name: "five consecutive failures across reads", target: 2, final: 5, wantReads: 5, wantStatus: "failed"},
@@ -381,6 +383,10 @@ func TestDeferredMergeRetriesProviderReads(t *testing.T) {
 				row.BelowJSON = `[{"number":6}]`
 			}
 			require.NoError(t, f.database.SaveDeferredMerge(t.Context(), row))
+			if tc.closedBelow {
+				f.now = f.now.Add(time.Minute)
+				f.seedPR(t, 6, db.MergeRequestStateClosed)
+			}
 			handler, events := f.newHandlerWithRegistry(t, func() time.Time { return f.now }, time.Millisecond, time.Hour, registry)
 			handler.RestoreDeferredMerges(t.Context())
 			completed := waitForDeferredMergeEvent(t, events)

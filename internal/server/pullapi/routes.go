@@ -3013,6 +3013,7 @@ func (s *Handler) getFilePreview(ctx context.Context, input *getFilePreviewInput
 	gitLFS := gitclone.IsGitLFSPointer(content.Data)
 	return &getFilePreviewOutput{Body: filePreviewResponse{
 		Path:      content.Path,
+		Ref:       previewRef,
 		MediaType: previewMediaType(content.Path, content.Data),
 		Encoding:  "base64",
 		Content:   base64.StdEncoding.EncodeToString(content.Data),

@@ -73445,6 +73445,7 @@ type FilePreviewResponse struct {
 	GitLfs    *bool   `json:"git_lfs,omitempty"`
 	MediaType string  `json:"media_type"`
 	Path      string  `json:"path"`
+	Ref       *string `json:"ref,omitempty"`
 	Size      int64   `json:"size"`
 }
 

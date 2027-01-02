@@ -239,7 +239,16 @@
   }
 
   function loadDiffContext(callbacks: {
-    readonly onSuccess: (context: { readonly oldText: string; readonly newText: string }) => void;
+    readonly onSuccess: (context: {
+      readonly oldText: string;
+      readonly newText: string;
+      readonly oldGitLFS?: boolean | undefined;
+      readonly newGitLFS?: boolean | undefined;
+      readonly oldRef?: string | undefined;
+      readonly newRef?: string | undefined;
+      readonly oldPath?: string | undefined;
+      readonly newPath?: string | undefined;
+    }) => void;
     readonly onFailure: (message: string) => void;
     readonly onSettled: () => void;
   }): void {
@@ -248,6 +257,12 @@
         callbacks.onSuccess({
           oldText: previews.old === null ? "" : decodePreviewText(previews.old.content),
           newText: previews.new === null ? "" : decodePreviewText(previews.new.content),
+          oldGitLFS: Boolean(previews.old?.git_lfs),
+          newGitLFS: Boolean(previews.new?.git_lfs),
+          oldRef: previews.old?.ref,
+          newRef: previews.new?.ref,
+          oldPath: previews.old?.path,
+          newPath: previews.new?.path,
         }),
       onFailure: callbacks.onFailure,
       onSettled: callbacks.onSettled,

@@ -1715,8 +1715,10 @@ func TestListRepoBrowserRefsReservesTagSlotsWhenBranchesExceedLimit(t *testing.T
 	}
 	assert.Equal(refLimit-2, branchCount)
 	assert.Equal(2, tagCount)
+	assert.Contains(refs, RepoBrowserRef{Type: RepoBrowserRefBranch, Name: "main", SHA: mainSHA})
 
-	// When both branches and tags exceed half the cap, each kind keeps half.
+	// When both branches and tags exceed half the cap, each kind keeps half,
+	// and the resolved default branch remains selectable even when it sorts past the branch quota.
 	var moreTags strings.Builder
 	for i := range refLimit {
 		fmt.Fprintf(&moreTags, "update %sv3.%02d.0\x00%s\x00\x00", repoBrowserTagRefPrefix, i, mainSHA)
@@ -1724,10 +1726,12 @@ func TestListRepoBrowserRefsReservesTagSlotsWhenBranchesExceedLimit(t *testing.T
 	_, err = mgr.gitWithInput(t.Context(), clonePath, []byte(moreTags.String()), "update-ref", "-z", "--stdin")
 	require.NoError(err)
 
-	refs, _, truncated, err = mgr.ListRepoBrowserRefs(t.Context(), repo, "main")
+	refs, defaultRef, truncated, err := mgr.ListRepoBrowserRefs(t.Context(), repo, "main")
 	require.NoError(err)
 	assert.True(truncated)
 	assert.Len(refs, refLimit)
+	assert.Equal(RepoBrowserRef{Type: RepoBrowserRefBranch, Name: "main", SHA: mainSHA}, defaultRef)
+	assert.Contains(refs, defaultRef)
 	branchCount, tagCount = 0, 0
 	for _, ref := range refs {
 		switch ref.Type {
@@ -1741,6 +1745,39 @@ func TestListRepoBrowserRefsReservesTagSlotsWhenBranchesExceedLimit(t *testing.T
 	}
 	assert.Equal(refLimit/2, branchCount)
 	assert.Equal(refLimit/2, tagCount)
+}
+
+func TestHasRepoBrowserOriginRefsIgnoresOriginHeadWithoutExclude(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	mgr, repo, work := setupRepoBrowserTestRepo(t)
+	mainSHA := gitSHA(t, work, "main")
+	clonePath, err := mgr.repoBrowserClonePath(repo)
+	require.NoError(err)
+
+	// Remove all refs under refs/remotes/origin except a symbolic HEAD.
+	out, err := mgr.git(t.Context(), clonePath, "for-each-ref", "--format=%(refname)", "refs/remotes/origin")
+	require.NoError(err)
+	for ref := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+		if ref == "" || ref == "refs/remotes/origin/HEAD" {
+			continue
+		}
+		_, err = mgr.git(t.Context(), clonePath, "update-ref", "-d", ref)
+		require.NoError(err)
+	}
+	_, err = mgr.git(t.Context(), clonePath, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+	require.NoError(err)
+
+	hasOrigin, err := mgr.hasRepoBrowserOriginRefs(t.Context(), clonePath)
+	require.NoError(err)
+	assert.False(hasOrigin)
+
+	_, err = mgr.git(t.Context(), clonePath, "update-ref", "refs/remotes/origin/main", mainSHA)
+	require.NoError(err)
+
+	hasOrigin, err = mgr.hasRepoBrowserOriginRefs(t.Context(), clonePath)
+	require.NoError(err)
+	assert.True(hasOrigin)
 }
 
 func TestRepoBrowserLastChangedIgnoresUnkeptSideBranchEditAcrossMerge(t *testing.T) {

@@ -23,6 +23,7 @@ type FilesResponse struct {
 
 type FilePreviewResponse struct {
 	Path      string `json:"path"`
+	Ref       string `json:"ref,omitempty"`
 	MediaType string `json:"media_type"`
 	Encoding  string `json:"encoding"`
 	Content   string `json:"content"`

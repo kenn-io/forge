@@ -4047,6 +4047,8 @@ components:
           type: string
         path:
           type: string
+        ref:
+          type: string
         size:
           format: int64
           type: integer

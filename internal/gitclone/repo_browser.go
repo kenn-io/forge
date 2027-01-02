@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -184,17 +185,45 @@ func (m *Manager) ListRepoBrowserRefs(
 		return nil, RepoBrowserRef{}, false, fmt.Errorf("list repo browser tags: %w", err)
 	}
 	refs, truncated := mergeRepoBrowserRefs(parseRepoBrowserRefs(branchOut), parseRepoBrowserRefs(tagOut), refLimit)
+	branch, sha, err := m.resolveRepoBrowserDefaultBranch(ctx, repo, defaultBranch)
+	if err != nil {
+		sortRepoBrowserRefs(refs)
+		return refs, RepoBrowserRef{}, truncated, err
+	}
+	defaultRef := RepoBrowserRef{Type: RepoBrowserRefBranch, Name: branch, SHA: sha}
+	if truncated && defaultRef.Name != "" && refLimit > 0 {
+		refs = ensureDefaultBranchRef(refs, defaultRef, refLimit)
+	}
+	sortRepoBrowserRefs(refs)
+	return refs, defaultRef, truncated, nil
+}
+
+func sortRepoBrowserRefs(refs []RepoBrowserRef) {
 	sort.Slice(refs, func(i, j int) bool {
 		if refs[i].Type != refs[j].Type {
 			return refs[i].Type < refs[j].Type
 		}
 		return refs[i].Name < refs[j].Name
 	})
-	branch, sha, err := m.resolveRepoBrowserDefaultBranch(ctx, repo, defaultBranch)
-	if err != nil {
-		return refs, RepoBrowserRef{}, truncated, err
+}
+
+func ensureDefaultBranchRef(refs []RepoBrowserRef, defaultRef RepoBrowserRef, limit int) []RepoBrowserRef {
+	for _, ref := range refs {
+		if ref.Type == RepoBrowserRefBranch && ref.Name == defaultRef.Name {
+			return refs
+		}
 	}
-	return refs, RepoBrowserRef{Type: RepoBrowserRefBranch, Name: branch, SHA: sha}, truncated, nil
+	if len(refs) < limit {
+		return append(refs, defaultRef)
+	}
+	// Replace the last retained branch so the total cap and reserved tag slots stay intact.
+	for i := len(refs) - 1; i >= 0; i-- {
+		if refs[i].Type == RepoBrowserRefBranch {
+			refs[i] = defaultRef
+			return refs
+		}
+	}
+	return refs
 }
 
 func parseRepoBrowserRefs(out []byte) []RepoBrowserRef {
@@ -1507,16 +1536,26 @@ func (m *Manager) hasRefsUnder(
 	prefix string,
 	excludes ...string,
 ) (bool, error) {
-	args := []string{"for-each-ref", "--count=1"}
-	for _, exclude := range excludes {
-		args = append(args, "--exclude="+exclude)
-	}
-	args = append(args, "--format=%(refname)", prefix)
-	out, err := m.git(ctx, dir, args...)
+	// Avoid --exclude (Git 2.42+) by fetching up to len(excludes)+1 refs and
+	// filtering excluded ref names in Go.
+	out, err := m.git(
+		ctx, dir,
+		"for-each-ref",
+		"--count="+strconv.Itoa(len(excludes)+1),
+		"--format=%(refname)",
+		prefix,
+	)
 	if err != nil {
 		return false, fmt.Errorf("check repo browser refs under %s: %w", prefix, err)
 	}
-	return strings.TrimSpace(string(out)) != "", nil
+	for line := range strings.SplitSeq(string(out), "\n") {
+		name := strings.TrimSpace(line)
+		if name == "" || slices.Contains(excludes, name) {
+			continue
+		}
+		return true, nil
+	}
+	return false, nil
 }
 
 func (m *Manager) materializeRepoBrowserOriginRefs(ctx context.Context, dir string) error {

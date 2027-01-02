@@ -2,7 +2,7 @@
   import { ImagePreview, MarkdownDiff, Notice, resolveMarkdownAnchorSplitLines } from "@kenn-io/kit-ui";
   import type { MarkdownAnchorTarget } from "@kenn-io/kit-ui";
   import Info from "@lucide/svelte/icons/info";
-  import type { ComponentProps, Snippet } from "svelte";
+  import type { Snippet } from "svelte";
   import type { AppRuntime } from "../../app/runtime.js";
   import type { DiffFile, FilePreview } from "../../api/types.js";
   import { getStores } from "../../context.js";
@@ -15,7 +15,6 @@
     type MarkdownRichPreviewBlock,
   } from "../../utils/markdown-rich-preview.js";
   import DiffReviewThreadInlineComment from "./DiffReviewThreadInlineComment.svelte";
-  import type PierreFileDiff from "./PierreFileDiff.svelte";
   import {
     reviewThreadVersionPlacement,
     reviewThreadTargetLine,
@@ -47,7 +46,20 @@
     /** The line-by-line diff, shown when a Markdown file cannot be previewed whole.
      * `fileCardsShown` keeps it from repeating the file-level and outdated cards shown here. */
     textDiff: Snippet<[fileCardsShown: boolean]>;
-    loadFileContext: NonNullable<ComponentProps<typeof PierreFileDiff>["loadFileContext"]>;
+    loadFileContext: (callbacks: {
+      readonly onSuccess: (context: {
+        readonly oldText: string;
+        readonly newText: string;
+        readonly oldGitLFS?: boolean | undefined;
+        readonly newGitLFS?: boolean | undefined;
+        readonly oldRef?: string | undefined;
+        readonly newRef?: string | undefined;
+        readonly oldPath?: string | undefined;
+        readonly newPath?: string | undefined;
+      }) => void;
+      readonly onFailure: (message: string) => void;
+      readonly onSettled: () => void;
+    }) => void;
   }
 
   const {
@@ -95,12 +107,15 @@
   let requestVersion = 0;
   // Parsing hunks as Markdown breaks tables and code blocks, so both whole files are loaded.
   let documents = $state.raw<{ before: string; after: string } | null>(null);
+  let markdownGitLFS = $state<{ ref?: string | undefined; path: string; isNewSide: boolean } | null>(null);
   let documentsFailed = $state(false);
   let documentsSource: DiffFile | null = null;
   let documentsVersion = 0;
 
   const isMarkdownFile = $derived(isMarkdownPath(file.path));
-  const showTextDiff = $derived(isMarkdownFile && (documentsFailed || (diffBehindHead && !documents)));
+  const showTextDiff = $derived(
+    isMarkdownFile && (documentsFailed || (diffBehindHead && !documents && !markdownGitLFS)),
+  );
   // Building parses the whole file. Each step depends on the last by value, so a
   // reply or resolve that leaves the anchored lines alone only re-places threads.
   const anchorSplitLines = $derived(documents ? JSON.stringify(resolveAnchorSplitLines(file, reviewThreads)) : null);
@@ -113,7 +128,16 @@
   const text = $derived(preview ? decodeText(preview.content) : "");
   const dataURL = $derived(preview ? `data:${preview.media_type};base64,${preview.content}` : "");
   const isGitLFS = $derived(Boolean(preview?.git_lfs));
-  const lfsForgeHref = $derived(buildLFSForgeHref(itemURL, provider, platformHost, diffHeadSHA, file.path));
+  const lfsForgeHref = $derived(
+    resolveLFSForgeHref(
+      preview?.ref,
+      preview?.path || (file.status === "deleted" && file.old_path ? file.old_path : file.path),
+      file.status !== "deleted",
+    ),
+  );
+  const markdownLFSForgeHref = $derived(
+    markdownGitLFS ? resolveLFSForgeHref(markdownGitLFS.ref, markdownGitLFS.path, markdownGitLFS.isNewSide) : null,
+  );
   const kind = $derived(previewKind(file.path, preview?.media_type ?? ""));
   const displayText = $derived(formatText(file.path, text));
   const fallbackReviewThreads = $derived<ReviewThreadPlacement[]>(
@@ -161,24 +185,39 @@
     documentsSource = sourceFile;
     const version = ++documentsVersion;
     documentsFailed = false;
+    markdownGitLFS = null;
     loadFileContext({
-      onSuccess: ({ oldText, newText }) => {
+      onSuccess: ({ oldText, newText, oldGitLFS, newGitLFS, oldRef, newRef, oldPath, newPath }) => {
         if (version !== documentsVersion) return;
         // The head moved during the read. Drop it and read again once the diff is current.
         if (diffBehindHead) {
           documentsSource = null;
           return;
         }
+        if (newGitLFS || oldGitLFS) {
+          documents = null;
+          markdownGitLFS = newGitLFS
+            ? { ref: newRef, path: newPath || sourceFile.path, isNewSide: true }
+            : { ref: oldRef, path: oldPath || sourceFile.old_path || sourceFile.path, isNewSide: false };
+          return;
+        }
+        markdownGitLFS = null;
         documents = { before: oldText, after: newText };
       },
       onFailure: () => {
         if (version !== documentsVersion) return;
         documents = null;
+        markdownGitLFS = null;
         documentsFailed = true;
       },
       onSettled: () => {},
     });
   });
+
+  function resolveLFSForgeHref(ref: string | undefined, path: string, allowHeadFallback: boolean): string | null {
+    const fallbackSHA = allowHeadFallback && diffStore.getScope().kind === "head" ? diffHeadSHA : undefined;
+    return buildLFSForgeHref(itemURL, provider, platformHost, ref || fallbackSHA, path);
+  }
 
   function buildLFSForgeHref(
     url: string | undefined,
@@ -379,7 +418,14 @@
   {#if showTextDiff}
     {@render textDiff(true)}
   {:else if isMarkdownFile}
-    {#if markdownPreview}
+    {#if markdownGitLFS}
+      <div class="preview-state preview-state--lfs">
+        <span>Stored in Git LFS — preview unavailable locally.</span>
+        {#if markdownLFSForgeHref}
+          <a class="preview-lfs-link" href={markdownLFSForgeHref} target="_blank" rel="noreferrer">Open on forge</a>
+        {/if}
+      </div>
+    {:else if markdownPreview}
       <MarkdownDiff preview={markdownPreview} {viewMode}>
         {#snippet afterBlock({ block })}
           {#each markdownPreview.blocksByKey.get(block.key)?.reviewThreads ?? [] as placement (placement.thread.id)}

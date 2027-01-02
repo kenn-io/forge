@@ -10,5 +10,6 @@ export interface FilePreviewResponse {
   git_lfs?: boolean;
   media_type: string;
   path: string;
+  ref?: string;
   size: number;
 }

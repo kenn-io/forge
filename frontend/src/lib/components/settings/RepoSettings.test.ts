@@ -335,6 +335,37 @@ describe("RepoSettings", () => {
     });
   });
 
+  it("accepts non-GitHub providers, GitLab subgroups, and custom hosts in direct add", async () => {
+    mockAddRepo.mockResolvedValue(settingsResponse());
+    renderRepoSettings({ repos: [], onUpdate: vi.fn() });
+
+    const input = screen.getByPlaceholderText("provider/owner/name");
+    const addButton = screen.getByRole("button", { name: "Add" });
+
+    await fireEvent.input(input, { target: { value: "gitlab/acme/sub/widget" } });
+    await fireEvent.click(addButton);
+    expect(mockAddRepo).toHaveBeenLastCalledWith("acme/sub", "widget", { provider: "gitlab" });
+
+    await fireEvent.input(input, { target: { value: "gl/acme/sub/widget" } });
+    await fireEvent.click(addButton);
+    expect(mockAddRepo).toHaveBeenLastCalledWith("acme/sub", "widget", { provider: "gl" });
+
+    await fireEvent.input(input, { target: { value: "gl/acme.example/sub/widget" } });
+    await fireEvent.click(addButton);
+    expect(mockAddRepo).toHaveBeenLastCalledWith("acme.example/sub", "widget", { provider: "gl" });
+
+    await fireEvent.input(input, { target: { value: "forgejo/git.example.com/team/tool" } });
+    await fireEvent.click(addButton);
+    expect(mockAddRepo).toHaveBeenLastCalledWith("team", "tool", {
+      provider: "forgejo",
+      host: "git.example.com",
+    });
+
+    await fireEvent.input(input, { target: { value: "forgejo/team/sub/tool" } });
+    await fireEvent.click(addButton);
+    expect(screen.getByText('Format: provider/owner/name (or use "Add repositories…" for custom hosts)')).toBeTruthy();
+  });
+
   it("saves a worktree base path for exact repositories", async () => {
     const onUpdate = vi.fn();
     const updatedRepos = [

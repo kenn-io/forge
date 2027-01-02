@@ -57,12 +57,13 @@ func NormalizeProject(host string, p *gitlab.Project) (platform.Repository, erro
 		DefaultBranch: p.DefaultBranch,
 	}
 	return platform.Repository{
-		Ref:         ref,
-		Description: p.Description,
-		Fork:        p.ForkedFromProject != nil,
-		Empty:       p.EmptyRepo,
-		Private:     gitLabProjectPrivate(p.Visibility),
-		Archived:    p.Archived,
+		Ref:               ref,
+		Description:       p.Description,
+		Fork:              p.ForkedFromProject != nil,
+		Empty:             p.EmptyRepo,
+		Private:           gitLabProjectPrivate(p.Visibility),
+		Archived:          p.Archived,
+		MarkedForDeletion: isMarkedForDeletion(p),
 		Features: platform.RepositoryFeatures{
 			IssuesEnabled:        gitLabFeatureEnabled(p.IssuesAccessLevel),
 			MergeRequestsEnabled: gitLabFeatureEnabled(p.MergeRequestsAccessLevel),

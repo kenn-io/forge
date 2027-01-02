@@ -63,17 +63,18 @@ type Repository struct {
 	Private *bool
 	// Both GitHub repository converters leave Fork and Empty unset.
 	// The import list reads these fields directly from the GitHub response.
-	Fork           bool
-	Empty          bool
-	Archived       bool
-	Features       RepositoryFeatures
-	MergeSettings  *RepositoryMergeSettings
-	ViewerCanMerge *bool
-	DefaultBranch  string
-	WebURL         string
-	CloneURL       string
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	Fork              bool
+	Empty             bool
+	Archived          bool
+	MarkedForDeletion bool
+	Features          RepositoryFeatures
+	MergeSettings     *RepositoryMergeSettings
+	ViewerCanMerge    *bool
+	DefaultBranch     string
+	WebURL            string
+	CloneURL          string
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
 }
 
 func (r Repository) FeatureEnabled(feature string) (bool, bool) {

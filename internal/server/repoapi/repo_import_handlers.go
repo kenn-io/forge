@@ -351,7 +351,7 @@ func buildPlatformRepoPreviewRows(
 			RepoPath: owner + "/" + pattern,
 		})
 		if err == nil {
-			if repo.Archived {
+			if repo.Archived || repo.MarkedForDeletion {
 				return []repoPreviewRow{}, nil
 			}
 			return []repoPreviewRow{
@@ -379,7 +379,7 @@ func buildPlatformRepoPreviewRows(
 
 	rows := make([]repoPreviewRow, 0, len(repos))
 	for _, repo := range repos {
-		if repo.Archived {
+		if repo.Archived || repo.MarkedForDeletion {
 			continue
 		}
 		name := repo.Ref.Name
@@ -534,6 +534,12 @@ func ValidateBulkExactRepos(
 			)
 		}
 		ref := refs[0]
+		if ref.MarkedForDeletion {
+			return nil, fmt.Errorf(
+				"resolve exact repo %s/%s: repository is scheduled for deletion: %w",
+				candidate.Owner, candidate.Name, platform.ErrNotFound,
+			)
+		}
 		resolvedKey := repoRefImportKey(ref)
 		if _, ok := seenResolved[resolvedKey]; ok {
 			continue

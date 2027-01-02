@@ -2398,6 +2398,30 @@ platform = "gitlab"
 	}
 }
 
+func TestLoadPreservesQuestionMarkGlobInRepoPath(t *testing.T) {
+	assert := assert.New(t)
+	cfg, saved := roundTripConfigString(t, `
+[[repos]]
+platform = "gitlab"
+repo_path = "demo/sub/lib?x"
+`)
+	for _, c := range []*Config{cfg, saved} {
+		require.Len(t, c.Repos, 1)
+		assert.Equal("demo/sub", c.Repos[0].Owner)
+		assert.Equal("lib?x", c.Repos[0].Name)
+		assert.Equal("demo/sub/lib?x", c.Repos[0].RepoPath)
+		assert.True(c.Repos[0].HasNameGlob())
+	}
+
+	path := writeConfig(t, `
+[[repos]]
+repo_path = "team?/widget"
+`)
+	_, err := Load(path)
+	require.Error(t, err)
+	assert.Contains(err.Error(), "glob syntax in owner is not supported")
+}
+
 func TestLoadPreservesExplicitGitLabOwnerNameCase(t *testing.T) {
 	assert := assert.New(t)
 	path := writeConfig(t, `

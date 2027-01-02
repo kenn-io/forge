@@ -362,10 +362,8 @@ func (c *Client) ListRepositories(
 	owner string,
 	opts platform.RepositoryListOptions,
 ) ([]platform.Repository, error) {
-	preview, err := c.PreviewNamespace(ctx, owner, PreviewOptions{
-		Limit:           opts.Limit,
-		IncludeArchived: opts.IncludeArchived,
-	})
+	limit := max(opts.Limit, 0)
+	preview, err := c.listNamespace(ctx, owner, limit, false, opts.IncludeArchived, false)
 	if err != nil {
 		return nil, err
 	}
@@ -384,16 +382,30 @@ func (c *Client) PreviewNamespace(
 	namespace string,
 	opts PreviewOptions,
 ) (PreviewResult, error) {
+	limit, capped := normalizePreviewLimit(opts.Limit)
+	return c.listNamespace(ctx, namespace, limit, capped, opts.IncludeArchived, true)
+}
+
+func (c *Client) listNamespace(
+	ctx context.Context,
+	namespace string,
+	limit int,
+	capped bool,
+	includeArchived bool,
+	applyForegroundTimeout bool,
+) (PreviewResult, error) {
 	if err := ctx.Err(); err != nil {
 		return PreviewResult{}, err
 	}
 
-	limit, capped := normalizePreviewLimit(opts.Limit)
 	result := PreviewResult{Limit: limit, Truncated: capped}
-	ctx, cancel := c.withForegroundTimeout(ctx)
-	defer cancel()
+	if applyForegroundTimeout {
+		var cancel context.CancelFunc
+		ctx, cancel = c.withForegroundTimeout(ctx)
+		defer cancel()
+	}
 
-	result, err := c.previewGroup(ctx, namespace, result, opts.IncludeArchived)
+	result, err := c.previewGroup(ctx, namespace, result, includeArchived)
 	if err == nil {
 		return result.finish(), nil
 	}
@@ -404,7 +416,7 @@ func (c *Client) PreviewNamespace(
 		return PreviewResult{}, err
 	}
 	result = PreviewResult{Limit: limit, Truncated: capped}
-	result, err = c.previewUser(ctx, namespace, result, opts.IncludeArchived)
+	result, err = c.previewUser(ctx, namespace, result, includeArchived)
 	if err != nil {
 		return PreviewResult{}, mapGitLabError("preview_user", err)
 	}
@@ -877,7 +889,7 @@ func (c *Client) previewGroup(
 			return previewPageError(result, namespace, opt.Page, err)
 		}
 		result = appendPreviewProjects(result, c.host, namespace, projects, includeArchived)
-		if result.ReturnedCount >= result.Limit {
+		if result.Limit > 0 && result.ReturnedCount >= result.Limit {
 			result.Truncated = true
 			return result, nil
 		}
@@ -908,7 +920,7 @@ func (c *Client) previewUser(
 			return previewPageError(result, namespace, opt.Page, err)
 		}
 		result = appendPreviewProjects(result, c.host, namespace, projects, includeArchived)
-		if result.ReturnedCount >= result.Limit {
+		if result.Limit > 0 && result.ReturnedCount >= result.Limit {
 			result.Truncated = true
 			return result, nil
 		}
@@ -944,10 +956,13 @@ func appendPreviewProjects(
 		if project.Archived && !includeArchived {
 			continue
 		}
+		if isMarkedForDeletion(project) {
+			continue
+		}
 		if !namespaceMatches(namespace, project.PathWithNamespace) {
 			continue
 		}
-		if result.ReturnedCount >= result.Limit {
+		if result.Limit > 0 && result.ReturnedCount >= result.Limit {
 			result.Truncated = true
 			continue
 		}
@@ -969,6 +984,10 @@ func appendPreviewProjects(
 		result.ReturnedCount++
 	}
 	return result
+}
+
+func isMarkedForDeletion(project *gitlab.Project) bool {
+	return project.MarkedForDeletionOn != nil
 }
 
 func (r PreviewResult) finish() PreviewResult {

@@ -723,18 +723,30 @@ func (s *Server) addConfiguredRepo(
 		return nil, httpapi.Validation("body", "owner and name are required")
 	}
 
-	provider, err := settingsapi.NormalizeRouteProvider(input.Body.Provider)
+	rawHost := repoapi.ImportRequestHost(input.Body.Host, input.Body.PlatformHost)
+	providerKind, normalizedHost, err := httpapi.NormalizeImportPlatform(input.Body.Provider, rawHost)
 	if err != nil {
 		return nil, httpapi.Validation("body.provider", err.Error())
 	}
+	provider := string(providerKind)
+	if !platform.AllowsNestedOwner(providerKind) && strings.Contains(input.Body.Owner, "/") {
+		return nil, httpapi.Validation("body.owner", "owner must not contain /")
+	}
+	host := normalizedHost
+	if rawHost == "" {
+		host = ""
+	}
 	newRepo := config.Repo{
 		Platform:     provider,
-		PlatformHost: repoapi.ImportRequestHost(input.Body.Host, input.Body.PlatformHost),
+		PlatformHost: host,
 		Owner:        input.Body.Owner,
 		Name:         input.Body.Name,
 	}
+	if platform.AllowsNestedOwner(providerKind) && strings.Contains(input.Body.Owner, "/") {
+		newRepo.RepoPath = input.Body.Owner + "/" + input.Body.Name
+	}
 
-	// Pre-check (racy but gives a fast 400 before the GitHub call).
+	// Pre-check (racy but gives a fast 400 before the provider call).
 	s.cfgMu.Lock()
 	for _, rp := range s.cfg.Repos {
 		if settingsapi.SameConfiguredRepo(rp, newRepo) {
@@ -744,14 +756,18 @@ func (s *Server) addConfiguredRepo(
 					" is already configured", nil)
 		}
 	}
-	allRepos := append(slices.Clone(s.cfg.Repos), newRepo)
 	s.cfgMu.Unlock()
 
-	_, expanded, err := ghclient.ResolveConfiguredRepo(
-		ctx, s.settingsapi.ConfiguredClients(allRepos), newRepo,
-	)
+	_, expanded, err := s.syncer.ResolveConfiguredRepo(ctx, newRepo)
 	if err != nil {
 		return nil, settingsapi.ClassifyResolveProblem(err)
+	}
+	if len(expanded) == 1 && expanded[0].MarkedForDeletion {
+		return nil, httpapi.BadRequest(
+			httpapi.CodeBadRequest,
+			input.Body.Owner+"/"+input.Body.Name+" is scheduled for deletion",
+			nil,
+		)
 	}
 
 	// Re-acquire lock and apply the addition to current state

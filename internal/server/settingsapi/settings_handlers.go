@@ -21,24 +21,6 @@ import (
 	"go.kenn.io/forge/platform"
 )
 
-func (s *Handlers) ConfiguredClients(
-	repos []config.Repo,
-) map[string]ghclient.Client {
-	clients := make(map[string]ghclient.Client)
-	for _, repo := range repos {
-		host := repo.PlatformHostOrDefault()
-		if _, ok := clients[host]; ok {
-			continue
-		}
-		client, err := (*s.Syncer).DirectClientForHost(host)
-		if err != nil {
-			continue
-		}
-		clients[host] = client
-	}
-	return clients
-}
-
 func (s *Handlers) ConfiguredRepoProjection(
 	ctx context.Context,
 	raw config.Repo,

@@ -247,7 +247,7 @@ func normalizeRepoPresets(presets []RepoPreset) error {
 				)
 			}
 			host := strings.TrimSpace(raw.PlatformHost)
-			repoPath := cleanPath(strings.TrimSpace(raw.RepoPath))
+			repoPath := cleanRepoPath(strings.TrimSpace(raw.RepoPath))
 			// A negative ID is no key at all; the required-key check below
 			// reports it. Other decode errors name their own field.
 			key := platformpkg.RepositoryKey{}
@@ -260,7 +260,6 @@ func normalizeRepoPresets(presets []RepoPreset) error {
 			if err != nil {
 				return fmt.Errorf("repo_presets[%d].repos[%d]: %w", i, j, err)
 			}
-			repoPath = cleanPath(strings.TrimSpace(repoPath))
 			if platformpkg.AllowsNestedOwner(platformpkg.Kind(provider)) {
 				_, _, err = splitGitLabPath(repoPath, repoPath)
 			} else {
@@ -561,7 +560,7 @@ func (r *Repo) normalize(defaultGitHubHost string) error {
 		}
 	}
 
-	r.RepoPath = cleanPath(strings.TrimSpace(r.RepoPath))
+	r.RepoPath = cleanRepoPath(strings.TrimSpace(r.RepoPath))
 	if r.RepoPath != "" && (strings.TrimSpace(r.Owner) == "" || strings.TrimSpace(r.Name) == "") {
 		if platformpkg.AllowsNestedOwner(platformpkg.Kind(r.Platform)) {
 			owner, name, err := splitGitLabPath("repo_path", r.RepoPath)
@@ -932,15 +931,21 @@ func validatePlatformHostPortNumber(raw, port string) error {
 	return nil
 }
 
+// cleanRepoPath strips trailing slashes and an optional .git suffix from a
+// configured repository path without stripping glob wildcards such as '?'.
+func cleanRepoPath(path string) string {
+	path = strings.TrimRight(path, "/")
+	path = strings.TrimSuffix(path, ".git")
+	return path
+}
+
 // cleanPath strips query strings, fragments, trailing slashes,
-// and an optional .git suffix from a GitHub ref path.
+// and an optional .git suffix from a repository URL path.
 func cleanPath(path string) string {
 	if idx := strings.IndexAny(path, "?#"); idx != -1 {
 		path = path[:idx]
 	}
-	path = strings.TrimRight(path, "/")
-	path = strings.TrimSuffix(path, ".git")
-	return path
+	return cleanRepoPath(path)
 }
 
 type Activity struct {
@@ -2003,13 +2008,13 @@ func (c *Config) validate() error {
 	}
 
 	for i := range c.Repos {
+		if err := c.Repos[i].normalize(c.DefaultPlatformHost); err != nil {
+			return fmt.Errorf("config: repos[%d]: %w", i, err)
+		}
 		if c.Repos[i].ownerHasGlob() {
 			return fmt.Errorf(
 				"config: repos[%d]: glob syntax in owner is not supported", i,
 			)
-		}
-		if err := c.Repos[i].normalize(c.DefaultPlatformHost); err != nil {
-			return fmt.Errorf("config: repos[%d]: %w", i, err)
 		}
 		c.Repos[i].TokenEnv = strings.TrimSpace(c.Repos[i].TokenEnv)
 		c.Repos[i].TokenFile = strings.TrimSpace(c.Repos[i].TokenFile)

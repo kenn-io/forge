@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"uuid"
 
 	gh "github.com/google/go-github/v93/github"
 	"github.com/stretchr/testify/assert"
@@ -744,6 +745,184 @@ func TestHandleUpdateSettingsPersistsAgents(t *testing.T) {
 	assert.Equal("notes", cfg2.Agents[1].Key)
 	assert.Equal("acp", cfg2.Agents[1].Protocol)
 	assert.False(cfg2.Agents[2].EnabledOrDefault())
+}
+
+func TestHandleAddRepoSupportsNonGitHubProvidersAndSubgroups(t *testing.T) {
+	serverfake.RunParallelServerTest(t)
+	assert := assert.New(t)
+	require := require.New(t)
+
+	providers := []platform.Provider{
+		repoImportTestProvider{
+			kind: platform.KindGitLab,
+			host: "gitlab.com",
+			repos: []platform.Repository{
+				{
+					Ref: platform.RepoRef{
+						Platform: platform.KindGitLab,
+						Host:     "gitlab.com",
+						Key:      platform.RepositoryIDKey(42),
+						Owner:    "acme",
+						Name:     "widget",
+						RepoPath: "acme/widget",
+					},
+				},
+				{
+					Ref: platform.RepoRef{
+						Platform: platform.KindGitLab,
+						Host:     "gitlab.com",
+						Key:      platform.RepositoryIDKey(43),
+						Owner:    "acme/sub",
+						Name:     "nested",
+						RepoPath: "acme/sub/nested",
+					},
+				},
+				{
+					Ref: platform.RepoRef{
+						Platform: platform.KindGitLab,
+						Host:     "gitlab.com",
+						Key:      platform.RepositoryIDKey(44),
+						Owner:    "acme",
+						Name:     "doomed",
+						RepoPath: "acme/doomed",
+					},
+					MarkedForDeletion: true,
+				},
+			},
+		},
+		repoImportTestProvider{
+			kind: platform.KindForgejo,
+			host: "codeberg.org",
+			repos: []platform.Repository{
+				{
+					Ref: platform.RepoRef{
+						Platform: platform.KindForgejo,
+						Host:     "codeberg.org",
+						Key:      platform.RepositoryIDKey(7),
+						Owner:    "team",
+						Name:     "tool",
+						RepoPath: "team/tool",
+					},
+				},
+			},
+		},
+		repoImportTestProvider{
+			kind: platform.KindForgejo,
+			host: "git.example.com",
+			repos: []platform.Repository{
+				{
+					Ref: platform.RepoRef{
+						Platform: platform.KindForgejo,
+						Host:     "git.example.com",
+						Key:      platform.RepositoryIDKey(8),
+						Owner:    "team",
+						Name:     "custom",
+						RepoPath: "team/custom",
+					},
+				},
+			},
+		},
+		repoImportTestProvider{
+			kind: platform.KindGitea,
+			host: "gitea.com",
+			repos: []platform.Repository{
+				{
+					Ref: platform.RepoRef{
+						Platform: platform.KindGitea,
+						Host:     "gitea.com",
+						Key:      platform.RepositoryIDKey(9),
+						Owner:    "ops",
+						Name:     "cli",
+						RepoPath: "ops/cli",
+					},
+				},
+			},
+		},
+		repoImportTestProvider{
+			kind: platform.KindBitbucket,
+			host: "bitbucket.org",
+			repos: []platform.Repository{
+				{
+					Ref: platform.RepoRef{
+						Platform: platform.KindBitbucket,
+						Host:     "bitbucket.org",
+						Key:      platform.RepositoryUUIDKey(uuid.MustParse("11111111-1111-4111-8111-111111111111")),
+						Owner:    "ws",
+						Name:     "app",
+						RepoPath: "ws/app",
+					},
+				},
+			},
+		},
+	}
+
+	srv, _, cfgPath, _ := setupTestServerWithConfigProviders(t, `
+sync_interval = "5m"
+github_token_env = "KENN_FORGE_GITHUB_TOKEN"
+host = "127.0.0.1"
+port = 8091
+`, &serverfake.MockGH{}, providers...)
+
+	for _, body := range []map[string]string{
+		{"provider": "gitlab", "owner": "acme", "name": "widget"},
+		{"provider": "gitlab", "owner": "acme/sub", "name": "nested"},
+		{"provider": "forgejo", "owner": "team", "name": "tool"},
+		{"provider": "forgejo", "host": "Git.Example.com", "owner": "team", "name": "custom"},
+		{"provider": "gitea", "owner": "ops", "name": "cli"},
+		{"provider": "bitbucket", "owner": "ws", "name": "app"},
+	} {
+		rr := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos", body)
+		require.Equal(http.StatusCreated, rr.Code, "body=%v resp=%s", body, rr.Body.String())
+	}
+
+	dup := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos", map[string]string{
+		"provider": "forgejo",
+		"host":     "git.example.com",
+		"owner":    "team",
+		"name":     "custom",
+	})
+	assert.Equal(http.StatusBadRequest, dup.Code)
+
+	bad := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos", map[string]string{
+		"provider": "forgejo",
+		"owner":    "team/sub",
+		"name":     "tool",
+	})
+	assert.Equal(http.StatusBadRequest, bad.Code)
+
+	// Projects scheduled for deletion are excluded from exact preview, bulk add, and direct add.
+	previewDoomed := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos/preview", map[string]string{
+		"provider": "gitlab",
+		"owner":    "acme",
+		"pattern":  "doomed",
+	})
+	require.Equal(http.StatusOK, previewDoomed.Code, previewDoomed.Body.String())
+	assert.Contains(previewDoomed.Body.String(), `"repos":[]`)
+
+	bulkDoomed := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos/bulk", map[string]any{
+		"repos": []map[string]string{
+			{"provider": "gitlab", "owner": "acme", "name": "doomed"},
+		},
+	})
+	assert.Equal(http.StatusNotFound, bulkDoomed.Code, bulkDoomed.Body.String())
+
+	directDoomed := testutil.DoJSON(t, srv, http.MethodPost, "/api/v1/repos", map[string]string{
+		"provider": "gitlab",
+		"owner":    "acme",
+		"name":     "doomed",
+	})
+	assert.Equal(http.StatusBadRequest, directDoomed.Code, directDoomed.Body.String())
+
+	cfg2, err := config.Load(cfgPath)
+	require.NoError(err)
+	require.Len(cfg2.Repos, 6)
+	assert.Equal("gitlab", cfg2.Repos[0].Platform)
+	assert.Equal("acme/sub/nested", cfg2.Repos[1].RepoPath)
+	assert.Equal("forgejo", cfg2.Repos[2].Platform)
+	assert.Equal("forgejo", cfg2.Repos[3].Platform)
+	assert.Equal("git.example.com", cfg2.Repos[3].PlatformHost)
+	assert.Equal("gitea", cfg2.Repos[4].Platform)
+	assert.Equal("bitbucket", cfg2.Repos[5].Platform)
 }
 
 func TestHandleAddRepoAcceptsArchivedRepo(t *testing.T) {

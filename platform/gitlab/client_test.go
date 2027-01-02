@@ -1556,3 +1556,139 @@ func TestProjectPathRejectsEscapedSlashVariants(t *testing.T) {
 		})
 	}
 }
+
+func TestClientGetMergeRequestRequestedChangesOverridesApproval(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name          string
+		approvalsBody string
+	}{
+		{
+			name:          "approved by two reviewers but another requested changes",
+			approvalsBody: `{"approved":true,"approved_by":[{"user":{"username":"ada"}},{"user":{"username":"lin"}}]}`,
+		},
+		{
+			name:          "approvals incomplete with requested changes",
+			approvalsBody: `{"approved":false,"approved_by":[]}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.EscapedPath() {
+				case "/api/v4/projects/42/merge_requests/7":
+					writeJSON(w, `{"id":1001,"iid":7,"project_id":42,"source_project_id":42,"state":"opened","detailed_merge_status":"requested_changes"}`)
+				case "/api/v4/projects/42/merge_requests/7/approvals":
+					writeJSON(w, tc.approvalsBody)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+
+			mr, err := newTestClient(t, server.URL).GetMergeRequest(t.Context(), projectRef(), 7)
+			require.NoError(t, err)
+			assert.Equal(t, "changes_requested", mr.ReviewDecision)
+			assert.Equal(t, "blocked", mr.MergeableState)
+		})
+	}
+}
+
+func TestClientListMergeRequestAndIssueStateEvents(t *testing.T) {
+	t.Parallel()
+	assert := assert.New(t)
+	require := require.New(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.EscapedPath() {
+		case "/api/v4/projects/42/merge_requests/7/discussions":
+			writeJSON(w, `[{"id":"d1","notes":[{"id":2,"body":"merged","system":true,"author":{"username":"merger"},"created_at":"2026-06-03T00:00:00Z"}]}]`)
+		case "/api/v4/projects/42/merge_requests/7/commits":
+			writeJSON(w, `[]`)
+		case "/api/v4/projects/42/merge_requests/7/resource_state_events":
+			if r.URL.Query().Get("page") == "2" {
+				writeJSON(w, `[{"id":903,"state":"merged","user":{"username":"merger"},"created_at":"2026-06-03T00:00:00Z"}]`)
+				return
+			}
+			w.Header().Set("X-Next-Page", "2")
+			writeJSON(w, `[
+				{"id":901,"state":"closed","user":{"username":"alice"},"created_at":"2026-06-01T10:00:00Z"},
+				{"id":902,"state":"reopened","user":{"username":"bob"},"created_at":"2026-06-02T10:00:00Z"}
+			]`)
+		case "/api/v4/projects/42/issues/5/discussions",
+			"/api/v4/projects/42/issues/5/related_merge_requests":
+			writeJSON(w, `[]`)
+		case "/api/v4/projects/42/issues/5/resource_state_events":
+			writeJSON(w, `[
+				{"id":801,"state":"closed","user":{"username":"alice"},"created_at":"2026-06-01T10:00:00Z"},
+				{"id":802,"state":"reopened","user":{"username":"bob"},"created_at":"2026-06-02T10:00:00Z"}
+			]`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	client := newTestClient(t, server.URL)
+	mrEvents, err := client.ListMergeRequestEvents(t.Context(), projectRef(), 7)
+	require.NoError(err)
+	// Legacy merged note kept, state-event duplicate merged skipped, closed + reopened included.
+	require.Len(mrEvents, 3)
+	assert.Equal("merged", mrEvents[0].EventType)
+	assert.Equal("closed", mrEvents[1].EventType)
+	assert.Equal("alice", mrEvents[1].Author)
+	assert.Equal("reopened", mrEvents[2].EventType)
+	assert.Equal("bob", mrEvents[2].Author)
+
+	issueEvents, err := client.ListIssueEvents(t.Context(), projectRef(), 5)
+	require.NoError(err)
+	require.Len(issueEvents, 2)
+	assert.Equal("closed", issueEvents[0].EventType)
+	assert.Equal("alice", issueEvents[0].Author)
+	assert.Equal("reopened", issueEvents[1].EventType)
+	assert.Equal("bob", issueEvents[1].Author)
+}
+
+func TestClientStateEventsPropagatesServerError(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.EscapedPath() {
+		case "/api/v4/projects/42/merge_requests/7/discussions",
+			"/api/v4/projects/42/merge_requests/7/commits":
+			writeJSON(w, `[]`)
+		case "/api/v4/projects/42/merge_requests/7/resource_state_events":
+			http.Error(w, "upstream down", http.StatusBadGateway)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	_, err := newTestClient(t, server.URL).ListMergeRequestEvents(t.Context(), projectRef(), 7)
+	require.Error(t, err)
+}
+
+func TestClientStateEventsPropagatesLaterPageNotFound(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.EscapedPath() {
+		case "/api/v4/projects/42/merge_requests/7/discussions",
+			"/api/v4/projects/42/merge_requests/7/commits":
+			writeJSON(w, `[]`)
+		case "/api/v4/projects/42/merge_requests/7/resource_state_events":
+			if r.URL.Query().Get("page") == "2" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("X-Next-Page", "2")
+			writeJSON(w, `[{"id":901,"state":"closed","user":{"username":"alice"},"created_at":"2026-06-01T10:00:00Z"}]`)
+		case "/api/v4/projects/42":
+			writeJSON(w, `{"id":42,"path":"project","path_with_namespace":"group/project","merge_requests_access_level":"enabled"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	_, err := newTestClient(t, server.URL).ListMergeRequestEvents(t.Context(), projectRef(), 7)
+	require.Error(t, err)
+}

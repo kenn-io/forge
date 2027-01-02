@@ -904,3 +904,106 @@ func TestNormalizeMergeRequestApprovalNotes(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeMergeRequestRequestedChangesDecision(t *testing.T) {
+	t.Parallel()
+	mr := NormalizeMergeRequest(testGitLabRepoRef(), &gitlab.BasicMergeRequest{
+		ID:                  1001,
+		IID:                 7,
+		State:               "opened",
+		DetailedMergeStatus: "requested_changes",
+	}, nil)
+	assert.Equal(t, "changes_requested", mr.ReviewDecision)
+	assert.Equal(t, "blocked", mr.MergeableState)
+}
+
+func TestNormalizeMergeRequestAndIssueChangeSystemNotes(t *testing.T) {
+	t.Parallel()
+	repo := testGitLabRepoRef()
+	author := gitlab.NoteAuthor{Username: "reviewer"}
+	createdAt := time.Date(2026, 5, 22, 14, 0, 0, 0, time.UTC)
+
+	mrEvents := NormalizeMergeRequestDiscussions(repo, 7, "", []*gitlab.Discussion{{Notes: []*gitlab.Note{
+		{ID: 10, System: true, Author: author, Body: "requested changes", CreatedAt: &createdAt},
+		{ID: 11, System: true, Author: author, Body: "changed title from **{-Old-} title** to **{+New+} title**", CreatedAt: &createdAt},
+		{ID: 12, System: true, Author: author, Body: "changed target branch from `main` to `release/v2`", CreatedAt: &createdAt},
+		{ID: 13, System: true, Author: author, Body: `changed title from "Draft A" to "Final B"`, CreatedAt: &createdAt},
+		{ID: 14, System: true, Author: author, Body: "changed title from {-plain old-} to {+plain new+}", CreatedAt: &createdAt},
+		{ID: 15, System: true, Author: author, Body: "changed target branch from legacy-main to next-main", CreatedAt: &createdAt},
+		{ID: 16, System: true, Author: author, Body: `<p>changed title from <code class="idiff"><span class="idiff left right deletion">Old &amp; &quot;draft&quot;</span> title</code> to <code class="idiff"><span class="idiff left right addition">Ready &amp; &quot;final&quot;</span> title</code></p>`, CreatedAt: &createdAt},
+		{ID: 17, System: true, Author: author, Body: "deleted the `feature/base` branch. This merge request now targets the `main` branch", CreatedAt: &createdAt},
+	}}})
+	require.Len(t, mrEvents, 8)
+
+	assert.Equal(t, "review", mrEvents[0].EventType)
+	assert.Equal(t, "CHANGES_REQUESTED", mrEvents[0].Summary)
+	assert.Equal(t, "reviewer", mrEvents[0].Author)
+
+	assert.Equal(t, "renamed_title", mrEvents[1].EventType)
+	assert.Equal(t, `"Old title" -> "New title"`, mrEvents[1].Summary)
+	assert.JSONEq(t, `{"previous_title":"Old title","current_title":"New title"}`, mrEvents[1].MetadataJSON)
+
+	assert.Equal(t, "base_ref_changed", mrEvents[2].EventType)
+	assert.Equal(t, "main -> release/v2", mrEvents[2].Summary)
+	assert.JSONEq(t, `{"previous_ref_name":"main","current_ref_name":"release/v2"}`, mrEvents[2].MetadataJSON)
+
+	assert.Equal(t, "renamed_title", mrEvents[3].EventType)
+	assert.Equal(t, `"Draft A" -> "Final B"`, mrEvents[3].Summary)
+
+	assert.Equal(t, "renamed_title", mrEvents[4].EventType)
+	assert.Equal(t, `"plain old" -> "plain new"`, mrEvents[4].Summary)
+
+	assert.Equal(t, "base_ref_changed", mrEvents[5].EventType)
+	assert.Equal(t, "legacy-main -> next-main", mrEvents[5].Summary)
+
+	assert.Equal(t, "renamed_title", mrEvents[6].EventType)
+	assert.Equal(t, `"Old & \"draft\" title" -> "Ready & \"final\" title"`, mrEvents[6].Summary)
+	assert.JSONEq(t, `{"previous_title":"Old & \"draft\" title","current_title":"Ready & \"final\" title"}`, mrEvents[6].MetadataJSON)
+
+	assert.Equal(t, "base_ref_changed", mrEvents[7].EventType)
+	assert.Equal(t, "feature/base -> main", mrEvents[7].Summary)
+	assert.JSONEq(t, `{"previous_ref_name":"feature/base","current_ref_name":"main"}`, mrEvents[7].MetadataJSON)
+
+	issueEvents := NormalizeIssueDiscussions(repo, 5, "", []*gitlab.Discussion{{Notes: []*gitlab.Note{
+		{ID: 20, System: true, Author: author, Body: "changed title from **Fix {-bug-}** to **Fix {+crash+}**", CreatedAt: &createdAt},
+		{ID: 21, System: true, Author: author, Body: "changed target branch from `main` to `dev`", CreatedAt: &createdAt},
+		{ID: 22, System: true, Author: author, Body: `<p>changed title from <code class="idiff">Fix <span class="idiff left right deletion">A &lt; B</span></code> to <code class="idiff">Fix <span class="idiff left right addition">A &gt; B</span></code></p>`, CreatedAt: &createdAt},
+	}}})
+	require.Len(t, issueEvents, 2)
+	assert.Equal(t, "renamed_title", issueEvents[0].EventType)
+	assert.Equal(t, `"Fix bug" -> "Fix crash"`, issueEvents[0].Summary)
+	assert.JSONEq(t, `{"previous_title":"Fix bug","current_title":"Fix crash"}`, issueEvents[0].MetadataJSON)
+	assert.Equal(t, "renamed_title", issueEvents[1].EventType)
+	assert.Equal(t, `"Fix A < B" -> "Fix A > B"`, issueEvents[1].Summary)
+	assert.JSONEq(t, `{"previous_title":"Fix A < B","current_title":"Fix A > B"}`, issueEvents[1].MetadataJSON)
+}
+
+func TestNormalizeStateEvents(t *testing.T) {
+	t.Parallel()
+	repo := testGitLabRepoRef()
+	t1 := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
+	t2 := t1.Add(time.Hour)
+	t3 := t2.Add(time.Hour)
+	raw := []*gitlab.StateEvent{
+		{ID: 1, State: gitlab.EventTypeValue("closed"), User: &gitlab.BasicUser{Username: "alice"}, CreatedAt: &t1},
+		{ID: 2, State: gitlab.EventTypeValue("reopened"), User: &gitlab.BasicUser{Username: "bob"}, CreatedAt: &t2},
+		{ID: 3, State: gitlab.EventTypeValue("merged"), User: &gitlab.BasicUser{Username: "carol"}, CreatedAt: &t3},
+		{ID: 4, State: gitlab.EventTypeValue("locked"), User: &gitlab.BasicUser{Username: "admin"}, CreatedAt: &t3},
+	}
+
+	mrEvents := NormalizeMergeRequestStateEvents(repo, 7, raw)
+	require.Len(t, mrEvents, 3)
+	assert.Equal(t, "closed", mrEvents[0].EventType)
+	assert.Equal(t, "alice", mrEvents[0].Author)
+	assert.Equal(t, "closed this", mrEvents[0].Summary)
+	assert.Equal(t, "reopened", mrEvents[1].EventType)
+	assert.Equal(t, "bob", mrEvents[1].Author)
+	assert.Equal(t, "reopened this", mrEvents[1].Summary)
+	assert.Equal(t, "merged", mrEvents[2].EventType)
+	assert.Equal(t, "carol", mrEvents[2].Author)
+
+	issueEvents := NormalizeIssueStateEvents(repo, 5, raw)
+	require.Len(t, issueEvents, 2)
+	assert.Equal(t, "closed", issueEvents[0].EventType)
+	assert.Equal(t, "reopened", issueEvents[1].EventType)
+}

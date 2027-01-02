@@ -43,6 +43,9 @@ func detailWorstCaseAttemptCost(kind platform.Kind, itemType QueueItemType) int 
 		}
 	} else if kind != platform.KindGitHub {
 		logicalRequests++ // provider-native reference or timeline read
+		if kind == platform.KindGitLab {
+			logicalRequests++ // resource state events
+		}
 	}
 	if kind != platform.KindGitHub {
 		logicalRequests++ // repository metadata confirmation after a candidate feature error

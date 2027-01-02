@@ -603,3 +603,143 @@ func TestGitLabArchiveIssueLifecyclePersistsCloseActorInReport(t *testing.T) {
 	assert.Equal(db.ArchiveReportActivityIssueClosed, activity[0].Kind)
 	assert.Equal("closer", activity[0].Actor)
 }
+
+func TestGitLabSyncPersistsRequestedChangesStateEventsAndMetadataNotes(t *testing.T) {
+	t.Parallel()
+
+	assert := assert.New(t)
+	require := require.New(t)
+	ctx := t.Context()
+	database := openTestDB(t)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.EscapedPath() {
+		case "/api/v4/projects/42":
+			_, _ = w.Write([]byte(`{"id":42,"path":"project","path_with_namespace":"group/project","default_branch":"main","web_url":"https://gitlab.example.com/group/project"}`))
+		case "/api/v4/projects/42/merge_requests/8":
+			_, _ = w.Write([]byte(`{
+				"id": 1001, "iid": 8, "project_id": 42,
+				"title": "New MR title", "state": "opened",
+				"detailed_merge_status": "requested_changes",
+				"author": {"username": "lin"},
+				"source_branch": "feature", "target_branch": "release/v2", "sha": "abc123",
+				"web_url": "https://gitlab.example.com/group/project/-/merge_requests/8",
+				"created_at": "2026-06-01T00:00:00Z", "updated_at": "2026-06-03T00:00:00Z"
+			}`))
+		case "/api/v4/projects/42/merge_requests/8/approvals":
+			_, _ = w.Write([]byte(`{"approved":true,"approved_by":[{"user":{"username":"cat"}},{"user":{"username":"ada"}}]}`))
+		case "/api/v4/projects/42/merge_requests/8/discussions":
+			_, _ = w.Write([]byte(`[
+				{"id":"d1","notes":[{"id":501,"system":true,"body":"requested changes","author":{"username":"rev"},"created_at":"2026-06-02T10:00:00Z"}]},
+				{"id":"d2","notes":[{"id":502,"system":true,"body":"changed title from **{-Old-} MR title** to **{+New+} MR title**","author":{"username":"lin"},"created_at":"2026-06-02T11:00:00Z"}]},
+				{"id":"d3","notes":[{"id":503,"system":true,"body":"changed target branch from ` + "`main`" + ` to ` + "`release/v2`" + `","author":{"username":"lin"},"created_at":"2026-06-02T12:00:00Z"}]}
+			]`))
+		case "/api/v4/projects/42/merge_requests/8/commits":
+			_, _ = w.Write([]byte(`[]`))
+		case "/api/v4/projects/42/merge_requests/8/resource_state_events":
+			_, _ = w.Write([]byte(`[
+				{"id":601,"state":"closed","user":{"username":"maint"},"created_at":"2026-06-02T13:00:00Z"},
+				{"id":602,"state":"reopened","user":{"username":"lin"},"created_at":"2026-06-02T14:00:00Z"}
+			]`))
+		case "/api/v4/projects/42/issues/7":
+			_, _ = w.Write([]byte(`{
+				"id": 2001, "iid": 7, "project_id": 42,
+				"title": "New issue title", "state": "closed",
+				"author": {"username": "ada"},
+				"closed_at": "2026-06-03T12:00:00Z",
+				"closed_by": {"username": "closer"},
+				"web_url": "https://gitlab.example.com/group/project/-/issues/7",
+				"created_at": "2026-06-01T00:00:00Z", "updated_at": "2026-06-03T12:00:00Z"
+			}`))
+		case "/api/v4/projects/42/issues/7/discussions":
+			_, _ = w.Write([]byte(`[
+				{"id":"id1","notes":[{"id":701,"system":true,"body":"changed title from **{-Old-} issue title** to **{+New+} issue title**","author":{"username":"ada"},"created_at":"2026-06-02T09:00:00Z"}]}
+			]`))
+		case "/api/v4/projects/42/issues/7/related_merge_requests":
+			_, _ = w.Write([]byte(`[]`))
+		case "/api/v4/projects/42/issues/7/resource_state_events":
+			_, _ = w.Write([]byte(`[
+				{"id":801,"state":"closed","user":{"username":"first"},"created_at":"2026-06-02T10:00:00Z"},
+				{"id":802,"state":"reopened","user":{"username":"ada"},"created_at":"2026-06-02T11:00:00Z"},
+				{"id":803,"state":"closed","user":{"username":"closer"},"created_at":"2026-06-03T11:59:59.750Z"}
+			]`))
+		default:
+			_, _ = w.Write([]byte(`[]`))
+		}
+	}))
+	defer server.Close()
+
+	client, err := gitlab.NewClient(
+		"gitlab.example.com", staticGitLabToken("token"),
+		gitlab.WithBaseURLForTesting(server.URL+"/api/v4"),
+		gitlab.WithoutRetriesForTesting(), gitlab.WithTransport(http.DefaultTransport))
+	require.NoError(err)
+	registry, err := ghclient.NewProviderRegistry(nil, client)
+	require.NoError(err)
+	repoID, err := reposeed.Seed(ctx, database, db.RepoIdentity{
+		Platform: "gitlab", PlatformHost: "gitlab.example.com",
+		Key: platform.RepositoryIDKey(42), Owner: "group", Name: "project", RepoPath: "group/project",
+	})
+	require.NoError(err)
+	syncer := ghclient.NewSyncerWithRegistry(registry, database, nil, []ghclient.RepoRef{{
+		Platform: platform.KindGitLab, PlatformHost: "gitlab.example.com",
+		Key: platform.RepositoryIDKey(42), RepoID: repoID,
+		Owner: "group", Name: "project", RepoPath: "group/project",
+	}}, time.Minute, nil, nil)
+
+	require.NoError(syncer.SyncMROnProvider(ctx, platform.KindGitLab, "gitlab.example.com", "group", "project", 8))
+
+	mr, err := database.GetMergeRequestByRepoIDAndNumber(ctx, repoID, 8)
+	require.NoError(err)
+	require.NotNil(mr)
+	assert.Equal("changes_requested", mr.ReviewDecision)
+	assert.Equal("blocked", mr.MergeableState)
+
+	mrEvents, err := database.ListMREvents(ctx, mr.ID)
+	require.NoError(err)
+	mrEventMap := make(map[string]db.MREvent, len(mrEvents))
+	for _, ev := range mrEvents {
+		mrEventMap[ev.EventType] = ev
+	}
+	assert.Equal("CHANGES_REQUESTED", mrEventMap["review"].Summary)
+	assert.Equal("rev", mrEventMap["review"].Author)
+	assert.Equal(`"Old MR title" -> "New MR title"`, mrEventMap["renamed_title"].Summary)
+	assert.Equal("main -> release/v2", mrEventMap["base_ref_changed"].Summary)
+	assert.Equal("maint", mrEventMap["closed"].Author)
+	assert.Equal("lin", mrEventMap["reopened"].Author)
+
+	// Seed a provisional RecordIssueCloser row before detail sync runs; detail
+	// sync must replace it with the real resource_state_events without leaving
+	// duplicate closed rows.
+	closedAt := time.Date(2026, 6, 3, 12, 0, 0, 0, time.UTC)
+	issueID, err := database.UpsertIssue(ctx, &db.Issue{
+		RepoID: repoID, PlatformID: 2001, Number: 7, Title: "New issue title", Author: "ada", State: "closed",
+		CreatedAt: time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC), UpdatedAt: closedAt, LastActivityAt: closedAt, ClosedAt: &closedAt,
+	})
+	require.NoError(err)
+	require.NoError(syncer.RecordIssueCloser(ctx, issueID, platform.Issue{
+		Repo:   platform.RepoRef{Platform: platform.KindGitLab, Host: "gitlab.example.com", Owner: "group", Name: "project", RepoPath: "group/project"},
+		Number: 7, ClosedAt: &closedAt, ClosedBy: "closer",
+	}))
+
+	require.NoError(syncer.SyncIssueOnProvider(ctx, platform.KindGitLab, "gitlab.example.com", "group", "project", 7))
+
+	issueEvents, err := database.ListIssueEvents(ctx, issueID)
+	require.NoError(err)
+	var closedCount, reopenedCount, renamedCount int
+	for _, ev := range issueEvents {
+		switch ev.EventType {
+		case "closed":
+			closedCount++
+		case "reopened":
+			reopenedCount++
+		case "renamed_title":
+			renamedCount++
+			assert.Equal(`"Old issue title" -> "New issue title"`, ev.Summary)
+		}
+	}
+	assert.Equal(2, closedCount, "must have exactly the two provider close events without duplicating the provisional close row")
+	assert.Equal(1, reopenedCount)
+	assert.Equal(1, renamedCount)
+}

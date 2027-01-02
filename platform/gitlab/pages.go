@@ -368,6 +368,64 @@ func (c *Client) listIssueRelatedMergeRequests(
 	})
 }
 
+func (c *Client) listMergeRequestStateEvents(
+	ctx context.Context,
+	pid any,
+	ref platform.RepoRef,
+	number int,
+) ([]*gitlab.StateEvent, error) {
+	return collectGitLabPages(ctx, func(ctx context.Context, page int64) ([]*gitlab.StateEvent, int64, error) {
+		opt := &gitlab.ListStateEventsOptions{}
+		opt.Page = page
+		opt.PerPage = defaultPageSize
+		items, resp, err := c.api.ResourceStateEvents.ListMergeStateEvents(
+			pid,
+			int64(number),
+			opt,
+			gitlab.WithContext(ctx),
+		)
+		if err != nil {
+			if page == 1 && isGitLabNotFound(err) {
+				return nil, 0, nil
+			}
+			return nil, 0, c.repositoryFeatureError(
+				ctx, ref, platform.RepositoryFeatureMergeRequests,
+				"list_merge_request_state_events", err,
+			)
+		}
+		return items, nextGitLabPage(resp), nil
+	})
+}
+
+func (c *Client) listIssueStateEvents(
+	ctx context.Context,
+	pid any,
+	ref platform.RepoRef,
+	number int,
+) ([]*gitlab.StateEvent, error) {
+	return collectGitLabPages(ctx, func(ctx context.Context, page int64) ([]*gitlab.StateEvent, int64, error) {
+		opt := &gitlab.ListStateEventsOptions{}
+		opt.Page = page
+		opt.PerPage = defaultPageSize
+		items, resp, err := c.api.ResourceStateEvents.ListIssueStateEvents(
+			pid,
+			int64(number),
+			opt,
+			gitlab.WithContext(ctx),
+		)
+		if err != nil {
+			if page == 1 && isGitLabNotFound(err) {
+				return nil, 0, nil
+			}
+			return nil, 0, c.repositoryFeatureError(
+				ctx, ref, platform.RepositoryFeatureIssues,
+				"list_issue_state_events", err,
+			)
+		}
+		return items, nextGitLabPage(resp), nil
+	})
+}
+
 // listMergeRequestDiscussionsPage is the single owner of the merge-request
 // discussions endpoint request shape, feeding the ordinary-comment filter, the
 // review-thread extraction, and the live event surfaces. Callers map errors

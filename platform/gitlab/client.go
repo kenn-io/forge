@@ -547,7 +547,8 @@ func (c *Client) GetMergeRequest(
 	}
 	normalized := NormalizeDetailedMergeRequest(normalizedRef, mr)
 	// With no required approvals, GitLab can report approved before anyone votes.
-	if approvals != nil && approvals.Approved && len(approvals.ApprovedBy) > 0 {
+	// Requested changes take precedence over approvals.
+	if normalized.ReviewDecision == "" && approvals != nil && approvals.Approved && len(approvals.ApprovedBy) > 0 {
 		normalized.ReviewDecision = "approved"
 	}
 	normalized.HeadRepoCloneURL, normalized.HeadRepoCloneURLUnknown, err = c.optionalHeadRepoCloneURL(ctx, normalizedRef, mr.ProjectID, mr.SourceProjectID)
@@ -573,6 +574,23 @@ func (c *Client) ListMergeRequestEvents(
 	}
 	for _, commit := range commits {
 		events = append(events, NormalizeCommitEvent(normalizedRef, number, commit))
+	}
+	stateEvents, err := c.listMergeRequestStateEvents(ctx, pid, normalizedRef, number)
+	if err != nil {
+		return nil, err
+	}
+	hasMergedNote := false
+	for _, event := range events {
+		if event.EventType == "merged" {
+			hasMergedNote = true
+			break
+		}
+	}
+	for _, event := range NormalizeMergeRequestStateEvents(normalizedRef, number, stateEvents) {
+		if event.EventType == "merged" && hasMergedNote {
+			continue
+		}
+		events = append(events, event)
 	}
 	return events, nil
 }
@@ -625,6 +643,11 @@ func (c *Client) ListIssueEvents(
 		return nil, err
 	}
 	events = append(events, NormalizeIssueRelatedMergeRequests(normalizedRef, number, related)...)
+	stateEvents, err := c.listIssueStateEvents(ctx, pid, normalizedRef, number)
+	if err != nil {
+		return nil, err
+	}
+	events = append(events, NormalizeIssueStateEvents(normalizedRef, number, stateEvents)...)
 	return events, nil
 }
 

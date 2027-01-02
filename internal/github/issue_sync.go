@@ -584,6 +584,18 @@ func withCurrentIssueCloser(issue platform.Issue, events []platform.IssueEvent) 
 		}
 	}
 	if current < 0 {
+		// Allow small clock skew where a state event is stamped just before
+		// the issue's closed_at timestamp, so we update it rather than adding
+		// a duplicate synthetic close row.
+		skewFloor := issue.ClosedAt.Add(-time.Second)
+		for i, event := range events {
+			if event.EventType == "closed" && !event.CreatedAt.Before(skewFloor) &&
+				(current < 0 || event.CreatedAt.After(events[current].CreatedAt)) {
+				current = i
+			}
+		}
+	}
+	if current < 0 {
 		current = len(events)
 		events = append(events, platform.IssueEvent{
 			Repo: issue.Repo, IssueNumber: issue.Number, EventType: "closed", Summary: "closed this",

@@ -30,6 +30,7 @@ import (
 	"go.kenn.io/forge/internal/testutil/gitsafe"
 	"go.kenn.io/forge/internal/testutil/reposeed"
 	"go.kenn.io/forge/internal/testutil/testtmux"
+	"go.kenn.io/forge/internal/workspace/localruntime"
 	"go.kenn.io/forge/internal/workspace/worktreegit"
 
 	shellquote "github.com/kballard/go-shellquote"
@@ -5994,21 +5995,25 @@ func TestManagerEnsureTmuxHasSessionPrefix(t *testing.T) {
 	require.NoError(t, mgr.EnsureTmux(t.Context(), "sess-A", t.TempDir()))
 
 	argvs := readRecorderArgv(t, record)
-	require.Len(t, argvs, 3)
+	require.Len(t, argvs, 4)
 	assert.Equal(
 		[]string{"wrap", "has-session", "-t", "=sess-A"},
 		argvs[0],
 	)
 	assert.Equal(
-		[]string{"wrap", "list-sessions", "-F", tmuxSessionListFormat},
+		append([]string{"wrap"}, localruntime.TmuxSessionLifecycleOptionArgs("sess-A")...),
 		argvs[1],
+	)
+	assert.Equal(
+		[]string{"wrap", "list-sessions", "-F", tmuxSessionListFormat},
+		argvs[2],
 	)
 	assert.Equal(
 		[]string{
 			"wrap", "set-option", "-q", "-p", "-t", "sess-A",
 			"allow-passthrough", "on",
 		},
-		argvs[2],
+		argvs[3],
 	)
 }
 
@@ -7670,10 +7675,11 @@ func TestManagerEnsureTmuxCreatesSessionOnMiss(t *testing.T) {
 		[]string{"has-session", "-t", "=sess-B"},
 		argvs[0],
 	)
-	// new-session argv: "new-session -d -s sess-B -c /tmp/cwd <handoff>"
+	// new-session argv: "new-session -d -s sess-B -c /tmp/cwd <handoff> ; <lifecycle options>"
 	// where <handoff> is the /bin/sh env-file bootstrap that delivers
 	// the credential-sanitized environment and login shell to the pane.
-	require.Len(argvs[1], 7)
+	lifecycleArgs := localruntime.TmuxSessionLifecycleOptionArgs("sess-B")
+	require.Len(argvs[1], 8+len(lifecycleArgs))
 	assert.Equal("new-session", argvs[1][0])
 	assert.Equal("-d", argvs[1][1])
 	assert.Equal("-s", argvs[1][2])
@@ -7681,6 +7687,8 @@ func TestManagerEnsureTmuxCreatesSessionOnMiss(t *testing.T) {
 	assert.Equal("-c", argvs[1][4])
 	assert.Equal("/tmp/cwd", argvs[1][5])
 	assert.Contains(argvs[1][6], "/bin/sh ")
+	assert.Equal(";", argvs[1][7])
+	assert.Equal(lifecycleArgs, argvs[1][8:])
 	assert.Equal(
 		[]string{
 			"set-option", "-t", "sess-B",
@@ -8326,4 +8334,68 @@ func TestBitbucketDataCenterWorktreeBase(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "origin", base.Remote)
 	}
+}
+
+func TestManagerEnsureTmuxAndStartupLifecycleResistHostileUserConfig(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("tmux requires Unix")
+	}
+	tmuxPath, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Skip("tmux unavailable")
+	}
+	require := require.New(t)
+	ctx := t.Context()
+
+	dir := t.TempDir()
+	sock := filepath.Join(dir, "tmux.sock")
+	conf := filepath.Join(dir, "tmux.conf")
+	require.NoError(os.WriteFile(conf, []byte(
+		"set -g detach-on-destroy off\n"+
+			"set -g remain-on-exit on\n"+
+			"set -g destroy-unattached on\n",
+	), 0o600))
+	tmuxCmd := []string{tmuxPath, "-S", sock, "-f", conf}
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
+		defer cancel()
+		_ = exec.CommandContext(cleanupCtx, tmuxPath, "-S", sock, "kill-server").Run()
+	})
+
+	d := openTestDB(t)
+	mgr := newTestManager(t, d, t.TempDir())
+	mgr.SetTmuxCommand(tmuxCmd)
+
+	require.NoError(mgr.EnsureTmux(ctx, "forge-base-a", dir))
+	showOpt := func(args ...string) string {
+		t.Helper()
+		out, err := exec.CommandContext(ctx, tmuxPath, append([]string{"-S", sock}, args...)...).CombinedOutput()
+		require.NoError(err, string(out))
+		return strings.TrimSpace(string(out))
+	}
+	require.Equal("off", showOpt("show-options", "-qv", "-t", "forge-base-a", "destroy-unattached"))
+	require.Equal("on", showOpt("show-options", "-qv", "-t", "forge-base-a", "detach-on-destroy"))
+	require.Equal("off", showOpt("show-options", "-qv", "-t", "forge-base-a", "remain-on-exit"))
+
+	// Seed an existing owned session and an unowned session without Forge's
+	// overrides (simulating a pre-upgrade session on a shared user server).
+	out, err := exec.CommandContext(ctx, tmuxPath, "-S", sock,
+		"new-session", "-d", "-s", "forge-preexisting", "sleep 60", ";",
+		"set-option", "-q", "-t", "forge-preexisting", "destroy-unattached", "off", ";",
+		"set-option", "-q", "-t", "forge-preexisting", "@forge_owner", mgr.tmuxOwnerMarker(),
+	).CombinedOutput()
+	require.NoError(err, string(out))
+	out, err = exec.CommandContext(ctx, tmuxPath, "-S", sock,
+		"new-session", "-d", "-s", "user-own", "sleep 60", ";",
+		"set-option", "-q", "-t", "user-own", "destroy-unattached", "off",
+	).CombinedOutput()
+	require.NoError(err, string(out))
+
+	require.NoError(mgr.ApplyTmuxSessionLifecycle(ctx))
+	require.Equal("on", showOpt("show-options", "-qv", "-t", "forge-preexisting", "detach-on-destroy"))
+	require.Equal("off", showOpt("show-options", "-qv", "-t", "forge-preexisting", "remain-on-exit"))
+	require.Empty(showOpt("show-options", "-qv", "-t", "user-own", "detach-on-destroy"),
+		"shared server startup must not mutate unowned user sessions")
+	require.Equal("off", showOpt("show-options", "-gv", "detach-on-destroy"),
+		"shared server startup must not mutate global options")
 }

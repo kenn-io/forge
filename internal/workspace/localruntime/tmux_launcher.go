@@ -274,6 +274,9 @@ func (l tmuxLauncher) prepareExisting(ctx context.Context) (tmuxLaunchResult, er
 	if err := l.replaceLaunchMarker(ctx); err != nil {
 		return tmuxLaunchResult{}, err
 	}
+	if err := l.run(ctx, l.sessionLifecycleCommand()); err != nil {
+		return tmuxLaunchResult{}, fmt.Errorf("configure tmux session lifecycle: %w", err)
+	}
 	if l.ConfigureServer {
 		if err := l.run(ctx, l.globalPassthroughCommand()); err != nil {
 			return tmuxLaunchResult{}, fmt.Errorf("configure global tmux passthrough: %w", err)
@@ -585,7 +588,8 @@ func (l tmuxLauncher) newSessionCommand(paneCommand string) []string {
 	if l.CWD != "" {
 		command = append(command, "-c", l.CWD)
 	}
-	command = append(command, paneCommand)
+	command = append(command, paneCommand, ";")
+	command = append(command, TmuxSessionLifecycleOptionArgs(l.Session)...)
 	if l.OwnerMarker != "" {
 		command = append(
 			command,
@@ -601,6 +605,26 @@ func (l tmuxLauncher) newSessionCommand(paneCommand string) []string {
 		)
 	}
 	return command
+}
+
+// TmuxSessionLifecycleOptionArgs returns the per-session options Forge sets on
+// its own sessions so user ~/.tmux.conf defaults cannot break session lifetime
+// or redirect a terminal to another workspace's session:
+//   - destroy-unattached off keeps detached sessions alive right after creation.
+//   - detach-on-destroy on detaches the client when its session ends instead of
+//     switching it to another session on the same server.
+//   - remain-on-exit off lets an exited pane close its session instead of
+//     staying alive as a dead pane.
+func TmuxSessionLifecycleOptionArgs(session string) []string {
+	return []string{
+		"set-option", "-q", "-t", session, "destroy-unattached", "off", ";",
+		"set-option", "-q", "-t", session, "detach-on-destroy", "on", ";",
+		"set-option", "-q", "-t", session, "remain-on-exit", "off",
+	}
+}
+
+func (l tmuxLauncher) sessionLifecycleCommand() []string {
+	return append(slices.Clone(l.TmuxCommand), TmuxSessionLifecycleOptionArgs(l.Session)...)
 }
 
 func (l tmuxLauncher) hideStatusCommand() []string {
@@ -669,7 +693,10 @@ func TmuxClipboardArgs(command []string, configureServer bool) []string {
 			client + ` delete-buffer -b "forge-clipboard-$$"`
 		native := "send-keys -X copy-pipe-and-cancel"
 		binding := "bind-key -T " + table + " MouseDragEnd1Pane "
-		stock := `[ "$(` + client + ` list-keys -T ` + table + ` MouseDragEnd1Pane)" = ` + shellquote.Join(binding+native) + ` ]`
+		// tmux 3.7+ aligns list-keys columns with repeated spaces, so normalize
+		// runs of spaces/tabs using POSIX sh builtins (no external tools, which
+		// keeps working when PATH is empty).
+		stock := `IFS=' 	'; set -f; set -- $(` + client + ` list-keys -T ` + table + ` MouseDragEnd1Pane); [ "$*" = ` + shellquote.Join(binding+native) + ` ]`
 		reliable := "send-keys -X copy-pipe-and-cancel " + strconv.Quote(pipe)
 		guarded := binding + "if-shell -F " + strconv.Quote("#{&&:#{@forge_owner},#{!=:#{set-clipboard},off}}") + " " + strconv.Quote(reliable) + " " + strconv.Quote(native)
 		args = append(args, "if-shell", stock, guarded, ";")

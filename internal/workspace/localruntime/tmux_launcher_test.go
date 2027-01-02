@@ -194,7 +194,6 @@ func TestTmuxLauncherCanHideStatusOnNewSessions(t *testing.T) {
 	hideStatus := launcher.hideStatusCommand()
 
 	assert.NotContains(newSession, "status")
-	assert.NotContains(newSession, "off")
 	assert.True(containsArgvSequence(hideStatus, []string{
 		"set-option", "-q", "-t", "kenn-forge-test", "status", "off",
 	}))
@@ -985,5 +984,157 @@ func TestTmuxLauncherDeliversDragClipboardDuringRedraw(t *testing.T) {
 				return len(strings.Fields(run("list-buffers", "-F", "#{buffer_name}"))) == 1
 			}, 5*time.Second, 20*time.Millisecond, "clipboard delivery must leave only the normal copy buffer")
 		})
+	}
+}
+
+func TestTmuxLauncherProtectsSessionsFromUserTmuxConfig(t *testing.T) {
+	if privateTmuxOwner == nil {
+		t.Skip("tmux requires Unix")
+	}
+	tmuxPath, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Skip("tmux unavailable")
+	}
+	require := require.New(t)
+	ctx := t.Context()
+
+	dir := t.TempDir()
+	sock := filepath.Join(dir, "tmux.sock")
+	conf := filepath.Join(dir, "tmux.conf")
+	require.NoError(os.WriteFile(conf, []byte(
+		"set -g detach-on-destroy off\n"+
+			"set -g remain-on-exit on\n"+
+			"set -g destroy-unattached on\n",
+	), 0o600))
+	tmuxCmd := []string{tmuxPath, "-S", sock, "-f", conf}
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
+		defer cancel()
+		_ = exec.CommandContext(cleanupCtx, tmuxPath, "-S", sock, "kill-server").Run()
+	})
+
+	markerFile := filepath.Join(dir, "ws-b-typed.txt")
+	launcherB := tmuxLauncher{
+		TmuxCommand: tmuxCmd,
+		Session:     "forge-ws-b",
+		OwnerMarker: "owner-1",
+		Pane: tmuxAgentEnvPolicy.paneEnvironment(os.Environ(), []string{
+			"/bin/sh", "-c", "cat > " + shellquote.Join(markerFile),
+		}, nil),
+	}
+	_, err = launcherB.prepare(ctx)
+	require.NoError(err, "destroy-unattached on must not kill a new session")
+
+	exitSignal := filepath.Join(dir, "exit-a")
+	launcherA := tmuxLauncher{
+		TmuxCommand: tmuxCmd,
+		Session:     "forge-ws-a",
+		OwnerMarker: "owner-1",
+		Pane: tmuxAgentEnvPolicy.paneEnvironment(os.Environ(), []string{
+			"/bin/sh", "-c", "while [ ! -e " + shellquote.Join(exitSignal) + " ]; do sleep 0.05; done",
+		}, nil),
+	}
+	preparedA, err := launcherA.prepare(ctx)
+	require.NoError(err)
+
+	sessionA, err := startTmuxAttachSession(SessionInfo{TmuxSession: launcherA.Session}, preparedA.AttachCommand, dir, nil)
+	require.NoError(err)
+	go sessionA.watch()
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
+		defer cancel()
+		_ = sessionA.stop(cleanupCtx)
+		waitSessionDone(sessionA)
+	})
+
+	require.Eventually(func() bool {
+		out, err := launcherA.output(ctx, append(slices.Clone(tmuxCmd), "list-clients", "-t", launcherA.Session))
+		return err == nil && len(bytes.TrimSpace(out)) > 0
+	}, 5*time.Second, 20*time.Millisecond)
+
+	// End workspace A's process. remain-on-exit off must close the session,
+	// and detach-on-destroy on must end sessionA's attach client instead of
+	// switching it into workspace B's session.
+	require.NoError(os.WriteFile(exitSignal, nil, 0o600))
+	select {
+	case <-sessionA.done:
+	case <-time.After(5 * time.Second):
+		require.FailNow("attach client did not detach when workspace A ended (likely switched to workspace B or stayed on dead pane)")
+	}
+
+	existsA, err := launcherA.sessionExists(ctx)
+	require.NoError(err)
+	require.False(existsA, "exited session must not remain open as a dead pane")
+
+	existsB, err := launcherB.sessionExists(ctx)
+	require.NoError(err)
+	require.True(existsB, "sibling workspace session must stay alive")
+	_, statErr := os.Stat(markerFile)
+	require.True(os.IsNotExist(statErr) || func() bool {
+		data, _ := os.ReadFile(markerFile)
+		return len(data) == 0
+	}(), "sibling workspace must not receive input from exited session")
+
+	// Existing sessions adopted via prepareExisting also get the lifecycle options.
+	out, err := exec.CommandContext(ctx, tmuxPath, "-S", sock,
+		"new-session", "-d", "-s", "forge-existing", "sleep 60", ";",
+		"set-option", "-q", "-t", "forge-existing", "destroy-unattached", "off", ";",
+		"set-option", "-q", "-t", "forge-existing", "@forge_owner", "owner-1",
+	).CombinedOutput()
+	require.NoError(err, string(out))
+	launcherExisting := tmuxLauncher{
+		TmuxCommand: tmuxCmd,
+		Session:     "forge-existing",
+		OwnerMarker: "owner-1",
+		Pane:        tmuxAgentEnvPolicy.paneEnvironment(os.Environ(), []string{"/bin/sh"}, nil),
+	}
+	_, err = launcherExisting.prepare(ctx)
+	require.NoError(err)
+	gotDetach, err := launcherExisting.output(ctx, append(slices.Clone(tmuxCmd), "show-options", "-qv", "-t", "forge-existing", "detach-on-destroy"))
+	require.NoError(err)
+	require.Equal("on", strings.TrimSpace(string(gotDetach)))
+	gotRemain, err := launcherExisting.output(ctx, append(slices.Clone(tmuxCmd), "show-options", "-qv", "-t", "forge-existing", "remain-on-exit"))
+	require.NoError(err)
+	require.Equal("off", strings.TrimSpace(string(gotRemain)))
+}
+
+func TestTmuxClipboardArgsMatchesTmux37ListKeysSpacing(t *testing.T) {
+	if privateTmuxOwner == nil {
+		t.Skip("private tmux servers are unavailable")
+	}
+	tmuxPath, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Skip("tmux unavailable")
+	}
+	require := require.New(t)
+	ctx := t.Context()
+
+	// Wrap real tmux so list-keys emits tmux 3.7+/3.8a column padding
+	// (two spaces after bind-key and extra spaces before MouseDragEnd1Pane).
+	wrapper := filepath.Join(t.TempDir(), "tmux-37")
+	wrapperBody := "#!/bin/sh\n" +
+		"for arg in \"$@\"; do\n" +
+		"  if [ \"$arg\" = list-keys ]; then\n" +
+		"    " + shellquote.Join(tmuxPath) + " \"$@\" | sed 's/^bind-key -T copy-mode MouseDragEnd1Pane /bind-key  -T copy-mode    MouseDragEnd1Pane /; s/^bind-key -T copy-mode-vi MouseDragEnd1Pane /bind-key  -T copy-mode-vi MouseDragEnd1Pane /'\n" +
+		"    exit $?\n" +
+		"  fi\n" +
+		"done\n" +
+		"exec " + shellquote.Join(tmuxPath) + " \"$@\"\n"
+	require.NoError(os.WriteFile(wrapper, []byte(wrapperBody), 0o755))
+
+	launcher := tmuxLauncher{
+		TmuxCommand:     privateTmuxOwner.Command(t, wrapper),
+		Session:         "clipboard-tmux37",
+		OwnerMarker:     "clipboard-owner",
+		ConfigureServer: true,
+		Pane:            tmuxAgentEnvPolicy.paneEnvironment(os.Environ(), []string{"/bin/sh"}, nil),
+	}
+	_, err = launcher.prepare(ctx)
+	require.NoError(err)
+
+	for _, table := range []string{"copy-mode", "copy-mode-vi"} {
+		out, err := launcher.output(ctx, append(slices.Clone(launcher.TmuxCommand), "list-keys", "-T", table, "MouseDragEnd1Pane"))
+		require.NoError(err)
+		require.Contains(string(out), "load-buffer -w", "clipboard fix must install for %s with tmux 3.7+ spacing", table)
 	}
 }

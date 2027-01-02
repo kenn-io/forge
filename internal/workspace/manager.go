@@ -5091,6 +5091,9 @@ func (m *Manager) EnsureTmux(
 		return fmt.Errorf("tmux has-session: %w", err)
 	}
 	if exists {
+		if err := m.applyTmuxSessionLifecycleOptions(ctx, session); err != nil {
+			return err
+		}
 		return m.configureTmuxSession(ctx, session)
 	}
 	return m.newTmuxSession(ctx, session, cwd)
@@ -5583,13 +5586,14 @@ func (m *Manager) newTmuxSession(
 			cleanupHandoff()
 		}
 	}()
-	cmd := m.tmuxExec(
-		ctx,
+	args := append([]string{
 		"new-session", "-d",
 		"-s", session,
 		"-c", cwd,
 		paneCommand,
-	)
+		";",
+	}, localruntime.TmuxSessionLifecycleOptionArgs(session)...)
+	cmd := m.tmuxExec(ctx, args...)
 	if err := runBuiltCmd(ctx, cmd); err != nil {
 		return err
 	}
@@ -5802,6 +5806,39 @@ func (m *Manager) ApplyTmuxGraphics(ctx context.Context) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// ApplyTmuxSessionLifecycle enforces Forge's required per-session lifecycle
+// options on retained Forge sessions so user ~/.tmux.conf defaults cannot
+// redirect detached clients or leave exited panes open after a restart.
+func (m *Manager) ApplyTmuxSessionLifecycle(ctx context.Context) error {
+	dedicatedServer := config.IsDefaultTmuxCommand(m.tmuxCmd)
+	infos, err := m.listTmuxSessionInfos(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, info := range infos {
+		if !dedicatedServer && info.owner != m.tmuxOwnerMarker() {
+			continue
+		}
+		if err := m.applyTmuxSessionLifecycleOptions(ctx, info.name); err != nil {
+			errs = append(errs, fmt.Errorf("session %q: %w", info.name, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (m *Manager) applyTmuxSessionLifecycleOptions(
+	ctx context.Context, session string,
+) error {
+	if err := runBuiltCmd(
+		ctx,
+		m.tmuxExec(ctx, localruntime.TmuxSessionLifecycleOptionArgs(session)...),
+	); err != nil {
+		return fmt.Errorf("configure tmux session lifecycle: %w", err)
+	}
+	return nil
 }
 
 // ApplyTmuxClipboard repairs drag copies for retained Forge sessions. Only the

@@ -366,10 +366,10 @@ func TestTmuxWrapperNewSession(t *testing.T) {
 		}
 	}
 
-	// "wrap" prefix, then "new-session -d -s <id> -c <path> <handoff>"
+	// "wrap" prefix, then "new-session -d -s <id> -c <path> <handoff> ; <lifecycle options>"
 	// where <handoff> is the /bin/sh env-file bootstrap that delivers
 	// the credential-sanitized environment and login shell to the pane.
-	require.Len(newSession, 8)
+	require.GreaterOrEqual(len(newSession), 9)
 	assert.Equal("wrap", newSession[0])
 	assert.Equal("new-session", newSession[1])
 	assert.Equal("-d", newSession[2])
@@ -378,6 +378,7 @@ func TestTmuxWrapperNewSession(t *testing.T) {
 	assert.Equal("-c", newSession[5])
 	assert.NotEmpty(newSession[6])
 	assert.Contains(newSession[7], "/bin/sh ")
+	assert.Equal(";", newSession[8])
 }
 
 func TestWorkspaceResponseIncludesTmuxWorkingState(t *testing.T) {

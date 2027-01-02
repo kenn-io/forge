@@ -681,9 +681,14 @@ func (a *Attachment) Write(data []byte) error {
 	}
 	a.writeMu.Lock()
 	defer a.writeMu.Unlock()
-	return json.MarshalEncode(a.enc, Request{
-		Type: RequestInput, Token: a.token, Data: data,
-	})
+	for chunk := range slices.Chunk(data, maxOwnerInputSize) {
+		if err := json.MarshalEncode(a.enc, Request{
+			Type: RequestInput, Token: a.token, Data: chunk,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (a *Attachment) Resize(geometry ptysize.Geometry) error {

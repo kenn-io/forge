@@ -130,6 +130,35 @@ describe("RepoBrowserFeature", () => {
     expect(new URL(image.getAttribute("src") ?? "").searchParams.get("path")).toBe("assets/logo.png");
   });
 
+  it("matches NFC wiki links against NFD repository paths while keeping the stored path", async () => {
+    const nfdPath = "notes/Cafe\u0301.md";
+    const base = testClient({
+      readmeBlobResponse: Promise.resolve(blobResponse("README.md", "See [[Caf\u00e9]].\n")),
+    });
+    const client = {
+      GET: vi.fn<RouteMethod>((path, options) => {
+        if (path.endsWith("/browser/last-changed")) return Promise.resolve(lastChangedResponse("main-sha"));
+        if (!path.endsWith("/browser/tree")) return base.GET(path, options);
+        return Promise.resolve({
+          data: {
+            repo,
+            ref: { type: "branch", name: "main", sha: "main-sha", stale: false },
+            entries: [
+              { path: "README.md", type: "blob", size: 30 },
+              { path: nfdPath, type: "blob", size: 20 },
+            ],
+            truncated: false,
+          },
+          response: new Response(null, { status: 200 }),
+        });
+      }),
+    };
+    render(RepoBrowserFeature, { props: { client, route, onRouteChange: vi.fn() } });
+
+    const link = await screen.findByRole("link", { name: "Caf\u00e9" });
+    expect(link.getAttribute("data-doc-link")).toBe(nfdPath);
+  });
+
   // An HTML parser replaces NUL in an attribute, so such a path in a rendered
   // link could name another file.
   it("keeps names that are not UTF-8 out of rendered note links", async () => {

@@ -3065,13 +3065,32 @@ func TestAPIGetDiffReportsSyncedDiffHeadSHA(t *testing.T) {
 	require := require.New(t)
 	assert := assert.New(t)
 
-	client, _, _, headSHA, _ := setupTestServerWithClones(t)
+	client, _, mergeBase, headSHA, commitSHAs := setupTestServerWithClones(t)
 	resp, err := client.HTTP.GetPullDiffWithResponse(t.Context(), &generated.GetPullDiffRequestOptions{PathParams: &generated.GetPullDiffPath{Provider: "gh", Owner: "acme", Name: "widget", Number: int64(1)}})
 	require.NoError(err)
 	require.Equal(http.StatusOK, resp.StatusCode)
 	require.NotNil(resp.JSON200)
 	require.NotNil(resp.JSON200.DiffHeadSha)
 	assert.Equal(headSHA, *resp.JSON200.DiffHeadSha)
+	require.NotNil(resp.JSON200.FromSha)
+	require.NotNil(resp.JSON200.ToSha)
+	assert.Equal(mergeBase, *resp.JSON200.FromSha)
+	assert.Equal(headSHA, *resp.JSON200.ToSha)
+
+	if len(commitSHAs) >= 2 {
+		commit := commitSHAs[0]
+		scoped, err := client.HTTP.GetPullDiffWithResponse(t.Context(), &generated.GetPullDiffRequestOptions{
+			PathParams: &generated.GetPullDiffPath{Provider: "gh", Owner: "acme", Name: "widget", Number: int64(1)},
+			Query:      &generated.GetPullDiffQuery{Commit: &commit},
+		})
+		require.NoError(err)
+		require.Equal(http.StatusOK, scoped.StatusCode)
+		require.NotNil(scoped.JSON200)
+		require.NotNil(scoped.JSON200.FromSha)
+		require.NotNil(scoped.JSON200.ToSha)
+		assert.Equal(commit, *scoped.JSON200.ToSha)
+		assert.NotEqual(commit, *scoped.JSON200.FromSha)
+	}
 }
 
 func TestAPIGetFilePreview_ReturnsHeadContent(t *testing.T) {

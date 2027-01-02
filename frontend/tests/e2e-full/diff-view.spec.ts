@@ -2481,6 +2481,112 @@ test.describe("diff view", () => {
       .toBeGreaterThan(1300);
   });
 
+  test("rich preview renders YAML front matter, joined wrapped lines, aligned tables, and relative links/images per commit", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    const oldSHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const newSHA = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const frontmatterDiff: DiffResult = withServerDiffData({
+      stale: false,
+      whitespace_only_count: 0,
+      from_sha: oldSHA,
+      to_sha: newSHA,
+      files: [
+        {
+          path: "docs/guide.md",
+          old_path: "docs/guide.md",
+          status: "modified",
+          is_binary: false,
+          is_generated: false,
+          is_whitespace_only: false,
+          additions: 2,
+          deletions: 2,
+          hunks: [
+            {
+              old_start: 1,
+              old_count: 13,
+              new_start: 1,
+              new_count: 13,
+              lines: [
+                { type: "context", content: "---", old_num: 1, new_num: 1 },
+                { type: "delete", content: "title: Old Guide", old_num: 2 },
+                { type: "add", content: "title: New Guide", new_num: 2 },
+                { type: "context", content: "---", old_num: 3, new_num: 3 },
+                { type: "context", content: "", old_num: 4, new_num: 4 },
+                { type: "context", content: "Wrapped line one", old_num: 5, new_num: 5 },
+                { type: "context", content: "wrapped line two.", old_num: 6, new_num: 6 },
+                { type: "context", content: "", old_num: 7, new_num: 7 },
+                { type: "context", content: "| Metric | Value |", old_num: 8, new_num: 8 },
+                { type: "context", content: "| :--- | ---: |", old_num: 9, new_num: 9 },
+                { type: "context", content: "| Count | 42 |", old_num: 10, new_num: 10 },
+                { type: "context", content: "", old_num: 11, new_num: 11 },
+                {
+                  type: "delete",
+                  content: "See [install](install.md) and ![diagram](../assets/diagram.png).",
+                  old_num: 12,
+                },
+                {
+                  type: "add",
+                  content: "See [install](install.md) and ![diagram](../assets/diagram.png) today.",
+                  new_num: 12,
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const pngBytes = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==",
+      "base64",
+    );
+    await page.route("**/api/v1/repo/**/browser/asset**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: pngBytes,
+      });
+    });
+
+    await mockDiffApi(page, frontmatterDiff);
+    await navigateToDiff(page);
+    await waitForDiffLoaded(page);
+
+    await openDiffFilterMenu(page);
+    await page.getByRole("switch", { name: "Rich preview" }).click();
+    await page.getByRole("switch", { name: "Side-by-side diffs" }).click();
+
+    const preview = page.locator('[data-file-path="docs/guide.md"] .kit-markdown-diff__surface--split');
+    await expect(preview).toBeVisible();
+    await expect(preview.locator('[data-markdown-rich-side="before"] pre')).toContainText("title: Old Guide");
+    await expect(preview.locator('[data-markdown-rich-side="after"] pre')).toContainText("title: New Guide");
+    await expect(preview.locator("h2")).toHaveCount(0);
+    await expect(preview.locator("p br")).toHaveCount(0);
+
+    await expect
+      .poll(() =>
+        preview
+          .locator('[data-markdown-rich-side="after"] td[align="right"]')
+          .evaluate((el) => getComputedStyle(el).textAlign),
+      )
+      .toBe("right");
+
+    const beforeImg = preview.locator('[data-markdown-rich-side="before"] img[alt="diagram"]');
+    const afterImg = preview.locator('[data-markdown-rich-side="after"] img[alt="diagram"]');
+    await expect(beforeImg).toHaveAttribute("src", new RegExp(`ref_sha=${oldSHA}`));
+    await expect(beforeImg).toHaveAttribute("src", /path=assets%2Fdiagram\.png/);
+    await expect(afterImg).toHaveAttribute("src", new RegExp(`ref_sha=${newSHA}`));
+    await expect.poll(() => afterImg.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
+
+    const beforeLink = preview.locator('[data-markdown-rich-side="before"] a', { hasText: "install" });
+    const afterLink = preview.locator('[data-markdown-rich-side="after"] a', { hasText: "install" });
+    await expect(beforeLink).toHaveAttribute("href", new RegExp(`ref_sha=${oldSHA}`));
+    await expect(beforeLink).toHaveAttribute("href", /path=docs%2Finstall\.md/);
+    await expect(afterLink).toHaveAttribute("href", new RegExp(`ref_sha=${newSHA}`));
+    await expect(afterLink).toHaveAttribute("href", /path=docs%2Finstall\.md/);
+  });
+
   test("rich preview gives standalone block additions and deletions visible fills", async ({ page }) => {
     await mockDiffApi(page, blockFillMarkdownDiff);
     await navigateToDiff(page);

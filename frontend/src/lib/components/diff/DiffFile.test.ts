@@ -761,6 +761,92 @@ describe("DiffFile", () => {
     });
   });
 
+  it("resolves relative links and images in split markdown rich preview using old and new SHAs", async () => {
+    const oldSHA = "1111111111111111111111111111111111111111";
+    const newSHA = "2222222222222222222222222222222222222222";
+    const file = makeFile({ path: "docs/guide.md", old_path: "docs/guide.md" });
+    const diffWithSHAs = createDiffStore({ runtime });
+    diffWithSHAs.setRichPreview(true);
+    diffWithSHAs.setViewMode("split");
+    vi.spyOn(diffWithSHAs, "getDiff").mockReturnValue({
+      stale: false,
+      whitespace_only_count: 0,
+      files: [file],
+      diff_head_sha: newSHA,
+      from_sha: oldSHA,
+      to_sha: newSHA,
+    });
+    vi.spyOn(diffWithSHAs, "loadFileContextPreviews").mockImplementation((_owner, _name, _number, source, cb) => {
+      cb?.onSuccess?.({
+        old: textPreview(
+          source.path,
+          "---\ntitle: Before\n---\n\nLine one\nline two.\n\nSee [install](install.md) and ![setup](../assets/setup.png).\n",
+        ),
+        new: textPreview(
+          source.path,
+          "---\ntitle: After\n---\n\nLine one\nline two.\n\nSee [install](install.md) and ![setup](../assets/setup.png).\n",
+        ),
+      });
+      cb?.onSettled?.();
+    });
+    render(DiffFile, {
+      props: {
+        runtime,
+        file,
+        provider: "github",
+        platformHost: "github.com",
+        owner: uniqueOwner(),
+        name: "widgets",
+        repoPath: "acme/widgets",
+        number: 1,
+        diffHeadSHA: newSHA,
+      },
+      context: new Map([
+        [
+          STORES_KEY,
+          {
+            diff: diffWithSHAs,
+            diffReviewDraft: {
+              getComments: () => [],
+              isFromOlderCommit: () => false,
+              isSubmitting: () => false,
+              getError: () => null,
+              createComment: () => {},
+              deleteComment: () => Promise.resolve(true),
+              editComment: () => Promise.resolve(true),
+              setCommentEditState: vi.fn(),
+              holdUnsentText: () => () => {},
+            },
+            detail: { replyToDiscussion: () => {} },
+          },
+        ],
+      ]),
+    });
+
+    await waitFor(() => {
+      const beforePanes = [...document.querySelectorAll('[data-markdown-rich-side="before"]')];
+      const afterPanes = [...document.querySelectorAll('[data-markdown-rich-side="after"]')];
+      expect(beforePanes.length).toBeGreaterThan(0);
+      expect(afterPanes.length).toBeGreaterThan(0);
+      expect(document.querySelector('[data-markdown-rich-side="before"] pre')?.textContent).toContain("title: Before");
+      expect(document.querySelector('[data-markdown-rich-side="after"] pre')?.textContent).toContain("title: After");
+      expect(document.querySelector('[data-markdown-rich-side="before"] h2')).toBeNull();
+      expect(document.querySelector('[data-markdown-rich-side="before"] br')).toBeNull();
+      const beforeImg = document.querySelector('[data-markdown-rich-side="before"] img');
+      const afterImg = document.querySelector('[data-markdown-rich-side="after"] img');
+      expect(beforeImg?.getAttribute("src")).toContain(`ref_sha=${oldSHA}`);
+      expect(beforeImg?.getAttribute("src")).toContain("path=assets%2Fsetup.png");
+      expect(afterImg?.getAttribute("src")).toContain(`ref_sha=${newSHA}`);
+      expect(afterImg?.getAttribute("src")).toContain("path=assets%2Fsetup.png");
+      const beforeLink = document.querySelector('[data-markdown-rich-side="before"] a');
+      const afterLink = document.querySelector('[data-markdown-rich-side="after"] a');
+      expect(beforeLink?.getAttribute("href")).toContain(`ref_sha=${oldSHA}`);
+      expect(beforeLink?.getAttribute("href")).toContain("path=docs%2Finstall.md");
+      expect(afterLink?.getAttribute("href")).toContain(`ref_sha=${newSHA}`);
+      expect(afterLink?.getAttribute("href")).toContain("path=docs%2Finstall.md");
+    });
+  });
+
   it("does not classify inactive markdown review threads as unavailable", async () => {
     const visibleObserver = (globalThis as GlobalWithIO).IntersectionObserver;
     class InactiveIntersectionObserverStub {

@@ -103,9 +103,17 @@
   // Building parses the whole file. Each step depends on the last by value, so a
   // reply or resolve that leaves the anchored lines alone only re-places threads.
   const anchorSplitLines = $derived(documents ? JSON.stringify(resolveAnchorSplitLines(file, reviewThreads)) : null);
+  const oldRefSHA = $derived(diffStore.getDiff()?.from_sha);
+  const newRefSHA = $derived(diffStore.getDiff()?.to_sha || diffHeadSHA);
   const documentBlocks = $derived(
     documents && anchorSplitLines !== null
-      ? buildMarkdownRichPreview(documents, repoContext, JSON.parse(anchorSplitLines)).blocks
+      ? buildMarkdownRichPreview(documents, repoContext, {
+          ...JSON.parse(anchorSplitLines),
+          filePath: file.path,
+          oldFilePath: file.old_path || file.path,
+          oldRefSHA,
+          newRefSHA,
+        }).blocks
       : null,
   );
   const markdownPreview = $derived(documentBlocks ? anchorReviewThreads(documentBlocks, reviewThreads) : null);
@@ -440,6 +448,16 @@
   .preview-shell {
     min-height: 140px;
     background: var(--bg-surface);
+  }
+
+  .preview-shell :global(.kit-markdown-diff__prose th[align="center"]),
+  .preview-shell :global(.kit-markdown-diff__prose td[align="center"]) {
+    text-align: center;
+  }
+
+  .preview-shell :global(.kit-markdown-diff__prose th[align="right"]),
+  .preview-shell :global(.kit-markdown-diff__prose td[align="right"]) {
+    text-align: right;
   }
 
   /* A full-width strip under the filename bar, its icon in line with the bar's chevron. */

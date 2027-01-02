@@ -77,6 +77,30 @@ describe("buildIssueCompletionSource", () => {
     expect(result?.options[0]?.apply).toBe("household-identity/#rent");
   });
 
+  test.each([
+    ["Tool Box#91wk", "uid-toolbox", "Tool Box/#91wk", "[Tool Box/#91wk](kata://issue/uid-toolbox)"],
+    ["2026 plan#91wk", "uid-2026", "2026 plan/#91wk", "[2026 plan/#91wk](kata://issue/uid-2026)"],
+    ["Büro#91wk", "uid-buero", "Büro/#91wk", "[Büro/#91wk](kata://issue/uid-buero)"],
+    ["Team [Core]#91wk", "uid/1", "Team [Core]/#91wk", "[Team \\[Core\\]/#91wk](kata://issue/uid%2F1)"],
+  ])(
+    "emits a markdown kata link when project identity %s cannot parse as a plain reference",
+    async (qualified_id, uid, expectedLabel, expectedApply) => {
+      const { source } = makeSource([
+        reference({
+          uid,
+          qualified_id,
+          short_id: "91wk",
+          project_name: qualified_id.slice(0, qualified_id.lastIndexOf("#")),
+        }),
+      ]);
+
+      const result = await complete(source, "see #91");
+
+      expect(result?.options[0]?.label).toBe(expectedLabel);
+      expect(result?.options[0]?.apply).toBe(expectedApply);
+    },
+  );
+
   test("filters qualified completion results to the requested project", async () => {
     const { source, searchReferences } = makeSource([
       reference(),

@@ -834,15 +834,22 @@
     onOpenKataReference?.(reference, project, folderDaemon(), kind);
   }
 
-  function folderDaemon(): string | undefined {
+  const shownFolderKataLinks = $derived(Boolean(folderDaemonFor(shownFolder)));
+
+  function folderDaemonFor(folderID: string | null): string | undefined {
+    if (!folderID) return undefined;
     // Until the roster loads, trust the binding. The server refuses a daemon
     // that is no longer configured.
-    if (!kataDaemons.loaded()) return activeFolder?.daemon;
+    if (!kataDaemons.loaded()) return folders.find((folder) => folder.id === folderID)?.daemon;
     return effectiveDocsFolderDaemon(
       folders,
-      route.folder,
+      folderID,
       kataDaemons.daemons().map((daemon) => daemon.id),
     );
+  }
+
+  function folderDaemon(): string | undefined {
+    return folderDaemonFor(route.folder);
   }
 
   $effect(() => {
@@ -1884,6 +1891,7 @@
                 index: folderIndex,
                 buildDocURL,
                 buildBlobURL,
+                enableKataLinks: shownFolderKataLinks,
               }}
               onState={handleMarkdownState}
               onSelectDoc={selectDoc}

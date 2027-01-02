@@ -2911,6 +2911,8 @@ func (s *Handler) getDiffRouteCore(ctx context.Context, input *getDiffInput) (*g
 		WhitespaceOnlyCount: result.WhitespaceOnlyCount,
 		Files:               result.Files,
 		DiffHeadSHA:         resolved.diffSHAs.DiffHeadSHA,
+		FromSHA:             resolved.fromSHA,
+		ToSHA:               resolved.toSHA,
 	}}, *resolved.diffSHAs, nil
 }
 

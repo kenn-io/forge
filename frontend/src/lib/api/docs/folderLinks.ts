@@ -37,6 +37,10 @@ export interface ImageIndex {
 
 const MD_EXT = /\.(md|markdown)$/i;
 
+export function normalizeLinkKey(value: string): string {
+  return value.normalize("NFC").toLowerCase();
+}
+
 export function buildFolderIndex(tree: TreeNode | null): FolderIndex {
   const byPath = new Map<string, string>();
   const byBasename = new Map<string, string[]>();
@@ -47,12 +51,12 @@ export function buildFolderIndex(tree: TreeNode | null): FolderIndex {
   function walk(node: TreeNode) {
     if (!node.is_dir && MD_EXT.test(node.name)) {
       const path = node.rel_path;
-      const lowerPath = path.toLowerCase();
+      const lowerPath = normalizeLinkKey(path);
       const pathNoExt = lowerPath.replace(MD_EXT, "");
       // Index both with and without extension for forgiving matches.
       byPath.set(lowerPath, path);
       byPath.set(pathNoExt, path);
-      const basename = node.name.replace(MD_EXT, "").toLowerCase();
+      const basename = normalizeLinkKey(node.name).replace(MD_EXT, "");
       const existing = byBasename.get(basename) ?? [];
       existing.push(path);
       byBasename.set(basename, existing);
@@ -69,23 +73,30 @@ export function buildImageIndex(paths: readonly string[]): ImageIndex {
   const byPath = new Map<string, string>();
   const byName = new Map<string, string>();
   for (const path of paths) {
-    const lowerPath = path.toLowerCase();
+    const nfcPath = path.normalize("NFC");
+    const lowerPath = normalizeLinkKey(path);
     // chart.png and Chart.png can both exist, so an exact name wins.
     if (!byPath.has(lowerPath)) byPath.set(lowerPath, path);
-    byPath.set(path, path);
+    byPath.set(nfcPath, path);
     const name = lowerPath.slice(lowerPath.lastIndexOf("/") + 1);
     if (!byName.has(name)) byName.set(name, path);
   }
   return { byPath, byName };
 }
 
+export function lookupImagePath(path: string, images: ImageIndex): string | null {
+  return images.byPath.get(path.normalize("NFC")) ?? images.byPath.get(normalizeLinkKey(path)) ?? null;
+}
+
 // Resolve ![[image.png]]: next to the note, then from the folder root, then
 // for a bare name the first image anywhere in the folder.
 export function resolveImageEmbed(target: string, currentPath: string, images: ImageIndex): string | null {
-  const find = (path: string) => images.byPath.get(path) ?? images.byPath.get(path.toLowerCase());
-  const beside = joinFolderPath(currentPath, target);
-  const found = (beside === null ? undefined : find(beside)) ?? find(target);
-  return found ?? (target.includes("/") ? null : (images.byName.get(target.toLowerCase()) ?? null));
+  const normalizedTarget = target.normalize("NFC");
+  const beside = joinFolderPath(currentPath, normalizedTarget);
+  const found = (beside === null ? null : lookupImagePath(beside, images)) ?? lookupImagePath(normalizedTarget, images);
+  return (
+    found ?? (normalizedTarget.includes("/") ? null : (images.byName.get(normalizeLinkKey(normalizedTarget)) ?? null))
+  );
 }
 
 export function parseWikilink(inner: string): WikilinkTarget {
@@ -108,17 +119,80 @@ export function parseWikilink(inner: string): WikilinkTarget {
   return parsed;
 }
 
-export function resolveWikilink(target: string, index: FolderIndex): WikilinkResolution {
-  const lowered = target.toLowerCase();
-  // Path-qualified target (contains "/" or has explicit .md extension) → exact lookup.
-  if (lowered.includes("/") || MD_EXT.test(lowered)) {
-    const direct = index.byPath.get(lowered) ?? index.byPath.get(lowered.replace(MD_EXT, ""));
-    return direct ? { kind: "resolved", path: direct } : { kind: "missing" };
+function lookupNotePath(candidate: string, index: FolderIndex): string | undefined {
+  const key = normalizeLinkKey(candidate);
+  return index.byPath.get(key) ?? index.byPath.get(key.replace(MD_EXT, ""));
+}
+
+function resolveCandidates(candidates: readonly string[], requestedExt: string | null): WikilinkResolution {
+  if (candidates.length === 0) return { kind: "missing" };
+  if (candidates.length === 1) return { kind: "resolved", path: candidates[0]! };
+  if (requestedExt) {
+    const exactExt = candidates.filter((path) => normalizeLinkKey(path).endsWith(requestedExt));
+    if (exactExt.length === 1) return { kind: "resolved", path: exactExt[0]! };
+    if (exactExt.length > 1) return { kind: "ambiguous", candidates: exactExt };
   }
-  const matches = index.byBasename.get(lowered) ?? [];
-  if (matches.length === 0) return { kind: "missing" };
-  if (matches.length === 1) return { kind: "resolved", path: matches[0]! };
-  return { kind: "ambiguous", candidates: [...matches] };
+  return { kind: "ambiguous", candidates: [...candidates] };
+}
+
+export function resolveWikilink(target: string, index: FolderIndex, currentDocPath = ""): WikilinkResolution {
+  const cleaned = target.trim().normalize("NFC");
+  if (!cleaned) return { kind: "missing" };
+  const lowered = cleaned.toLowerCase();
+  const extMatch = MD_EXT.exec(lowered);
+  const requestedExt = extMatch ? extMatch[0] : null;
+  const withoutExt = requestedExt ? lowered.slice(0, -requestedExt.length) : lowered;
+
+  // Bare filename (no "/"): exact root path when an extension is given,
+  // then fall back to basename lookup anywhere in the folder.
+  if (!cleaned.includes("/")) {
+    if (requestedExt) {
+      const direct = index.byPath.get(lowered);
+      if (direct) return { kind: "resolved", path: direct };
+    }
+    return resolveCandidates(index.byBasename.get(withoutExt) ?? [], requestedExt);
+  }
+
+  const isExplicitRelative =
+    cleaned.startsWith("./") || cleaned.startsWith("../") || cleaned === "." || cleaned === "..";
+  const isRootAnchored = cleaned.startsWith("/");
+
+  // 1. Full path from folder root (unless explicitly relative like ../Deploy).
+  if (!isExplicitRelative) {
+    const rootTarget = isRootAnchored ? cleaned.replace(/^\/+/, "") : cleaned;
+    if (rootTarget) {
+      const direct = lookupNotePath(rootTarget, index);
+      if (direct) return { kind: "resolved", path: direct };
+    }
+  }
+
+  // 2. Path relative to the current note's folder.
+  if (!isRootAnchored) {
+    const relative = joinFolderPath(currentDocPath, cleaned);
+    if (relative) {
+      const found = lookupNotePath(relative, index);
+      if (found) return { kind: "resolved", path: found };
+    }
+  }
+
+  if (isExplicitRelative || isRootAnchored) {
+    return { kind: "missing" };
+  }
+
+  // 3. Shortened suffix path (e.g. [[run/Now]] matching docs/ops/run/Now.md).
+  const normalized = joinFolderPath("", cleaned);
+  if (!normalized) return { kind: "missing" };
+  const suffix = `/${normalizeLinkKey(normalized)}`;
+  const suffixNoExt = `/${normalizeLinkKey(normalized).replace(MD_EXT, "")}`;
+  const uniquePaths = new Set(index.byPath.values());
+  const matches: string[] = [];
+  for (const path of uniquePaths) {
+    const normPath = normalizeLinkKey(path);
+    if (normPath.replace(MD_EXT, "").endsWith(suffixNoExt) || (requestedExt && normPath.endsWith(suffix))) {
+      matches.push(path);
+    }
+  }
+  return resolveCandidates(matches, requestedExt);
 }
 
 // Resolve a relative href like "../Projects/foo.md" or "assets/logo.png"

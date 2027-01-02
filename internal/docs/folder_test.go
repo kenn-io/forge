@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -120,6 +121,88 @@ func TestTreeUnknownFolder(t *testing.T) {
 	r, _ := newTestRegistry(t)
 	_, err := r.Tree("missing")
 	assert.ErrorIs(t, err, ErrFolderNotFound)
+}
+
+func TestTreeAndSearchSkipLoopingMarkdownSymlinks(t *testing.T) {
+	require := require.New(t)
+	assert := assert.New(t)
+	r, root := newTestRegistry(t)
+
+	loop := filepath.Join(root, "loop.md")
+	if err := os.Symlink("loop.md", loop); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+	require.NoError(os.Symlink("b.md", filepath.Join(root, "notes", "a.md")))
+	require.NoError(os.Symlink("a.md", filepath.Join(root, "notes", "b.md")))
+
+	tree, err := r.Tree("notes")
+	require.NoError(err)
+	names := walkNames(tree)
+	assert.Contains(names, "notes/ideas.md")
+	assert.NotContains(names, "loop.md")
+	assert.NotContains(names, "notes/a.md")
+	assert.NotContains(names, "notes/b.md")
+
+	hits, err := r.Search("notes", "ideas", 0)
+	require.NoError(err)
+	require.NotEmpty(hits)
+	assert.Equal("notes/ideas.md", hits[0].RelPath)
+
+	all, err := r.SearchAll(t.Context(), "Ideas", 10)
+	require.NoError(err)
+	assert.Empty(all.Warnings)
+	require.NotEmpty(all.Hits)
+	assert.Equal("notes/ideas.md", all.Hits[0].RelPath)
+}
+
+func TestTreeAndSearchSkipUnreadableSubfolder(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("chmod 0o000 does not block directory reads as root or on Windows")
+	}
+	require := require.New(t)
+	assert := assert.New(t)
+	r, root := newTestRegistry(t)
+
+	restricted := filepath.Join(root, "lost+found")
+	require.NoError(os.MkdirAll(restricted, 0o755))
+	require.NoError(os.WriteFile(filepath.Join(restricted, "secret.md"), []byte("# Secret\n"), 0o644))
+	require.NoError(os.Chmod(restricted, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(restricted, 0o755) })
+
+	tree, err := r.Tree("notes")
+	require.NoError(err)
+	names := walkNames(tree)
+	assert.Contains(names, "notes/ideas.md")
+	assert.NotContains(names, "lost+found/secret.md")
+
+	hits, err := r.Search("notes", "ideas", 0)
+	require.NoError(err)
+	require.NotEmpty(hits)
+	assert.Equal("notes/ideas.md", hits[0].RelPath)
+
+	all, err := r.SearchAll(t.Context(), "Ideas", 10)
+	require.NoError(err)
+	assert.Empty(all.Warnings)
+	require.NotEmpty(all.Hits)
+	assert.Equal("notes/ideas.md", all.Hits[0].RelPath)
+}
+
+func TestTreeFailsWhenRootFolderIsUnreadable(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("chmod 0o000 does not block directory reads as root or on Windows")
+	}
+	require := require.New(t)
+	locked := t.TempDir()
+	require.NoError(os.WriteFile(filepath.Join(locked, "index.md"), []byte("# Locked\n"), 0o644))
+	require.NoError(os.Chmod(locked, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+
+	r := NewRegistry([]config.DocFolder{{ID: "locked", Name: "Locked", Path: locked}})
+	_, err := r.Tree("locked")
+	require.Error(err)
+
+	_, err = r.SearchAll(t.Context(), "Locked", 10)
+	require.Error(err)
 }
 
 func TestReadFileRoundTrip(t *testing.T) {

@@ -72960,9 +72960,15 @@ type DiffResponse struct {
 	DiffHeadSha *string    `json:"diff_head_sha,omitempty"`
 	Files       []DiffFile `json:"files"`
 
+	// FromSha Old-side commit SHA this diff was computed from (merge base for full PR diffs, parent commit for commit/range diffs).
+	FromSha *string `json:"from_sha,omitempty"`
+
 	// SnapshotVersion Opaque workspace diff snapshot version used to keep files and patches coherent.
-	SnapshotVersion     *string `json:"snapshot_version,omitempty"`
-	Stale               bool    `json:"stale"`
+	SnapshotVersion *string `json:"snapshot_version,omitempty"`
+	Stale           bool    `json:"stale"`
+
+	// ToSha New-side commit SHA this diff was computed to (diff head for full PR diffs, selected commit for commit/range diffs).
+	ToSha               *string `json:"to_sha,omitempty"`
 	WhitespaceOnlyCount int64   `json:"whitespace_only_count"`
 }
 

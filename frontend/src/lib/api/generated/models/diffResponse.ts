@@ -9,8 +9,12 @@ export interface DiffResponse {
   /** Synced PR diff snapshot head this diff was computed from. Always set for pull request diffs (the endpoint fails when no snapshot head is synced); empty for commit and workspace diffs. Compare with the pull detail's platform_head_sha to detect stale cached diff context; unrelated to 'stale', which reports clone-refresh staleness. */
   diff_head_sha?: string;
   files: DiffFile[];
+  /** Old-side commit SHA this diff was computed from (merge base for full PR diffs, parent commit for commit/range diffs). */
+  from_sha?: string;
   /** Opaque workspace diff snapshot version used to keep files and patches coherent. */
   snapshot_version?: string;
   stale: boolean;
+  /** New-side commit SHA this diff was computed to (diff head for full PR diffs, selected commit for commit/range diffs). */
+  to_sha?: string;
   whitespace_only_count: number;
 }

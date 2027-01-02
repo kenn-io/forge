@@ -27,7 +27,7 @@
     getGetRepoBrowserAssetOnHostUrl,
     getGetRepoBrowserAssetUrl,
   } from "../../api/generated/repositories/repositories.js";
-  import { buildImageIndex, isAssetRef, type FolderIndex } from "../../api/docs/folderLinks";
+  import { buildImageIndex, isAssetRef, normalizeLinkKey, type FolderIndex } from "../../api/docs/folderLinks";
   import { observeResizes } from "../../browser/observers.js";
   import { SPLIT_HANDLE_SIZE } from "../../utils/split-handle.js";
   import { chooseRepoBrowserInitialPath } from "../../utils/repo-browser-path.js";
@@ -582,7 +582,7 @@
       // HTML attributes turn the NUL of an unavailable path into U+FFFD, which can
       // name another file, so no rendered link may carry one.
       if (file.path.includes("\0") || !isRepoBrowserMarkdownPath(file.path)) continue;
-      const lowerPath = file.path.toLowerCase();
+      const lowerPath = normalizeLinkKey(file.path);
       byPath.set(lowerPath, file.path);
       byPath.set(lowerPath.replace(/\.(md|mdx)$/i, ""), file.path);
       const base =

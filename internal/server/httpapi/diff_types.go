@@ -12,6 +12,8 @@ type DiffResponse struct {
 	Files               []gitclone.DiffFile `json:"files"`
 	SnapshotVersion     string              `json:"snapshot_version,omitempty" doc:"Opaque workspace diff snapshot version used to keep files and patches coherent."`
 	DiffHeadSHA         string              `json:"diff_head_sha,omitempty" doc:"Synced PR diff snapshot head this diff was computed from. Always set for pull request diffs (the endpoint fails when no snapshot head is synced); empty for commit and workspace diffs. Compare with the pull detail's platform_head_sha to detect stale cached diff context; unrelated to 'stale', which reports clone-refresh staleness."`
+	FromSHA             string              `json:"from_sha,omitempty" doc:"Old-side commit SHA this diff was computed from (merge base for full PR diffs, parent commit for commit/range diffs)."`
+	ToSHA               string              `json:"to_sha,omitempty" doc:"New-side commit SHA this diff was computed to (diff head for full PR diffs, selected commit for commit/range diffs)."`
 }
 
 type FilesResponse struct {

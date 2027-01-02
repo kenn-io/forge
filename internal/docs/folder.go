@@ -402,7 +402,9 @@ func buildTree(root, dir string, ig *folderIgnore, images *[]string) (Node, erro
 		if entry.IsDir() {
 			child, err := buildTree(root, full, ig, images)
 			if err != nil {
-				return Node{}, err
+				// Skip unreadable subfolders so one restricted directory (e.g.
+				// lost+found) does not block the rest of the folder.
+				continue
 			}
 			if len(child.Children) > 0 {
 				node.Children = append(node.Children, child)
@@ -421,10 +423,8 @@ func buildTree(root, dir string, ig *folderIgnore, images *[]string) (Node, erro
 		}
 		resolved, err := filepath.EvalSymlinks(full)
 		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				continue
-			}
-			return Node{}, err
+			// Skip broken, looping, or unreadable symlink targets.
+			continue
 		}
 		if !pathWithin(root, resolved) {
 			continue
@@ -434,7 +434,7 @@ func buildTree(root, dir string, ig *folderIgnore, images *[]string) (Node, erro
 		}
 		info, err := os.Stat(resolved)
 		if err != nil {
-			return Node{}, err
+			continue
 		}
 		if !info.Mode().IsRegular() {
 			continue

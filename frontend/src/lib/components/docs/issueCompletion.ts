@@ -1,6 +1,7 @@
 import type { Completion, CompletionContext, CompletionResult } from "@codemirror/autocomplete";
 import { Effect, Exit } from "effect";
 
+import { canRenderPlainKataReference } from "../../api/docs/markdown.js";
 import type { KataIssueReference, KataReferenceSearch } from "../../api/kata/integration.js";
 import type { AppExecution, AppRuntime } from "../../app/runtime.js";
 
@@ -64,7 +65,7 @@ export function buildIssueCompletionSource(options: IssueCompletionOptions, runt
 }
 
 function completionMatch(context: CompletionContext): IssueCompletionMatch | null {
-  const qualified = context.matchBefore(/[A-Za-z][\w:.-]*\/#[a-z0-9]*/);
+  const qualified = context.matchBefore(/[\p{L}\p{N}][\p{L}\p{N}_:.-]*\/#[a-z0-9]*/u);
   if (qualified) {
     const separator = qualified.text.indexOf("/#");
     const project = qualified.text.slice(0, separator);
@@ -97,13 +98,24 @@ async function observeCompletion(
 }
 
 function completion(reference: KataIssueReference, explicitlyQualified: boolean): Completion {
-  const apply = markdownQualifiedReference(reference.qualified_id);
+  const display = markdownQualifiedReference(reference.qualified_id);
+  const delimiter = reference.qualified_id.lastIndexOf("#");
+  const project = delimiter >= 0 ? reference.qualified_id.slice(0, delimiter) : "";
+  const shortId = delimiter >= 0 ? reference.qualified_id.slice(delimiter + 1) : reference.short_id;
+  const apply =
+    canRenderPlainKataReference(project, shortId) || !reference.uid
+      ? display
+      : `[${escapeMarkdownLinkLabel(display)}](kata://issue/${encodeURIComponent(reference.uid)})`;
   return {
-    label: apply,
+    label: display,
     detail: explicitlyQualified ? reference.title : `${reference.title}  ·  ${reference.project_name}`,
     type: "variable",
     apply,
   };
+}
+
+function escapeMarkdownLinkLabel(label: string): string {
+  return label.replace(/[\\[\]]/g, "\\$&");
 }
 
 function markdownQualifiedReference(reference: string): string {

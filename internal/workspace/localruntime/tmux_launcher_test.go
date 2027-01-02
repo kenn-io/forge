@@ -1011,11 +1011,13 @@ func TestTmuxLauncherProtectsSessionsFromUserTmuxConfig(t *testing.T) {
 	dir := t.TempDir()
 	conf := filepath.Join(dir, "tmux.conf")
 	userHookMarker := filepath.Join(dir, "user-hook-ran")
+	userHook100Marker := filepath.Join(dir, "user-hook-100-ran")
 	require.NoError(os.WriteFile(conf, []byte(
 		"set -g detach-on-destroy off\n"+
 			"set -gw remain-on-exit on\n"+
 			"set -g destroy-unattached on\n"+
-			"set-hook -g after-new-window \"run-shell 'echo ran >> "+userHookMarker+"'\"\n",
+			"set-hook -g after-new-window[0] \"run-shell 'echo #{session_name} >> "+userHookMarker+"'\"\n"+
+			"set-hook -g after-new-window[100] \"run-shell 'echo #{session_name} >> "+userHook100Marker+"'\"\n",
 	), 0o600))
 	tmuxCmd := tmuxCommandWithConfig(t, privateTmuxOwner.Command(t, tmuxPath), conf)
 	runTmux := func(args ...string) string {
@@ -1053,8 +1055,14 @@ func TestTmuxLauncherProtectsSessionsFromUserTmuxConfig(t *testing.T) {
 	}, 5*time.Second, 20*time.Millisecond, "additional windows in a Forge session must not stay open as dead panes")
 	require.Eventually(func() bool {
 		data, err := os.ReadFile(userHookMarker)
-		return err == nil && strings.Contains(string(data), "ran")
-	}, 5*time.Second, 20*time.Millisecond, "Forge's after-new-window hook must not suppress the user's global after-new-window hook")
+		return err == nil && strings.Contains(string(data), "forge-ws-b")
+	}, 5*time.Second, 20*time.Millisecond, "Forge's after-new-window hook must preserve user global after-new-window[0] in Forge sessions")
+	require.Eventually(func() bool {
+		data, err := os.ReadFile(userHook100Marker)
+		return err == nil && strings.Contains(string(data), "forge-ws-b")
+	}, 5*time.Second, 20*time.Millisecond, "Forge's after-new-window hook must preserve user global after-new-window[100] in Forge sessions")
+	require.NotContains(runTmux("show-hooks", "-g", "after-new-window"), "remain-on-exit",
+		"Forge must not mutate global after-new-window hooks on a shared tmux server")
 
 	exitSignal := filepath.Join(dir, "exit-a")
 	launcherA := tmuxLauncher{
@@ -1139,6 +1147,12 @@ func TestTmuxLauncherProtectsSessionsFromUserTmuxConfig(t *testing.T) {
 	}
 	_, err = launcherExisting.prepare(ctx)
 	require.NoError(err)
+	// Repeated adoption must not duplicate session hooks.
+	hooksAfterFirst := runTmux("show-hooks", "-t", "=forge-existing:", "after-new-window")
+	_, err = launcherExisting.prepare(ctx)
+	require.NoError(err)
+	require.Equal(hooksAfterFirst, runTmux("show-hooks", "-t", "=forge-existing:", "after-new-window"))
+
 	require.Equal("on", runTmux("show-options", "-qv", "-t", "=forge-existing:", "detach-on-destroy"))
 	require.Equal("off", runTmux("show-options", "-qv", "-w", "-t", ownedWin1, "remain-on-exit"))
 	require.Equal("off", runTmux("show-options", "-qv", "-w", "-t", ownedWin2, "remain-on-exit"))
@@ -1147,13 +1161,39 @@ func TestTmuxLauncherProtectsSessionsFromUserTmuxConfig(t *testing.T) {
 	require.Empty(runTmux("show-options", "-qv", "-t", "=user-own:", "detach-on-destroy"),
 		"prepareExisting must not mutate an unowned session")
 
-	// Launcher ownership check must use exact session targets: an owned
-	// session holding a window named "forge-target" must not trick
-	// validateOwner into adopting and mutating an unowned session named
-	// "forge-target".
-	runTmux("new-window", "-d", "-t", "=forge-existing:", "-n", "forge-target", "sleep 60")
+	// Unowned sessions must keep firing both user global hooks (including [100])
+	// and must not inherit Forge's remain-on-exit override.
+	runTmux("new-window", "-d", "-t", "=user-own:", "-n", "user-extra", "sleep 60")
+	userExtraWinID := runTmux("display-message", "-p", "-t", "=user-own:user-extra", "#{window_id}")
+	require.Empty(runTmux("show-options", "-qv", "-w", "-t", userExtraWinID, "remain-on-exit"),
+		"unowned session windows must not receive Forge's remain-on-exit override")
+	require.Eventually(func() bool {
+		data0, err0 := os.ReadFile(userHookMarker)
+		data100, err100 := os.ReadFile(userHook100Marker)
+		return err0 == nil && err100 == nil &&
+			strings.Contains(string(data0), "user-own") &&
+			strings.Contains(string(data100), "user-own")
+	}, 5*time.Second, 20*time.Millisecond, "user global hooks at [0] and [100] must keep firing in unowned sessions")
+
+	// Sessions owned by a different Forge manager on the same shared server
+	// must not have their new windows mutated by this manager.
+	runTmux("new-session", "-d", "-s", "forge-other-mgr", "sleep 60", ";",
+		"set-option", "-q", "-t", "=forge-other-mgr:", "destroy-unattached", "off", ";",
+		"set-option", "-q", "-t", "=forge-other-mgr:", "@forge_owner", "owner-2")
+	runTmux("new-window", "-d", "-t", "=forge-other-mgr:", "-n", "other-extra", "sleep 60")
+	otherExtraWinID := runTmux("display-message", "-p", "-t", "=forge-other-mgr:other-extra", "#{window_id}")
+	require.Empty(runTmux("show-options", "-qv", "-w", "-t", otherExtraWinID, "remain-on-exit"),
+		"sessions owned by another Forge manager must not receive this manager's remain-on-exit override")
+
+	// Launcher ownership check must use exact session targets: create the
+	// unowned "forge-target" session first, then create an owned session
+	// containing a window named "forge-target" last so a bare target lookup
+	// would match the owned session's window instead of the unowned session.
 	runTmux("new-session", "-d", "-s", "forge-target", "sleep 60", ";",
 		"set-option", "-q", "-t", "=forge-target:", "destroy-unattached", "off")
+	runTmux("new-session", "-d", "-s", "forge-owner-win", "-n", "forge-target", "sleep 60", ";",
+		"set-option", "-q", "-t", "=forge-owner-win:", "destroy-unattached", "off", ";",
+		"set-option", "-q", "-t", "=forge-owner-win:", "@forge_owner", "owner-1")
 	launcherTarget := tmuxLauncher{
 		TmuxCommand: tmuxCmd,
 		Session:     "forge-target",
@@ -1167,11 +1207,19 @@ func TestTmuxLauncherProtectsSessionsFromUserTmuxConfig(t *testing.T) {
 		"rejected unowned session must not be mutated")
 
 	// A new window created in a grouped Forge session sharing windows with an
-	// unowned session has window_linked=1, so the hook must leave its
+	// unowned session has window_linked=1, so the session hook must leave its
 	// remain-on-exit untouched.
 	runTmux("new-session", "-d", "-t", "=user-own:", "-s", "forge-grouped", ";",
 		"set-option", "-q", "-t", "=forge-grouped:", "destroy-unattached", "off", ";",
 		"set-option", "-q", "-t", "=forge-grouped:", "@forge_owner", "owner-1")
+	launcherGrouped := tmuxLauncher{
+		TmuxCommand: tmuxCmd,
+		Session:     "forge-grouped",
+		OwnerMarker: "owner-1",
+		Pane:        tmuxAgentEnvPolicy.paneEnvironment(os.Environ(), []string{"/bin/sh"}, nil),
+	}
+	_, err = launcherGrouped.prepare(ctx)
+	require.NoError(err)
 	runTmux("new-window", "-d", "-t", "=forge-grouped:", "-n", "grouped-shared", "sleep 60")
 	groupedWinID := runTmux("display-message", "-p", "-t", "=user-own:grouped-shared", "#{window_id}")
 	require.Empty(runTmux("show-options", "-qv", "-w", "-t", groupedWinID, "remain-on-exit"),

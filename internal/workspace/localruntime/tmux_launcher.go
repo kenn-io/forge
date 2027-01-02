@@ -226,6 +226,11 @@ func (l tmuxLauncher) prepare(ctx context.Context) (tmuxLaunchResult, error) {
 		}
 		return tmuxLaunchResult{}, fmt.Errorf("tmux new-session: %w", err)
 	}
+	if err := l.applySessionNewWindowHook(ctx); err != nil {
+		return tmuxLaunchResult{}, l.cleanupNewSessionAfterError(
+			ctx, "configure tmux new-window hook", err,
+		)
+	}
 	if l.ConfigureServer {
 		if err := l.run(ctx, l.globalPassthroughCommand()); err != nil {
 			return tmuxLaunchResult{}, l.cleanupNewSessionAfterError(
@@ -617,39 +622,107 @@ func TmuxSessionTarget(session string) string {
 
 const tmuxWindowListFormat = "#{window_id}:#{window_linked}"
 
-const tmuxAfterNewWindowHook = "after-new-window[100]"
+const tmuxAfterNewWindowHookName = "after-new-window"
 
-// tmuxWindowRemainOnExitOffCommand runs as an indexed global hook so it never
-// shadows a user's global after-new-window hook in Forge sessions, while
-// guarding on @forge_owner and window_linked == 0 so unowned sessions and
-// windows shared with grouped/linked user sessions are never mutated.
-const tmuxWindowRemainOnExitOffCommand = `if-shell -F "#{&&:#{@forge_owner},#{==:#{window_linked},0}}" "set-option -q -w remain-on-exit off"`
+// tmuxWindowRemainOnExitOffCommand runs as a session-scoped after-new-window
+// hook on Forge-owned sessions so additional windows close on exit without
+// mutating global server hooks or windows linked into unowned sessions.
+const tmuxWindowRemainOnExitOffCommand = `if-shell -F "#{==:#{window_linked},0}" "set-option -q -w remain-on-exit off"`
 
-// TmuxNewSessionLifecycleOptionArgs returns the options and hook Forge applies
+// TmuxNewSessionLifecycleOptionArgs returns the options Forge applies
 // atomically during new-session so user ~/.tmux.conf defaults cannot kill a
 // new detached session, redirect clients on destroy, or leave dead panes in
-// the initial window or later windows created in that session.
+// the initial window.
 func TmuxNewSessionLifecycleOptionArgs(session string) []string {
 	target := TmuxSessionTarget(session)
 	return []string{
 		"set-option", "-q", "-t", target, "destroy-unattached", "off", ";",
 		"set-option", "-q", "-t", target, "detach-on-destroy", "on", ";",
-		"set-option", "-q", "-w", "-t", target, "remain-on-exit", "off", ";",
-		"set-hook", "-g", tmuxAfterNewWindowHook, tmuxWindowRemainOnExitOffCommand,
+		"set-option", "-q", "-w", "-t", target, "remain-on-exit", "off",
 	}
 }
 
 // TmuxSessionLifecycleOptionArgs returns the session-level lifecycle options
-// and hook Forge applies to an existing owned session. Window-scoped
-// remain-on-exit is applied separately only to unlinked windows so Forge never
-// mutates a window linked into an unowned session.
+// Forge applies to an existing owned session. Window-scoped remain-on-exit is
+// applied separately only to unlinked windows so Forge never mutates a window
+// linked into an unowned session.
 func TmuxSessionLifecycleOptionArgs(session string) []string {
 	target := TmuxSessionTarget(session)
 	return []string{
 		"set-option", "-q", "-t", target, "destroy-unattached", "off", ";",
-		"set-option", "-q", "-t", target, "detach-on-destroy", "on", ";",
-		"set-hook", "-g", tmuxAfterNewWindowHook, tmuxWindowRemainOnExitOffCommand,
+		"set-option", "-q", "-t", target, "detach-on-destroy", "on",
 	}
+}
+
+// TmuxSessionHookListArgs returns the show-hooks arguments for reading
+// session-scoped after-new-window hooks on an exact session target.
+func TmuxSessionHookListArgs(session string) []string {
+	return []string{
+		"show-hooks", "-t", TmuxSessionTarget(session), tmuxAfterNewWindowHookName,
+	}
+}
+
+// TmuxGlobalHookListArgs returns the show-hooks arguments for reading global
+// after-new-window hooks so session-scoped hooks preserve inherited user hooks.
+func TmuxGlobalHookListArgs() []string {
+	return []string{
+		"show-hooks", "-g", tmuxAfterNewWindowHookName,
+	}
+}
+
+// TmuxParseAfterNewWindowHooks extracts ordered hook command strings from
+// `tmux show-hooks ... after-new-window` output.
+func TmuxParseAfterNewWindowHooks(output []byte) []string {
+	prefix := tmuxAfterNewWindowHookName + "["
+	var hooks []string
+	for line := range strings.SplitSeq(string(output), "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		if !strings.HasPrefix(line, prefix) {
+			continue
+		}
+		rest := line[len(prefix):]
+		_, cmd, ok := strings.Cut(rest, "] ")
+		if !ok || cmd == "" {
+			continue
+		}
+		hooks = append(hooks, cmd)
+	}
+	return hooks
+}
+
+// TmuxHasSessionNewWindowHook reports whether Forge's remain-on-exit hook is
+// already installed in the parsed session hook list.
+func TmuxHasSessionNewWindowHook(sessionHooks []string) bool {
+	return slices.Contains(sessionHooks, tmuxWindowRemainOnExitOffCommand)
+}
+
+// TmuxSessionNewWindowHookArgs builds a batched session-scoped set-hook
+// command that installs Forge's after-new-window guard on session without
+// mutating global server hooks. When the session has no session-level hooks
+// yet, existing global hooks are copied first so tmux's session-hook override
+// does not shadow the user's global after-new-window hooks.
+func TmuxSessionNewWindowHookArgs(session string, sessionHooks, globalHooks []string) []string {
+	if TmuxHasSessionNewWindowHook(sessionHooks) {
+		return nil
+	}
+	target := TmuxSessionTarget(session)
+	var args []string
+	appendHook := func(cmd string) {
+		if len(args) > 0 {
+			args = append(args, ";")
+		}
+		args = append(args, "set-hook", "-a", "-t", target, tmuxAfterNewWindowHookName, cmd)
+	}
+	if len(sessionHooks) == 0 {
+		for _, cmd := range globalHooks {
+			if cmd == tmuxWindowRemainOnExitOffCommand {
+				continue
+			}
+			appendHook(cmd)
+		}
+	}
+	appendHook(tmuxWindowRemainOnExitOffCommand)
+	return args
 }
 
 // TmuxUnlinkedWindowListArgs returns the list-windows command arguments used
@@ -682,9 +755,53 @@ func TmuxUnlinkedWindowRemainOnExitArgs(listWindowsOutput []byte) []string {
 	return args
 }
 
+func isTmuxCommandSessionAbsent(err error) bool {
+	tmuxErr, ok := errors.AsType[tmuxCommandError](err)
+	return ok && isTmuxSessionAbsent(tmuxErr.stderr, tmuxErr.err)
+}
+
+func (l tmuxLauncher) applySessionNewWindowHook(ctx context.Context) error {
+	sessionOut, err := l.output(ctx, append(slices.Clone(l.TmuxCommand), TmuxSessionHookListArgs(l.Session)...))
+	if err != nil {
+		if isTmuxCommandSessionAbsent(err) {
+			return nil
+		}
+		return fmt.Errorf("list tmux session hooks: %w", err)
+	}
+	sessionHooks := TmuxParseAfterNewWindowHooks(sessionOut)
+	if TmuxHasSessionNewWindowHook(sessionHooks) {
+		return nil
+	}
+	var globalHooks []string
+	if len(sessionHooks) == 0 {
+		globalOut, err := l.output(ctx, append(slices.Clone(l.TmuxCommand), TmuxGlobalHookListArgs()...))
+		if err != nil {
+			if isTmuxCommandSessionAbsent(err) {
+				return nil
+			}
+			return fmt.Errorf("list global tmux hooks: %w", err)
+		}
+		globalHooks = TmuxParseAfterNewWindowHooks(globalOut)
+	}
+	hookArgs := TmuxSessionNewWindowHookArgs(l.Session, sessionHooks, globalHooks)
+	if len(hookArgs) == 0 {
+		return nil
+	}
+	if err := l.run(ctx, append(slices.Clone(l.TmuxCommand), hookArgs...)); err != nil {
+		if isTmuxCommandSessionAbsent(err) {
+			return nil
+		}
+		return fmt.Errorf("configure tmux session new-window hook: %w", err)
+	}
+	return nil
+}
+
 func (l tmuxLauncher) applySessionLifecycle(ctx context.Context) error {
 	if err := l.run(ctx, append(slices.Clone(l.TmuxCommand), TmuxSessionLifecycleOptionArgs(l.Session)...)); err != nil {
 		return fmt.Errorf("configure tmux session lifecycle: %w", err)
+	}
+	if err := l.applySessionNewWindowHook(ctx); err != nil {
+		return err
 	}
 	out, err := l.output(ctx, append(slices.Clone(l.TmuxCommand), TmuxUnlinkedWindowListArgs(l.Session)...))
 	if err != nil {

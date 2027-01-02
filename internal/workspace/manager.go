@@ -5614,6 +5614,16 @@ func (m *Manager) newTmuxSession(
 		}
 		return fmt.Errorf("set tmux owner marker: %w", err)
 	}
+	if err := m.applyTmuxSessionNewWindowHook(ctx, session); err != nil {
+		if killErr := m.killTmuxSession(ctx, session); killErr != nil &&
+			!isTmuxKillSessionGone(killErr) {
+			return fmt.Errorf(
+				"configure tmux new-window hook: %w; cleanup new tmux session: %w",
+				err, killErr,
+			)
+		}
+		return fmt.Errorf("configure tmux new-window hook: %w", err)
+	}
 	if err := m.configureTmuxSession(ctx, session); err != nil {
 		if killErr := m.killTmuxSession(ctx, session); killErr != nil &&
 			!isTmuxKillSessionGone(killErr) {
@@ -5861,6 +5871,67 @@ func (m *Manager) tmuxSessionOwnedForMutation(
 	return strings.TrimSpace(stdout.String()) == m.tmuxOwnerMarker(), nil
 }
 
+func (m *Manager) tmuxOutput(
+	ctx context.Context, op string, args ...string,
+) ([]byte, error) {
+	cmd := m.tmuxExec(ctx, args...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := procutil.Run(ctx, cmd, "tmux subprocess capacity"); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = strings.TrimSpace(stdout.String())
+		}
+		return nil, fmt.Errorf("%s: %w: %s", op, err, msg)
+	}
+	return stdout.Bytes(), nil
+}
+
+func (m *Manager) applyTmuxSessionNewWindowHook(
+	ctx context.Context, session string,
+) error {
+	sessionOut, err := m.tmuxOutput(
+		ctx, "list tmux session hooks",
+		localruntime.TmuxSessionHookListArgs(session)...,
+	)
+	if err != nil {
+		if isTmuxKillSessionGone(err) {
+			return nil
+		}
+		return err
+	}
+	sessionHooks := localruntime.TmuxParseAfterNewWindowHooks(sessionOut)
+	if localruntime.TmuxHasSessionNewWindowHook(sessionHooks) {
+		return nil
+	}
+	var globalHooks []string
+	if len(sessionHooks) == 0 {
+		globalOut, err := m.tmuxOutput(
+			ctx, "list global tmux hooks",
+			localruntime.TmuxGlobalHookListArgs()...,
+		)
+		if err != nil {
+			if isTmuxKillSessionGone(err) {
+				return nil
+			}
+			return err
+		}
+		globalHooks = localruntime.TmuxParseAfterNewWindowHooks(globalOut)
+	}
+	hookArgs := localruntime.TmuxSessionNewWindowHookArgs(session, sessionHooks, globalHooks)
+	if len(hookArgs) == 0 {
+		return nil
+	}
+	if err := runBuiltCmd(ctx, m.tmuxExec(ctx, hookArgs...)); err != nil {
+		if isTmuxKillSessionGone(err) {
+			return nil
+		}
+		return fmt.Errorf("configure tmux session new-window hook: %w", err)
+	}
+	return nil
+}
+
 func (m *Manager) applyTmuxSessionLifecycleOptions(
 	ctx context.Context, session string,
 ) error {
@@ -5870,18 +5941,17 @@ func (m *Manager) applyTmuxSessionLifecycleOptions(
 	); err != nil {
 		return fmt.Errorf("configure tmux session lifecycle: %w", err)
 	}
-	listCmd := m.tmuxExec(ctx, localruntime.TmuxUnlinkedWindowListArgs(session)...)
-	var stdout, stderr bytes.Buffer
-	listCmd.Stdout = &stdout
-	listCmd.Stderr = &stderr
-	if err := procutil.Run(ctx, listCmd, "tmux subprocess capacity"); err != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if msg == "" {
-			msg = strings.TrimSpace(stdout.String())
-		}
-		return fmt.Errorf("list tmux session windows: %w: %s", err, msg)
+	if err := m.applyTmuxSessionNewWindowHook(ctx, session); err != nil {
+		return err
 	}
-	windowArgs := localruntime.TmuxUnlinkedWindowRemainOnExitArgs(stdout.Bytes())
+	listOut, err := m.tmuxOutput(
+		ctx, "list tmux session windows",
+		localruntime.TmuxUnlinkedWindowListArgs(session)...,
+	)
+	if err != nil {
+		return err
+	}
+	windowArgs := localruntime.TmuxUnlinkedWindowRemainOnExitArgs(listOut)
 	if len(windowArgs) == 0 {
 		return nil
 	}
@@ -6022,6 +6092,7 @@ func isTmuxSessionAbsent(stderr []byte, err error) bool {
 	}
 	msg := string(stderr)
 	return strings.Contains(msg, "can't find session") ||
+		strings.Contains(msg, "no such session") ||
 		strings.Contains(msg, "no current target") ||
 		strings.Contains(msg, "no server running") ||
 		strings.Contains(msg, "server exited unexpectedly") ||

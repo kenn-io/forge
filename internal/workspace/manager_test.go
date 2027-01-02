@@ -7669,7 +7669,7 @@ func TestManagerEnsureTmuxCreatesSessionOnMiss(t *testing.T) {
 	require.NoError(mgr.EnsureTmux(t.Context(), "sess-B", "/tmp/cwd"))
 
 	argvs := readRecorderArgv(t, record)
-	require.Len(argvs, 6)
+	require.Len(argvs, 9)
 	assert.Equal(
 		[]string{"has-session", "-t", "=sess-B"},
 		argvs[0],
@@ -7680,8 +7680,7 @@ func TestManagerEnsureTmuxCreatesSessionOnMiss(t *testing.T) {
 	wantLifecycle := []string{
 		"set-option", "-q", "-t", "=sess-B:", "destroy-unattached", "off", ";",
 		"set-option", "-q", "-t", "=sess-B:", "detach-on-destroy", "on", ";",
-		"set-option", "-q", "-w", "-t", "=sess-B:", "remain-on-exit", "off", ";",
-		"set-hook", "-g", "after-new-window[100]", `if-shell -F "#{&&:#{@forge_owner},#{==:#{window_linked},0}}" "set-option -q -w remain-on-exit off"`,
+		"set-option", "-q", "-w", "-t", "=sess-B:", "remain-on-exit", "off",
 	}
 	require.Len(argvs[1], 8+len(wantLifecycle))
 	assert.Equal("new-session", argvs[1][0])
@@ -7701,19 +7700,34 @@ func TestManagerEnsureTmuxCreatesSessionOnMiss(t *testing.T) {
 		argvs[2],
 	)
 	assert.Equal(
-		[]string{"list-sessions", "-F", tmuxSessionListFormat},
+		[]string{"show-hooks", "-t", "=sess-B:", "after-new-window"},
 		argvs[3],
+	)
+	assert.Equal(
+		[]string{"show-hooks", "-g", "after-new-window"},
+		argvs[4],
+	)
+	assert.Equal(
+		[]string{
+			"set-hook", "-a", "-t", "=sess-B:", "after-new-window",
+			`if-shell -F "#{==:#{window_linked},0}" "set-option -q -w remain-on-exit off"`,
+		},
+		argvs[5],
+	)
+	assert.Equal(
+		[]string{"list-sessions", "-F", tmuxSessionListFormat},
+		argvs[6],
 	)
 	assert.Equal(
 		[]string{
 			"set-option", "-q", "-p", "-t", "sess-B",
 			"allow-passthrough", "on",
 		},
-		argvs[4],
+		argvs[7],
 	)
 	assert.Equal(
 		[]string{"set-option", "-q", "-t", "sess-B", "status", "off"},
-		argvs[5],
+		argvs[8],
 	)
 }
 
@@ -7746,7 +7760,7 @@ func TestManagerEnsureTmuxCreatesSessionOnMacOSMissingServer(t *testing.T) {
 	require.NoError(mgr.EnsureTmux(t.Context(), "sess-macos", "/tmp/cwd"))
 
 	argvs := readRecorderArgv(t, record)
-	require.Len(argvs, 5)
+	require.Len(argvs, 8)
 	assert.Equal(
 		[]string{"has-session", "-t", "=sess-macos"},
 		argvs[0],
@@ -7761,15 +7775,30 @@ func TestManagerEnsureTmuxCreatesSessionOnMacOSMissingServer(t *testing.T) {
 		argvs[2],
 	)
 	assert.Equal(
-		[]string{"list-sessions", "-F", tmuxSessionListFormat},
+		[]string{"show-hooks", "-t", "=sess-macos:", "after-new-window"},
 		argvs[3],
+	)
+	assert.Equal(
+		[]string{"show-hooks", "-g", "after-new-window"},
+		argvs[4],
+	)
+	assert.Equal(
+		[]string{
+			"set-hook", "-a", "-t", "=sess-macos:", "after-new-window",
+			`if-shell -F "#{==:#{window_linked},0}" "set-option -q -w remain-on-exit off"`,
+		},
+		argvs[5],
+	)
+	assert.Equal(
+		[]string{"list-sessions", "-F", tmuxSessionListFormat},
+		argvs[6],
 	)
 	assert.Equal(
 		[]string{
 			"set-option", "-q", "-p", "-t", "sess-macos",
 			"allow-passthrough", "on",
 		},
-		argvs[4],
+		argvs[7],
 	)
 }
 

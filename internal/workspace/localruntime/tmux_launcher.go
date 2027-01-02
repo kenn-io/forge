@@ -686,19 +686,19 @@ func TmuxPostCreatePaneCleanupArgs(session string, listPanesOutput []byte) (wind
 		if !strings.HasPrefix(windowID, "@") || !strings.HasPrefix(paneID, "%") || linked != "0" {
 			continue
 		}
+		if _, ok := seenWindows[windowID]; !ok {
+			seenWindows[windowID] = struct{}{}
+			if len(windowRemainOffArgs) > 0 {
+				windowRemainOffArgs = append(windowRemainOffArgs, ";")
+			}
+			windowRemainOffArgs = append(
+				windowRemainOffArgs,
+				"if-shell", "-t", windowID, "-F", ownedUnlinkedGuard,
+				"set-option -q -w -t "+windowID+" remain-on-exit off",
+			)
+		}
 		needsRemainOff := remainOnExit != "off"
 		if needsRemainOff {
-			if _, ok := seenWindows[windowID]; !ok {
-				seenWindows[windowID] = struct{}{}
-				if len(windowRemainOffArgs) > 0 {
-					windowRemainOffArgs = append(windowRemainOffArgs, ";")
-				}
-				windowRemainOffArgs = append(
-					windowRemainOffArgs,
-					"if-shell", "-t", windowID, "-F", ownedUnlinkedGuard,
-					"set-option -q -w -t "+windowID+" remain-on-exit off",
-				)
-			}
 			if len(windowRemainOffArgs) > 0 {
 				windowRemainOffArgs = append(windowRemainOffArgs, ";")
 			}

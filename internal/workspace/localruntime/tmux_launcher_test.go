@@ -1292,12 +1292,18 @@ func TestTmuxLauncherProtectsSessionsFromUserTmuxConfig(t *testing.T) {
 	}, 5*time.Second, 20*time.Millisecond, "additional windows on Forge's dedicated server must close on exit without dead panes")
 
 	// Local window remain-on-exit overrides on a dedicated server must also be
-	// repaired when preparing an existing owned session.
-	runDedicated("set-option", "-q", "-w", "-t", "=forge-dedicated:", "remain-on-exit", "on")
+	// repaired when preparing an existing owned session, even when a pane-level
+	// remain-on-exit off override masks the window's effective value.
+	runDedicated("set-option", "-q", "-w", "-t", "=forge-dedicated:", "remain-on-exit", "on", ";",
+		"set-option", "-q", "-p", "-t", "=forge-dedicated:", "remain-on-exit", "off")
 	_, err = launcherDedicated.prepare(ctx)
 	require.NoError(err)
-	require.Equal("off", runDedicated("display-message", "-p", "-t", "=forge-dedicated:", "#{remain-on-exit}"),
-		"dedicated server lifecycle repair must clear local window remain-on-exit overrides")
+	require.Equal("off", runDedicated("show-options", "-qv", "-w", "-t", "=forge-dedicated:", "remain-on-exit"),
+		"dedicated server lifecycle repair must clear local window remain-on-exit overrides even when masked by a pane override")
+	splitPaneID := runDedicated("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", "=forge-dedicated:", "/bin/sh -c 'exit 0'")
+	require.Eventually(func() bool {
+		return !strings.Contains(runDedicated("list-panes", "-t", "=forge-dedicated:", "-F", "#{pane_id}"), splitPaneID)
+	}, 5*time.Second, 20*time.Millisecond, "new split pane must inherit remain-on-exit off and close on exit")
 
 	// Also verify a fresh dedicated server whose ~/.tmux.conf installs both
 	// remain-on-exit on and a blocking after-new-session hook closes a

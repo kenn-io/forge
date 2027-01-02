@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"fmt"
 	"sync"
 )
@@ -22,7 +23,30 @@ type keyedLock struct {
 // Lock blocks until key is free and returns its release. Entries are removed
 // once nothing holds or waits on them.
 func (l *KeyedLocks) Lock(key string) func() {
+	entry := l.acquireRef(key)
+	entry.slot <- struct{}{}
+	return func() { l.release(key, entry) }
+}
+
+// LockContext blocks until key is free or ctx is done, returning the release
+// function or ctx.Err().
+func (l *KeyedLocks) LockContext(ctx context.Context, key string) (func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	entry := l.acquireRef(key)
+	select {
+	case entry.slot <- struct{}{}:
+		return func() { l.release(key, entry) }, nil
+	case <-ctx.Done():
+		l.dropRef(key, entry)
+		return nil, ctx.Err()
+	}
+}
+
+func (l *KeyedLocks) acquireRef(key string) *keyedLock {
 	l.mu.Lock()
+	defer l.mu.Unlock()
 	if l.locks == nil {
 		l.locks = make(map[string]*keyedLock)
 	}
@@ -32,10 +56,16 @@ func (l *KeyedLocks) Lock(key string) func() {
 		l.locks[key] = entry
 	}
 	entry.refs++
-	l.mu.Unlock()
+	return entry
+}
 
-	entry.slot <- struct{}{}
-	return func() { l.release(key, entry) }
+func (l *KeyedLocks) dropRef(key string, entry *keyedLock) {
+	l.mu.Lock()
+	entry.refs--
+	if entry.refs == 0 {
+		delete(l.locks, key)
+	}
+	l.mu.Unlock()
 }
 
 // TryLock takes key only when it is free, and then returns its release and
@@ -57,12 +87,7 @@ func (l *KeyedLocks) TryLock(key string) (func(), bool) {
 
 func (l *KeyedLocks) release(key string, entry *keyedLock) {
 	<-entry.slot
-	l.mu.Lock()
-	entry.refs--
-	if entry.refs == 0 {
-		delete(l.locks, key)
-	}
-	l.mu.Unlock()
+	l.dropRef(key, entry)
 }
 
 // membershipLocks is process-wide because several handlers read and rewrite

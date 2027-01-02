@@ -2001,6 +2001,23 @@ func (s *Handler) mergePRWithBodyAdmitted(
 	if mr == nil {
 		return mergePRBody{}, httpapi.NotFound(httpapi.CodePullNotFound, "pull request not found", nil)
 	}
+	// Serialize merges targeting the same repository and base branch so concurrent
+	// bulk merges and simultaneous deferred merges do not collide on provider
+	// branch/ref locks. Lock order is always mergeLocks(PR) -> branchMergeLocks.
+	if baseBranch := strings.TrimSpace(mr.BaseBranch); baseBranch != "" {
+		releaseBranch, lockErr := s.branchMergeLocks.LockContext(ctx, branchMergeKey(repo.ID, baseBranch))
+		if lockErr != nil {
+			return mergePRBody{}, lockErr
+		}
+		defer releaseBranch()
+		mr, err = s.visibleMergeRequest(ctx, repo.ID, number)
+		if err != nil {
+			return mergePRBody{}, httpapi.Internal("get pull request failed")
+		}
+		if mr == nil {
+			return mergePRBody{}, httpapi.NotFound(httpapi.CodePullNotFound, "pull request not found", nil)
+		}
+	}
 	if err := s.requireMidStackMergeAllowed(ctx, repo.ID, number); err != nil {
 		return mergePRBody{}, err
 	}

@@ -3,10 +3,12 @@ package workspaceapi
 import (
 	"context"
 	"strconv"
+	"time"
 
 	"go.kenn.io/forge/internal/db"
 	ghclient "go.kenn.io/forge/internal/github"
 	"go.kenn.io/forge/internal/workspace/prmonitor"
+	"go.kenn.io/forge/platform"
 )
 
 type workspacePushedHeadChangedPayload struct {
@@ -125,17 +127,7 @@ func (s *Handler) enqueueWorkspacePushedHeadRefresh(ctx context.Context, change 
 			}
 			return s.syncer.SyncMRForRepository(
 				ctx,
-				ghclient.RepoRef{
-					Platform:      repoProviderKind(*repo),
-					Owner:         repo.Owner,
-					Name:          repo.Name,
-					PlatformHost:  repoProviderHost(*repo),
-					RepoPath:      repo.RepoPath,
-					Key:           repo.Key,
-					WebURL:        repo.WebURL,
-					CloneURL:      repo.CloneURL,
-					DefaultBranch: repo.DefaultBranch,
-				},
+				pushedHeadRepoRef(*repo),
 				repo.ID,
 				change.Number,
 			)
@@ -150,6 +142,7 @@ func (s *Handler) enqueueWorkspacePushedHeadRefresh(ctx context.Context, change 
 			}
 			s.broadcastPRDetailRefreshed(ctx, change)
 			s.maybeEnqueuePushedHeadCIRefresh(ctx, change)
+			s.maybeSchedulePushedHeadMergeableRecheck(change, mr)
 		},
 	)
 	if !started {
@@ -232,17 +225,7 @@ func (s *Handler) maybeEnqueuePushedHeadCIRefresh(ctx context.Context, change pr
 			}
 			_, err := s.syncer.RefreshMRCIStatusForRepository(
 				ctx,
-				ghclient.RepoRef{
-					Platform:      repoProviderKind(*currentRepo),
-					Owner:         currentRepo.Owner,
-					Name:          currentRepo.Name,
-					PlatformHost:  repoProviderHost(*currentRepo),
-					RepoPath:      currentRepo.RepoPath,
-					Key:           currentRepo.Key,
-					WebURL:        currentRepo.WebURL,
-					CloneURL:      currentRepo.CloneURL,
-					DefaultBranch: currentRepo.DefaultBranch,
-				},
+				pushedHeadRepoRef(*currentRepo),
 				currentRepo.ID,
 				change.Number,
 				currentHeadSHA,
@@ -307,6 +290,113 @@ func (s *Handler) lookupPushedHeadMR(ctx context.Context, change prmonitor.Pushe
 
 func pushedHeadMRNeedsCIRefresh(status string, hadPending, approvalRequired bool) bool {
 	return status == "pending" || hadPending || approvalRequired
+}
+
+func pushedHeadMRNeedsMergeableRecheck(
+	provider platform.Kind,
+	mr *db.MergeRequest,
+	pushedHeadSHA string,
+) bool {
+	if mr == nil || (provider != platform.KindGitea && provider != platform.KindForgejo) {
+		return false
+	}
+	return mr.State == db.MergeRequestStateOpen &&
+		!mr.IsDraft &&
+		mr.MergeableState == "dirty" &&
+		mr.PlatformHeadSHA == pushedHeadSHA
+}
+
+func pushedHeadRepoRef(repo db.Repo) ghclient.RepoRef {
+	return ghclient.RepoRef{
+		Platform:      repoProviderKind(repo),
+		Owner:         repo.Owner,
+		Name:          repo.Name,
+		PlatformHost:  repoProviderHost(repo),
+		RepoPath:      repo.RepoPath,
+		Key:           repo.Key,
+		WebURL:        repo.WebURL,
+		CloneURL:      repo.CloneURL,
+		DefaultBranch: repo.DefaultBranch,
+	}
+}
+
+// maybeSchedulePushedHeadMergeableRecheck rechecks Gitea/Forgejo mergeability
+// shortly after a pushed-head refresh reports dirty: those servers compute
+// conflicts asynchronously after a push and return mergeable=false while still
+// checking, without exposing a checking state or bumping updated_at when done.
+func (s *Handler) maybeSchedulePushedHeadMergeableRecheck(
+	change prmonitor.PushedHeadUpdate,
+	mr *db.MergeRequest,
+) {
+	if s.syncer == nil || !pushedHeadMRNeedsMergeableRecheck(change.Provider, mr, change.NewSHA) {
+		return
+	}
+	s.schedulePushedHeadMergeableRecheck(change, []time.Duration{2 * time.Second, 4 * time.Second})
+}
+
+func (s *Handler) schedulePushedHeadMergeableRecheck(
+	change prmonitor.PushedHeadUpdate,
+	delays []time.Duration,
+) {
+	if len(delays) == 0 {
+		return
+	}
+	s.runBackground(func(bgCtx context.Context) {
+		timer := time.NewTimer(delays[0])
+		select {
+		case <-bgCtx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		currentRepo, currentMR := s.lookupPushedHeadMR(bgCtx, change)
+		if currentRepo == nil || !pushedHeadMRNeedsMergeableRecheck(change.Provider, currentMR, change.NewSHA) {
+			return
+		}
+		attrs := []any{
+			"type", "pr-mergeable",
+			"provider", string(change.Provider),
+			"platform_host", change.PlatformHost,
+			"repo_path", change.RepoPath,
+			"owner", change.Owner,
+			"name", change.Name,
+			"number", change.Number,
+		}
+		started := s.enqueueDetailSyncWithCompletion(
+			pushedHeadPRKey(change),
+			attrs,
+			*currentRepo,
+			change.Number,
+			func(ctx context.Context) error {
+				repo, mr := s.lookupPushedHeadMR(ctx, change)
+				if repo == nil || !pushedHeadMRNeedsMergeableRecheck(change.Provider, mr, change.NewSHA) {
+					return nil
+				}
+				return s.syncer.SyncMRForRepository(
+					ctx,
+					pushedHeadRepoRef(*repo),
+					repo.ID,
+					change.Number,
+				)
+			},
+			func(ctx context.Context) {
+				_, refreshedMR := s.lookupPushedHeadMR(ctx, change)
+				if refreshedMR == nil {
+					return
+				}
+				if refreshedMR.MergeableState != "dirty" {
+					s.broadcastPRDetailRefreshed(ctx, change)
+					return
+				}
+				if pushedHeadMRNeedsMergeableRecheck(change.Provider, refreshedMR, change.NewSHA) {
+					s.schedulePushedHeadMergeableRecheck(change, delays[1:])
+				}
+			},
+		)
+		if !started && bgCtx.Err() == nil {
+			s.schedulePushedHeadMergeableRecheck(change, delays[1:])
+		}
+	})
 }
 
 func pushedHeadPRKey(change prmonitor.PushedHeadUpdate) string {

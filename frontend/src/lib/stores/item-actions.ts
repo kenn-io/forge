@@ -439,10 +439,18 @@ function mergeSummary(outcomes: readonly { target: ListItemTarget; outcome: Merg
     .join(" ");
 }
 
+/** Identifies the repository and target branch for serializing merges. */
+function mergeBranchKey(target: ListItemTarget): string {
+  const baseBranch = target.kind === "pull" ? (target.item.BaseBranch ?? "") : "";
+  return `${listItemRepoKey(target)}\0${baseBranch}`;
+}
+
 /**
  * Applies an action to every target, a few at a time, then reloads the
- * lists. Failures are collected into one message so one rejected item does
- * not stop the rest. The server stays authoritative for permissions.
+ * lists. Merges into the same repository and target branch run one at a time
+ * so providers that cannot lock a branch concurrently do not reject them.
+ * Failures are collected into one message so one rejected item does not stop
+ * the rest. The server stays authoritative for permissions.
  */
 export function runListItemAction(
   runtime: AppRuntime,
@@ -464,13 +472,25 @@ export function runListItemAction(
           return key !== undefined && startPullMerge(key) ? [key] : [];
         })
       : [];
+  const runTarget = (target: ListItemTarget) =>
+    Effect.result(submitAction(target, resolve(target))).pipe(Effect.map((result) => ({ target, result })));
+  const runAll =
+    action.type === "merge"
+      ? (() => {
+          const groups = new Map<string, ListItemTarget[]>();
+          for (const target of targets) {
+            const key = mergeBranchKey(target);
+            const group = groups.get(key);
+            if (group) group.push(target);
+            else groups.set(key, [target]);
+          }
+          return Effect.forEach([...groups.values()], (group) => Effect.forEach(group, runTarget, { concurrency: 1 }), {
+            concurrency: CONCURRENCY,
+          }).pipe(Effect.map((batches) => batches.flat()));
+        })()
+      : Effect.forEach(targets, runTarget, { concurrency: CONCURRENCY });
   runtime.runCommand(
-    Effect.forEach(
-      targets,
-      (target) =>
-        Effect.result(submitAction(target, resolve(target))).pipe(Effect.map((result) => ({ target, result }))),
-      { concurrency: CONCURRENCY },
-    ).pipe(
+    runAll.pipe(
       Effect.flatMap((outcomes) =>
         Effect.sync(() => {
           options.afterChange?.();

@@ -101,12 +101,13 @@ func TestConvertGiteaSDKRecords(t *testing.T) {
 			Sha:        "abc",
 			Repository: &giteasdk.Repository{CloneURL: "https://example/head.git"},
 		},
-		Base:    &giteasdk.PRBranchInfo{Ref: "main", Sha: "def"},
-		Labels:  []*giteasdk.Label{{ID: 6, Name: "feature", Color: "00ff00", Description: "desc"}},
-		Created: &created,
-		Updated: &updated,
-		Closed:  &closed,
-		Merged:  &closed,
+		Base:      &giteasdk.PRBranchInfo{Ref: "main", Sha: "def"},
+		MergeBase: "merge-base-sha",
+		Labels:    []*giteasdk.Label{{ID: 6, Name: "feature", Color: "00ff00", Description: "desc"}},
+		Created:   &created,
+		Updated:   &updated,
+		Closed:    &closed,
+		Merged:    &closed,
 		MergedBy: &giteasdk.User{
 			UserName: "merge-admin",
 			FullName: "Merge Admin",
@@ -130,6 +131,7 @@ func TestConvertGiteaSDKRecords(t *testing.T) {
 	assert.Equal("abc", pr.Head.SHA)
 	assert.Equal("https://example/head.git", pr.Head.RepoCloneURL)
 	assert.Equal("main", pr.Base.Ref)
+	assert.Equal("merge-base-sha", pr.MergeBase)
 	assert.Equal("feature", pr.Labels[0].Name)
 	assert.Equal(&closed, pr.MergedAt)
 

@@ -62,6 +62,7 @@ func convertPullRequest(pr *giteasdk.PullRequest, mergeable *bool) gitealike.Pul
 		Body:           pr.Body,
 		Head:           convertBranch(pr.Head),
 		Base:           convertBranch(pr.Base),
+		MergeBase:      pr.MergeBase,
 		Labels:         convertLabels(pr.Labels),
 		Comments:       pr.Comments,
 		Mergeable:      mergeable,

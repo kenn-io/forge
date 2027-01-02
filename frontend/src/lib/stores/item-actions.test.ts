@@ -269,6 +269,39 @@ describe("merging a selection of pull requests", () => {
       "Merged 1 PR. Could not merge 1 of 2 PRs. acme/widgets#22: Base branch was modified.",
     );
   });
+
+  it("merges pull requests targeting the same repository and base branch one at a time while keeping other branches parallel", async () => {
+    const firstMain = Promise.withResolvers<{ merged: boolean; sha: string; message: string }>();
+    const releaseBranch = Promise.withResolvers<{ merged: boolean; sha: string; message: string }>();
+    const started: number[] = [];
+
+    mergePull.mockImplementation((params: { number: number }) => {
+      started.push(params.number);
+      if (params.number === 21) return firstMain.promise;
+      if (params.number === 23) return releaseBranch.promise;
+      return Promise.resolve({ merged: true, sha: "abc", message: "" });
+    });
+    const settled = vi.fn();
+
+    runListItemAction(
+      runtime,
+      [target(21, { BaseBranch: "main" }), target(22, { BaseBranch: "main" }), target(23, { BaseBranch: "release" })],
+      { type: "merge", method: "squash", deleteWorkspaces: false },
+      { onSettled: settled },
+    );
+
+    await vi.waitFor(() => expect(started).toContain(21));
+    await vi.waitFor(() => expect(started).toContain(23));
+    // #22 targets the same repo + base branch as #21, so it must wait for #21.
+    expect(started).not.toContain(22);
+
+    firstMain.resolve({ merged: true, sha: "abc", message: "" });
+    await vi.waitFor(() => expect(started).toContain(22));
+    releaseBranch.resolve({ merged: true, sha: "def", message: "" });
+
+    await vi.waitFor(() => expect(settled).toHaveBeenCalledOnce());
+    expect(getFlashes().map((flash) => flash.message)).toContain("Merged 3 PRs.");
+  });
 });
 
 describe("listTargetsNoun", () => {

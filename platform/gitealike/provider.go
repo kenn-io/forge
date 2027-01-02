@@ -773,9 +773,33 @@ func (p *Provider) MergeMergeRequest(
 				Err:          err,
 			}
 		}
+		if httpErr, ok := errors.AsType[*HTTPError](err); ok &&
+			httpErr != nil &&
+			httpErr.StatusCode == http.StatusConflict &&
+			isEmptyMergeConflictMessage(httpErr) {
+			// Gitea returns HTTP 409 with malformed/truncated JSON (no message
+			// field) for merge conflicts; once stale head has been ruled out,
+			// supply a clear conflict reason instead of a generic failure.
+			err = &HTTPError{
+				StatusCode: httpErr.StatusCode,
+				Message:    "pull request has merge conflicts",
+				Err:        httpErr.Err,
+			}
+		}
 		return platform.MergeResult{}, p.mapError(err)
 	}
 	return platform.MergeResult{Merged: result.Merged, SHA: result.SHA, Message: result.Message}, nil
+}
+
+func isEmptyMergeConflictMessage(e *HTTPError) bool {
+	if strings.TrimSpace(e.Message) != "" {
+		return false
+	}
+	if e.Err == nil {
+		return true
+	}
+	msg := strings.ToLower(strings.TrimSpace(e.Err.Error()))
+	return msg == "" || strings.HasPrefix(msg, "unknown api error")
 }
 
 func (p *Provider) mergeRejectedForStaleHead(

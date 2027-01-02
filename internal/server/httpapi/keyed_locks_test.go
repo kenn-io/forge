@@ -1,10 +1,12 @@
 package httpapi
 
 import (
+	"context"
 	"testing"
 	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestKeyedLocksSerializesOneKeyOnly(t *testing.T) {
@@ -94,5 +96,30 @@ func TestLockItemMembershipKeepsPullsAndIssuesApart(t *testing.T) {
 		release()
 		synctest.Wait()
 		assert.True(t, isClosed(samePull), "same pull field not acquired after release")
+	})
+}
+
+func TestKeyedLocksLockContextCancelsWhileWaiting(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var locks KeyedLocks
+		release := locks.Lock("repo\x00main")
+
+		ctx, cancel := context.WithCancel(t.Context())
+		errCh := make(chan error, 1)
+		go func() {
+			unlock, err := locks.LockContext(ctx, "repo\x00main")
+			if unlock != nil {
+				unlock()
+			}
+			errCh <- err
+		}()
+
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		require.ErrorIs(t, <-errCh, context.Canceled)
+
+		release()
+		assert.Empty(t, locks.locks)
 	})
 }
